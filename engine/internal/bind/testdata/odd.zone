@@ -37,3 +37,6 @@ svc SVCB 2 www port="443" key667="" alpn=h2,h3
 svc SVCB 0 www
 enum NAPTR 100 10 U "E2U+sip" "!^(.*)$!sip:\\1!" .
 enum NAPTR 100 20 "" "" "" enum
+; Only a first word \# without quotes is the generic syntax.
+mark TXT "\#" 4
+mark TXT a \# b

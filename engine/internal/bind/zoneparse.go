@@ -391,6 +391,10 @@ func parseTTL(word string) (uint32, error) {
 // readData returns false if the data are not what bindhole can write for the
 // type of the record.
 func (rec *record) readData(words []word) bool {
+	// For every type, BIND reads data that start with \# as bytes in hex (RFC 3597).
+	if len(words) > 0 && words[0].text == `\#` {
+		return false
+	}
 	texts := dataWords(rec.Type, words)
 	list := fieldsOf(rec.Type, len(texts))
 	for i, f := range list {

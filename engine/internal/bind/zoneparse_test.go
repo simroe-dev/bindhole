@@ -246,6 +246,8 @@ func TestParseRejects(t *testing.T) {
 		{"www 60 SOA ns hostmaster 1 2 3 4 5", "line 1: the SOA record is for www.example.test., but the zone is example.test."},
 		{"@ 60 SOA ns hostmaster 1 2 3 4", "line 1: cannot read the SOA record"},
 		{"@ 60 SOA ns hostmaster -1 2 3 4 5", "line 1: cannot read the SOA record"},
+		// Seven words of generic syntax could pass for the fields of an SOA record.
+		{`@ 60 SOA \# 22 0000000000 0100000002 0000000300 0000040000 0005`, "line 1: cannot read the SOA record"},
 		{"@ SOA ns hostmaster 1 2 3 4 2147483648", "line 1: the TTL 2147483648 is too large"},
 	} {
 		_, err := parseZone("example.test.", tc.text)
@@ -259,6 +261,8 @@ func TestReadOnlyRecords(t *testing.T) {
 		`www HINFO "PC" none`:        `www HINFO "PC" none`,
 		`www HTTPS 1 . alpn="h2 h3"`: `www HTTPS 1 . alpn="h2 h3"`,
 		`www HTTPS \# 3 000100`:      `www HTTPS \# 3 000100`,
+		`www TXT \# 4 03616263`:      `www TXT \# 4 03616263`,
+		`www TXT \# 4 0361 6263`:     `www TXT \# 4 0361 6263`,
 		`www DS 1 RSASHA256 2 ABCD`:  `www DS 1 RSASHA256 2 ABCD`,
 		`www A \# 4 C0000201`:        `www A \# 4 C0000201`,
 		`www A 192.0.2.1 192.0.2.2`:  `www A 192.0.2.1 192.0.2.2`,

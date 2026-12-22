@@ -12,6 +12,8 @@ enum.EXAMPLE.test.			      60 IN NAPTR	100 20 "" "" "" enum.EXAMPLE.test.
 IN.example.test.			      777600 IN	A	192.0.2.3
 IN.example.test.			      777600 IN	A	192.0.2.4
 key.EXAMPLE.test.			      60 IN SSHFP	4 2 0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF01234567 89ABCDEF
+mark.EXAMPLE.test.			      60 IN TXT		"#" "4"
+mark.EXAMPLE.test.			      60 IN TXT		"a" "#" "b"
 q\@\$\(\".EXAMPLE.test.			      86400 IN SRV	0 0 5060 .
 soa.example.test.			      60 IN TXT		"soa" "a;b" "(c" "d;e" "f\"g" "h" "\"i" "" "\\" "caf\195\169" "$TTL 5"
 sp\032ace.EXAMPLE.test.			      86400 IN TYPE65400 \# 2 ABCD
