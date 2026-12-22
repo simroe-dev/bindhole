@@ -39,6 +39,7 @@ type Options struct {
 	Password       auth.Hash             // the web password, if one is set
 	SavePassword   func(auth.Hash) error // makes a new password permanent
 	SessionTimeout time.Duration
+	Hosts          []string // the server's names, which logins may use
 }
 
 type server struct {
@@ -47,6 +48,7 @@ type server struct {
 	conf     *bind.NamedConf
 	zones    *bind.Zones
 	token    string
+	hosts    []string
 	sessions *auth.Sessions
 	logins   auth.LoginLimiter
 	mux      http.ServeMux
@@ -114,6 +116,7 @@ func newServer(o Options) *server {
 		conf:         o.Conf,
 		zones:        o.Zones,
 		token:        o.Token,
+		hosts:        o.Hosts,
 		sessions:     auth.NewSessions(o.SessionTimeout),
 		password:     o.Password,
 		savePassword: o.SavePassword,
@@ -158,6 +161,7 @@ func (s *server) authorize(w http.ResponseWriter, r *http.Request, need access) 
 	}
 	if token, ok := bearerToken(r); ok {
 		if !sameSecret(token, s.token) {
+			slog.Warn("wrong API token", "client", clientAddr(r), "path", r.URL.Path)
 			writeError(w, http.StatusUnauthorized, "unauthorized", "The API token is wrong.")
 			return false
 		}
@@ -172,6 +176,7 @@ func (s *server) authorize(w http.ResponseWriter, r *http.Request, need access) 
 	// it. Only the UI itself knows the CSRF token.
 	if r.Method != http.MethodGet && r.Method != http.MethodHead &&
 		!sameSecret(r.Header.Get("X-CSRF-Token"), sess.CSRF) {
+		slog.Warn("missing or wrong CSRF token", "client", clientAddr(r), "path", r.URL.Path)
 		writeError(w, http.StatusForbidden, "csrf", "The X-CSRF-Token header is missing or wrong.")
 		return false
 	}
@@ -204,7 +209,7 @@ func readJSON(w http.ResponseWriter, r *http.Request, dst any) bool {
 
 func readJSONUpTo(w http.ResponseWriter, r *http.Request, dst any, limit int64) bool {
 	// Other sites can make a browser post a form or plain text here, but not
-	// JSON. So they cannot use it to guess the password from the inside.
+	// JSON. knownHost covers those that get a browser to take them for this server.
 	if t, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type")); t != "application/json" {
 		writeError(w, http.StatusUnsupportedMediaType, "not_json", "The request needs the header Content-Type: application/json.")
 		return false

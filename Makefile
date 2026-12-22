@@ -8,6 +8,10 @@ GO_IMAGE         ?= docker.io/library/golang:1.26-bookworm
 NODE_IMAGE       ?= docker.io/library/node:26-bookworm-slim
 SHELLCHECK_IMAGE ?= docker.io/koalaman/shellcheck:stable
 
+# `make build` fetches the newest base images, as old ones have known flaws. Without a
+# network: make build PULL=
+PULL ?= --pull
+
 # The system of the server for `make test-installer` and `make e2e`. The installer also
 # supports other releases of Debian, and ubuntu, fedora, opensuse/leap and opensuse/tumbleweed.
 TEST_IMAGE ?= docker.io/library/debian:bookworm
@@ -74,7 +78,7 @@ all: test-engine test-web build
 # --- build -------------------------------------------------------------------
 
 build:
-	$(CONTAINER) build --build-arg VERSION="$(VERSION)" -t bindhole:latest .
+	$(CONTAINER) build $(PULL) --build-arg VERSION="$(VERSION)" -t bindhole:latest .
 	@mkdir -p "$(BIN_DIR)"
 	@-$(CONTAINER) rm -f bindhole-extract >/dev/null 2>&1
 	@$(CONTAINER) create --name bindhole-extract bindhole:latest >/dev/null

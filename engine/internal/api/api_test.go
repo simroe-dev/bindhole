@@ -125,6 +125,9 @@ func (c *client) send(method, path, body string, header ...string) response {
 		req.Header.Set("X-CSRF-Token", c.csrf)
 	}
 	for i := 0; i < len(header); i += 2 {
+		if header[i] == "Host" {
+			req.Host = header[i+1] // the client ignores it among the headers
+		}
 		req.Header.Set(header[i], header[i+1])
 	}
 	res, err := c.http.Do(req)

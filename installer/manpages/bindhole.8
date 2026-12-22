@@ -63,6 +63,12 @@ systems, the installer has written the right ones into the file.
 Address and port of the web interface and the API. 0.0.0.0 stands for all IPv4 addresses,
 [::] adds those of IPv6, and with 127.0.0.1, only this machine can use them.
 .TP
+.BR allowed_hosts " = []"
+Names under which browsers may log in, like [\(dqns1.example.com\(dq]. IP addresses, the
+host name of the server, names without a dot and names that end in .localhost, .local,
+\&.home.arpa or .internal always work. This keeps other websites from guessing the
+password through your browser.
+.TP
 .BR state_dir " = \(dq/var/lib/bindhole\(dq"
 The directory with the backups of changed files.
 .TP
@@ -117,6 +123,11 @@ if it is not the usual one.
 .BR service " = \(dqnamed\(dq"
 The name of BIND for
 .BR systemctl (1).
+.SH SECURITY
+The web interface and the API use plain HTTP, so who can read the network traffic can read
+the password. Outside a trusted network, set
+.B listen
+to 127.0.0.1:8087, and then use an SSH tunnel, or a reverse proxy with TLS on this server.
 .SH FILES
 .TP
 .I /etc/bindhole/bindhole.conf

@@ -193,7 +193,7 @@ ask_password() {
 }
 
 show_result() {
-    local port
+    local port listen
     echo
     api GET info >/dev/null || exit 1
     show_status || true # BIND may be off for a reason
@@ -204,6 +204,11 @@ show_result() {
         echo "      firewall-cmd --permanent --add-port=${port##*:}/tcp"
         echo "      firewall-cmd --reload"
     fi
+    listen="$(setting listen)"
+    case "${listen%:*}" in
+        127.* | "[::1]" | localhost) ;;
+        *) info "The web UI uses plain HTTP: others on the network may read the password." ;;
+    esac
     info "For more, see: man bindhole"
 }
 

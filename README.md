@@ -445,6 +445,11 @@ CLI bearer token live in `/etc/bindhole/` (mode 0600, root-owned). Whoever has t
 can do everything that the web UI can do. After five wrong passwords, a client has only one
 attempt every ten seconds.
 
+Browsers may only log in under the server's IP address, its host name, or a local name like
+`ns1.local`. This keeps other websites from guessing the password through your browser. For
+another name, such as one of a reverse proxy, add `allowed_hosts = ["dns.example.com"]` at
+the top of `bindhole.conf`, before `[auth]`, and restart `bindholed`.
+
 `bindholed` speaks plain HTTP. Outside a trusted network, use an SSH tunnel or
 a reverse proxy with TLS, and keep port 8087 closed for others. A tunnel is
 `ssh -L 8087:localhost:8087 ns1.example.com`, and then the web UI is at

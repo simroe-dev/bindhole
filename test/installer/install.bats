@@ -63,6 +63,20 @@ detect() {
     has "firewall-cmd --permanent --add-service=dns" "firewall-cmd --permanent --add-port=8088/tcp" "firewall-cmd --reload"
 }
 
+@test "It warns about plain HTTP, unless only this machine can reach the web UI" {
+    # shellcheck disable=SC2016
+    local result='source "$1"
+        api() { :; }
+        show_status() { :; }
+        setting() { echo "${LISTEN}"; }
+        systemctl() { return 1; }
+        show_result'
+    LISTEN="0.0.0.0:8087" check 0 bash -c "${result}" - "${release}/installer/install.sh"
+    has "plain HTTP"
+    LISTEN="127.0.0.1:8087" check 0 bash -c "${result}" - "${release}/installer/install.sh"
+    has_no "plain HTTP"
+}
+
 @test "It does nothing if it cannot work" {
     check 2 install --nonsense
     has "Usage:"

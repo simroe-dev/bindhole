@@ -12,6 +12,7 @@ import (
 	"net/netip"
 	"os"
 	"os/signal"
+	"slices"
 	"syscall"
 	"time"
 
@@ -140,6 +141,10 @@ func newHandler(cfg config.Config, configPath string) (http.Handler, error) {
 		return nil, err
 	}
 	conf := namedConf(cfg)
+	hosts := cfg.AllowedHosts
+	if name, err := os.Hostname(); err == nil {
+		hosts = append(slices.Clip(hosts), name)
+	}
 	mux := http.NewServeMux()
 	mux.Handle("/", webui.Handler())
 	mux.Handle("/api/", api.New(api.Options{
@@ -156,6 +161,7 @@ func newHandler(cfg config.Config, configPath string) (http.Handler, error) {
 			return config.SavePasswordHash(configPath, hash)
 		},
 		SessionTimeout: cfg.Auth.SessionTimeout,
+		Hosts:          hosts,
 	}))
 	return mux, nil
 }

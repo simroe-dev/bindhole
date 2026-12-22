@@ -57,7 +57,7 @@ it safely edits zone files and `named.conf`, validates and applies changes via
 - Zone and `named.conf` writes are gated: temp file → `named-check*` → atomic rename, with timestamped backups in `/var/lib/bindhole/backups/`. Never write a zone file in place, and never skip the validation gate.
 - Secrets live in `/etc/bindhole/` (config with the argon2id password hash + bearer API token, mode 0600, root-owned). The web UI defaults to `0.0.0.0:8087` — keep the README's firewall/localhost-bind warning accurate.
 - All users of a system can see the arguments of its processes. In the scripts, the API token and passwords go through pipes only.
-- Login is rate-limited; browser sessions use a cookie + `X-CSRF-Token` header; CLI/automation uses the bearer token.
+- Login is rate-limited and only answers known host names (against DNS rebinding); browser sessions use a cookie + `X-CSRF-Token` header; CLI/automation uses the bearer token.
 - Zone files containing `$GENERATE`/`$INCLUDE` or other unsupported syntax must be rejected for editing with a clear error, never guessed at.
 - The engine sends a strict `Content-Security-Policy`: the UI cannot use inline scripts or styles, `data:` URLs, or anything from another server. Never use `v-html`, as names and texts in zone files are untrusted.
 - `web/.npmrc` keeps npm from running scripts of packages and from installing versions that are younger than a week. Leave it that way, and be slow to add dependencies: what is in the UI can do everything that the admin can.

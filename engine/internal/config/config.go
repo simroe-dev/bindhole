@@ -25,11 +25,12 @@ const DefaultPath = "/etc/bindhole/bindhole.conf"
 
 // Config is bindhole.conf; keys that it leaves out keep their defaults.
 type Config struct {
-	Listen       string `toml:"listen"`        // host:port of the web UI and the API
-	StateDir     string `toml:"state_dir"`     // has the backups of changed files
-	KeepVersions int    `toml:"keep_versions"` // newest backups of each file that stay; 0: all
-	Auth         Auth   `toml:"auth"`
-	Bind         Bind   `toml:"bind"`
+	Listen       string   `toml:"listen"`        // host:port of the web UI and the API
+	AllowedHosts []string `toml:"allowed_hosts"` // more names that logins may use
+	StateDir     string   `toml:"state_dir"`     // has the backups of changed files
+	KeepVersions int      `toml:"keep_versions"` // newest backups of each file that stay; 0: all
+	Auth         Auth     `toml:"auth"`
+	Bind         Bind     `toml:"bind"`
 }
 
 // Auth is the [auth] table.
@@ -147,6 +148,11 @@ func (c Config) validate() error {
 	// The lower limit also catches a bare number, which means nanoseconds.
 	if t := c.Auth.SessionTimeout; t < time.Minute || t > auth.MaxSessionAge {
 		return errors.New(`auth.session_timeout: must be between "1m" and "24h", with the unit`)
+	}
+	for _, host := range c.AllowedHosts {
+		if host == "" || strings.ContainsAny(host, ":/ ") {
+			return fmt.Errorf("allowed_hosts: %q is not a host name, leave out http:// and the port", host)
+		}
 	}
 	if c.KeepVersions < 0 {
 		return errors.New("keep_versions: must be 0, which keeps all, or more")

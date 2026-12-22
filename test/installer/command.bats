@@ -55,6 +55,23 @@ setup_file() { reinstall; }
     [[ "$(login "correct horse")" == 200 ]]
 }
 
+# The service gives up most of root's rights, so what needs the others has to be tried.
+@test "bindholed keeps only the rights that it needs for zone files of other users" {
+    local pid user file
+    pid="$(systemctl show --property MainPID --value bindholed)"
+    # CHOWN, DAC_OVERRIDE, FOWNER and NET_BIND_SERVICE
+    grep -qx $'CapBnd:\t000000000000040b' "/proc/${pid}/status"
+
+    create_zone owned.test
+    file="$(bindholed --get bind.zone_dir)/owned.test.zone"
+    if id -u bind &>/dev/null; then user=bind; else user=named; fi
+    chown "${user}:${user}" "${file}"
+    chmod 640 "${file}"
+    api POST zones/owned.test/records '{"name": "host", "type": "A", "data": ["192.0.2.2"]}' >/dev/null
+    [[ "$(stat -c '%U:%G %a' "${file}")" == "${user}:${user} 640" ]]
+    api DELETE zones/owned.test >/dev/null
+}
+
 @test "zones list and status show the zones" {
     local zone_dir
     zone_dir="$(bindholed --get bind.zone_dir)"

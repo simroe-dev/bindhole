@@ -54,6 +54,7 @@ func TestLoadDefaults(t *testing.T) {
 func TestLoad(t *testing.T) {
 	got, err := Load(writeConfig(t, `
 listen = "127.0.0.1:80"
+allowed_hosts = ["ns1.example.com"]
 state_dir = "/srv/bindhole"
 keep_versions = 50
 [auth]
@@ -80,6 +81,7 @@ serial = "increment"
 	got.Auth.PasswordHash = auth.Hash{}
 	want := Config{
 		Listen:       "127.0.0.1:80",
+		AllowedHosts: []string{"ns1.example.com"},
 		StateDir:     "/srv/bindhole",
 		KeepVersions: 50,
 		Auth:         Auth{TokenFile: "/run/token", SessionTimeout: 90 * time.Minute},
@@ -107,6 +109,7 @@ func TestGet(t *testing.T) {
 	}
 	for key, want := range map[string]string{
 		"listen":               "[::1]:80",
+		"allowed_hosts":        "[]",
 		"state_dir":            "/var/lib/bindhole", // the default
 		"keep_versions":        "0",
 		"auth.password_hash":   testHash,
@@ -143,6 +146,9 @@ func TestManpage(t *testing.T) {
 		name := key[strings.LastIndex(key, ".")+1:]
 		value = strings.TrimSuffix(value, "0s") // the manpage writes 30m, not 30m0s
 		line := fmt.Sprintf(`.BR %s " = \(dq%s\(dq"`, name, strings.ReplaceAll(value, "-", `\-`))
+		if value == "[]" { // a list, which has no quotes
+			line = fmt.Sprintf(`.BR %s " = []"`, name)
+		}
 		if !strings.Contains(string(page), line+"\n") {
 			t.Errorf("there is no line %s", line)
 		}
@@ -153,6 +159,9 @@ func TestLoadRejects(t *testing.T) {
 	for _, tc := range []struct{ text, message string }{
 		{`lisen = "127.0.0.1:8087"`, `unknown key "lisen"`},
 		{`keep_versions = -1`, "keep_versions: "},
+		{`allowed_hosts = ["ns1.example.com:8087"]`, "allowed_hosts: "},
+		{`allowed_hosts = ["http://ns1.example.com"]`, "allowed_hosts: "},
+		{`allowed_hosts = [""]`, "allowed_hosts: "},
 		{"[auth]\nsession_timout = \"1h\"", `unknown key "auth.session_timout"`},
 		{"[authentication]", `unknown key "authentication"`},
 		{`Listen = "127.0.0.1:8087"`, `unknown key "Listen"`},

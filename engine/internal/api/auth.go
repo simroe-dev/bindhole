@@ -27,6 +27,13 @@ func (s *server) login(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &body) {
 		return
 	}
+	if !s.knownHost(r.Host) {
+		slog.Warn("web login under an unknown name", "client", clientAddr(r), "host", r.Host)
+		writeError(w, http.StatusForbidden, "unknown_host", fmt.Sprintf(
+			"Logins under the name %q are not allowed. Use the IP address of the server, "+
+				"or add the name to allowed_hosts in bindhole.conf and restart bindholed.", r.Host))
+		return
+	}
 	s.passwordMu.RLock()
 	defer s.passwordMu.RUnlock()
 	if !s.password.IsSet() {
