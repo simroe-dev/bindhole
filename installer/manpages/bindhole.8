@@ -1,0 +1,150 @@
+.TH BINDHOLE 8 "December 2026" bindhole "System Administration"
+.SH NAME
+bindhole \- manage an authoritative BIND server with a web interface
+.SH SYNOPSIS
+.B bindhole
+.I command
+.SH DESCRIPTION
+bindhole is a web interface for a BIND server with zones of its own. The service
+.B bindholed
+edits the zone files and the configuration of BIND, and lets
+.BR named\-checkzone (1)
+and
+.BR named\-checkconf (1)
+check every change before BIND can see it. The command
+.B bindhole
+controls it and BIND from the command line.
+.PP
+The web interface listens on port 8087. Zones and records can only be changed there, or
+with the API that it uses.
+.SH COMMANDS
+Most of these need the rights of root. If another user starts them, they use
+.BR sudo (8).
+.TP
+.B status
+Show whether bindholed and BIND work. The exit status is 1 if one of them does not, or if
+BIND could not read its configuration the last time.
+.TP
+.B reload
+Let BIND read its configuration and all zones again. A change of a record needs this.
+.TP
+.B reconfig
+Let BIND read its configuration again, but only the zones that are new. A new or deleted
+zone needs this, and so does a change of an option. It is faster than
+.B reload
+if there are many zones.
+.TP
+.B restart
+Stop BIND and start it again. bindhole first checks the configuration and all zones, and
+refuses the restart if BIND might not come back.
+.TP
+.B zones list
+List the zones that bindhole manages, with the number of their records and their serial.
+For a zone that it cannot edit, show the reason.
+.TP
+.B password
+Set the password of the web interface. The command asks for it, or reads it from a pipe.
+It needs at least 8 characters. All browsers have to log in again after that.
+.TP
+.B version
+Show the versions of bindhole and BIND.
+.TP
+.B help
+List all commands.
+.SH CONFIGURATION
+bindholed reads
+.I /etc/bindhole/bindhole.conf
+when it starts. After a change, run
+.BR "systemctl restart bindholed" .
+All settings are optional. The paths here are those for Debian and Ubuntu. On other
+systems, the installer has written the right ones into the file.
+.TP
+.BR listen " = \(dq0.0.0.0:8087\(dq"
+Address and port of the web interface and the API. 0.0.0.0 stands for all IPv4 addresses,
+[::] adds those of IPv6, and with 127.0.0.1, only this machine can use them.
+.TP
+.BR state_dir " = \(dq/var/lib/bindhole\(dq"
+The directory with the backups of changed files.
+.SS [auth]
+.TP
+.BR password_hash " = \(dq\(dq"
+A hash of the password, which
+.B bindhole password
+writes. If it is empty, nobody can log in to the web interface.
+.TP
+.BR token_file " = \(dq/etc/bindhole/token\(dq"
+The file with the token for the API. bindholed creates it when it is missing. Who knows the
+token can do everything that the web interface can do.
+.TP
+.BR session_timeout " = \(dq30m\(dq"
+A browser has to log in again if it does nothing for this time, or after 24 hours.
+.SS [bind]
+.TP
+.BR named_conf " = \(dq/etc/bind/named.conf\(dq"
+The configuration of BIND.
+.TP
+.BR zone_conf " = \(dq/etc/bind/named.conf.bindhole\(dq"
+A file that bindhole has for its
+.B zone
+statements.
+.I named.conf
+has to include it.
+.TP
+.BR zone_dir " = \(dq/etc/bind/zones\(dq"
+The directory with the zone files that bindhole manages. Their names are like
+.IR example.com.zone .
+.TP
+.BR serial " = \(dqdate\(dq"
+The serial that a zone gets with a change: \(dqdate\(dq for one like 2026121500, or
+\(dqincrement\(dq for one more than before.
+.TP
+.BR rndc " = \(dq/usr/sbin/rndc\(dq"
+.TQ
+.BR checkzone " = \(dq/usr/bin/named\-checkzone\(dq"
+.TQ
+.BR checkconf " = \(dq/usr/bin/named\-checkconf\(dq"
+The programs of BIND that bindholed uses.
+.TP
+.BR rndc_key " = \(dq\(dq"
+The file with the key for
+.BR rndc (8),
+if it is not the usual one.
+.TP
+.BR service " = \(dqnamed\(dq"
+The name of BIND for
+.BR systemctl (1).
+.SH FILES
+.TP
+.I /etc/bindhole/bindhole.conf
+The configuration of bindholed. Only root can read it.
+.TP
+.I /var/lib/bindhole/backups/
+Every file of BIND that bindhole has changed, as it was before the change. bindhole never
+deletes these files.
+.TP
+.I /usr/lib/bindhole/uninstall.sh
+Removes bindhole, and leaves BIND and its zones alone. With
+.BR \-\-purge ,
+it also deletes the zones, the backups and the configuration of bindhole.
+.SH EXIT STATUS
+0 if the command worked, 1 if it did not, and 2 if there is no such command.
+.SH EXAMPLES
+Set the password in a script:
+.PP
+.RS
+.nf
+bindhole password < /root/password.txt
+.fi
+.RE
+.PP
+Show what bindholed has done today:
+.PP
+.RS
+.nf
+journalctl \-\-unit bindholed \-\-since today
+.fi
+.RE
+.SH SEE ALSO
+.BR named (8),
+.BR named.conf (5),
+.BR rndc (8)

@@ -1,0 +1,274 @@
+#!/bin/bash
+# Installs bindhole, and BIND if it is not there yet. It also upgrades bindhole: then it
+# keeps the configuration, the password and the zones.
+#
+# It expects the binary of `make build` in the directory bin next to this one.
+set -euo pipefail
+umask 022
+
+PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+readonly here
+readonly binary="${here%/*}/bin/bindholed"
+readonly config="/etc/bindhole/bindhole.conf"
+
+# shellcheck source=installer/advanced/Scripts/COL_TABLE
+source "${here}/advanced/Scripts/COL_TABLE"
+# shellcheck source=installer/advanced/Scripts/utils.sh
+source "${here}/advanced/Scripts/utils.sh"
+# shellcheck source=installer/advanced/Scripts/status.sh
+source "${here}/advanced/Scripts/status.sh"
+# shellcheck source=installer/advanced/Scripts/password.sh
+source "${here}/advanced/Scripts/password.sh"
+
+usage() {
+    cat <<'TEXT'
+Usage: bash install.sh [--yes]
+
+Installs bindhole on this server, or upgrades it. Run it as root.
+
+  --yes    do not ask any questions, not even for a password
+TEXT
+}
+
+# detect_system [FILE]: finds out from /etc/os-release how this system packages BIND. It
+# sets the variables that depend on that.
+detect_system() {
+    local ID="" ID_LIKE="" VERSION_ID="" PRETTY_NAME="this system"
+    # shellcheck source=/dev/null
+    source "${1:-/etc/os-release}"
+    case " ${ID} ${ID_LIKE} " in
+        *" debian "*)
+            family="Debian"
+            bind_package="bind9"
+            named_conf="/etc/bind/named.conf"
+            include_in="/etc/bind/named.conf.local" # the place for what admins add
+            zone_conf="/etc/bind/named.conf.bindhole"
+            zone_dir="/etc/bind/zones"
+            ;;
+        *" fedora "*)
+            family="Fedora"
+            bind_package="bind"
+            named_conf="/etc/named.conf"
+            include_in="${named_conf}"
+            zone_conf="/etc/named.conf.bindhole"
+            zone_dir="/var/named/bindhole"
+            ;;
+        *" suse "*)
+            family="openSUSE"
+            bind_package="bind"
+            named_conf="/etc/named.conf"
+            include_in="${named_conf}"
+            zone_conf="/etc/named.conf.bindhole"
+            zone_dir="/var/lib/named/bindhole"
+            ;;
+        *) die "bindhole does not work on ${PRETTY_NAME}, only on Debian, Ubuntu, Fedora and openSUSE." ;;
+    esac
+    system="${PRETTY_NAME}"
+
+    local major="${VERSION_ID%%.*}" tested=""
+    case "${ID}" in
+        debian) # testing has no version
+            if [[ -z "${major}" || "${major}" -ge 12 ]]; then tested=yes; fi
+            ;;
+        ubuntu)
+            if [[ "${major}" -ge 22 ]]; then tested=yes; fi
+            ;;
+        fedora | opensuse-leap | opensuse-tumbleweed) tested=yes ;;
+    esac
+    if [[ -z "${tested}" ]]; then
+        info "Nobody has tested bindhole on ${system}. It goes on as on ${family}."
+    fi
+}
+
+# find_missing finds out which packages the system needs. new_bind says whether BIND is
+# among them.
+find_missing() {
+    missing=()
+    new_bind=""
+    if ! command -v named >/dev/null; then
+        missing+=("${bind_package}")
+        new_bind=yes
+    fi
+    command -v curl >/dev/null || missing+=(curl)
+    command -v jq >/dev/null || missing+=(jq)
+}
+
+install_packages() {
+    local command
+    if [[ "${#missing[@]}" -eq 0 ]]; then
+        return
+    fi
+    info "Installing ${missing[*]} ..."
+    case "${family}" in
+        Debian)
+            export DEBIAN_FRONTEND=noninteractive
+            # One source that does not answer is no reason to stop here.
+            quietly apt-get update || true
+            # A new system may just be installing its updates.
+            quietly apt-get install -y --no-install-recommends -o DPkg::Lock::Timeout=300 "${missing[@]}" || true
+            ;;
+        Fedora) quietly dnf install -y "${missing[@]}" || true ;;
+        openSUSE) quietly zypper --non-interactive install --no-recommends "${missing[@]}" || true ;;
+    esac
+    # The exit codes do not tell that much. Some of zypper's are only a hint to restart.
+    for command in named curl jq; do
+        command -v "${command}" >/dev/null || die "${command} is still missing. Install it, and then start this again."
+    done
+    ok "Installed ${missing[*]}"
+}
+
+install_files() {
+    mkdir -p /usr/local/bin /usr/local/share/man/man8 /usr/local/share/bash-completion/completions
+    install -m 755 "${binary}" "${BINDHOLED}"
+    install -m 755 "${here}/bindhole" /usr/local/bin/bindhole
+    rm -rf /usr/lib/bindhole
+    mkdir /usr/lib/bindhole
+    install -m 644 "${here}"/advanced/Scripts/* /usr/lib/bindhole/
+    install -m 755 "${here}/uninstall.sh" /usr/lib/bindhole/uninstall.sh
+    install -m 644 "${here}/manpages/bindhole.8" /usr/local/share/man/man8/bindhole.8
+    install -m 644 "${here}/advanced/bash-completion/bindhole.bash" /usr/local/share/bash-completion/completions/bindhole
+    install -m 644 "${here}/advanced/Templates/bindholed.service" /etc/systemd/system/bindholed.service
+    systemctl daemon-reload
+    ok "Installed bindhole ${version}"
+}
+
+install_config() {
+    local text
+    if [[ -e "${config}" ]]; then
+        setting listen >/dev/null || die "Correct ${config}, and then start this again."
+        ok "Kept ${config}"
+        return
+    fi
+    text="$(<"${here}/advanced/Templates/bindhole.conf")"
+    text="${text//@NAMED_CONF@/${named_conf}}"
+    text="${text//@ZONE_CONF@/${zone_conf}}"
+    text="${text//@ZONE_DIR@/${zone_dir}}"
+    mkdir -p /etc/bindhole
+    install -m 600 /dev/null "${config}" # it will have the hash of the password
+    printf '%s\n' "${text}" >"${config}"
+    ok "Created ${config}"
+}
+
+# include_zones makes named.conf include bindhole's file with the zones. bindholed does
+# that, as it knows how to: with a check by named-checkconf, and a backup.
+include_zones() {
+    local file output=""
+    # The second one is for a named.conf that does not include the first one.
+    for file in "${include_in}" "$(setting bind.named_conf)"; do
+        if output="$("${BINDHOLED}" --add-include "${file}" 2>&1)"; then
+            ok "${output}"
+            return
+        fi
+    done
+    die "${output#bindholed: } named.conf is unchanged. Correct this, and then start this again."
+}
+
+start_services() {
+    local since
+    if [[ -n "${new_bind}" ]]; then
+        # Debian has already done it.
+        quietly systemctl enable --now named || fail "BIND does not start. To see why: systemctl status named"
+    fi
+    quietly systemctl enable bindholed
+    since="$(date '+%Y-%m-%d %H:%M:%S')"
+    if ! quietly systemctl restart bindholed; then
+        journalctl --sync || true
+        journalctl --identifier bindholed --since "${since}" --no-pager --output cat >&2 || true
+        die "bindholed does not start. Correct this, and then start this again."
+    fi
+    ok "Started bindholed"
+}
+
+ask_password() {
+    local code=1
+    if [[ -n "$(setting auth.password_hash)" ]]; then
+        return
+    fi
+    if [[ -z "${unattended}" ]]; then
+        info "The web UI needs a password with at least 8 characters. To skip this, press ENTER."
+        while [[ "${code}" -eq 1 ]]; do
+            code=0
+            change_password || code=$?
+        done
+    fi
+    if [[ "${code}" -ne 0 ]]; then
+        info "Nobody can log in to the web UI yet. To set a password: bindhole password"
+    fi
+}
+
+show_result() {
+    local port
+    echo
+    api GET info >/dev/null || exit 1
+    show_status || true # BIND may be off for a reason
+    if systemctl is-active --quiet firewalld; then
+        port="$(setting listen)"
+        info "The firewall may keep other machines out. To let them use DNS and the web UI:"
+        echo "      firewall-cmd --permanent --add-service=dns"
+        echo "      firewall-cmd --permanent --add-port=${port##*:}/tcp"
+        echo "      firewall-cmd --reload"
+    fi
+    info "For more, see: man bindhole"
+}
+
+# describe tells what is going to happen.
+describe() {
+    local old
+    echo
+    if [[ -x "${BINDHOLED}" ]] && old="$("${BINDHOLED}" --version 2>/dev/null)"; then
+        echo "  This replaces bindhole ${old} with ${version}. The configuration, the password"
+        echo "  and the zones stay."
+    else
+        echo "  This installs bindhole ${version} on ${system}:"
+        echo
+        echo "    - the service bindholed, which has the web UI"
+        echo "    - the command bindhole"
+        echo "    - a line in ${include_in} that includes your zones"
+    fi
+    if [[ "${#missing[@]}" -gt 0 ]]; then
+        echo
+        echo "  It also installs these packages of the system: ${missing[*]}"
+    fi
+    echo
+}
+
+main() {
+    unattended=""
+    case "$*" in
+        "") ;;
+        --yes) unattended=yes ;;
+        -h | --help)
+            usage
+            exit
+            ;;
+        *)
+            usage >&2
+            exit 2
+            ;;
+    esac
+    [[ "${EUID}" -eq 0 ]] || die "Run this as root, for example with sudo."
+    [[ -d /run/systemd/system ]] || die "bindhole needs a system that runs with systemd."
+    [[ -f "${binary}" ]] || die "There is no ${binary}. Build it first, with: make build"
+    version="$("${binary}" --version)" || die "${binary} does not run on this machine."
+    detect_system
+    find_missing
+
+    if [[ -z "${unattended}" ]]; then
+        [[ -t 0 ]] || die "There is no terminal for questions. To go without them, use --yes."
+        describe
+        confirm "Go on?" || die "Nothing has changed."
+    fi
+    install_packages
+    install_files
+    install_config
+    include_zones
+    start_services
+    ask_password
+    show_result
+}
+
+# The tests source this file to call single functions.
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+    main "$@"
+fi

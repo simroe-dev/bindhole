@@ -1,0 +1,134 @@
+#!/bin/bash
+# Removes bindhole from this server. BIND stays, and goes on with all zones, unless
+# --purge is given. The installer puts this file into /usr/lib/bindhole.
+set -euo pipefail
+
+PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+scripts="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+if [[ -d "${scripts}/advanced/Scripts" ]]; then # in the source tree
+    scripts="${scripts}/advanced/Scripts"
+fi
+# shellcheck source=installer/advanced/Scripts/COL_TABLE
+source "${scripts}/COL_TABLE"
+# shellcheck source=installer/advanced/Scripts/utils.sh
+source "${scripts}/utils.sh"
+
+usage() {
+    cat <<'TEXT'
+Usage: bash uninstall.sh [--purge] [--yes]
+
+Removes bindhole from this server. Run it as root. BIND stays, and goes on with all
+zones. The backups and the configuration of bindhole stay, too.
+
+  --purge    also delete the zones of bindhole, the backups and the configuration
+  --yes      do not ask any questions
+TEXT
+}
+
+# find_files finds out where bindhole keeps its files. That does not work if bindholed
+# cannot read its config file.
+find_files() {
+    zone_conf="$(setting bind.zone_conf)" &&
+        zone_dir="$(setting bind.zone_dir)" &&
+        state_dir="$(setting state_dir)" &&
+        token_file="$(setting auth.token_file)"
+}
+
+# find_zones finds out which zones there are. It stops if bindhole cannot delete one, so
+# that nobody ends up with half of them.
+find_zones() {
+    local answer errors
+    answer="$(api GET zones)" || die "Only bindholed can delete its zones, so it has to run."
+    errors="$(jq -r '.zones[].error // empty' <<<"${answer}")"
+    if [[ -n "${errors}" ]]; then
+        printf '%s\n' "${errors}" >&2
+        die "So bindhole cannot delete all zones. Move these files away, and then start this again."
+    fi
+    mapfile -t zones < <(jq -r '.zones[].name' <<<"${answer}")
+}
+
+# delete_zones lets bindholed delete its zones, and the line in named.conf. It knows how
+# to do that safely, and it refuses to delete what someone has added by hand.
+delete_zones() {
+    local zone
+    for zone in "${zones[@]}"; do
+        api DELETE "zones/${zone}" || die "bindhole stays, as it cannot delete the zone ${zone}."
+    done
+    if quietly "${BINDHOLED}" --remove-include; then
+        rm -f "${zone_conf}"
+    else
+        info "So named.conf goes on to include ${zone_conf}."
+    fi
+    api POST bind/reconfig || info "If BIND runs, it still has the zones in its memory, until: rndc reconfig"
+    rmdir --ignore-fail-on-non-empty "${zone_dir}" 2>/dev/null || true
+    ok "Deleted the zones"
+}
+
+remove_program() {
+    quietly systemctl disable --now bindholed || true
+    rm -f /etc/systemd/system/bindholed.service
+    systemctl daemon-reload
+    rm -f /usr/local/bin/bindhole /usr/local/share/man/man8/bindhole.8 \
+        /usr/local/share/bash-completion/completions/bindhole
+    rm -rf /usr/lib/bindhole
+    rm -f "${BINDHOLED}" # at the end, as this script does nothing without it
+    ok "Removed bindhole"
+}
+
+# delete_state deletes the backups and the configuration. It only touches files that are
+# bindhole's own, as the paths are settings: someone may keep other things there.
+delete_state() {
+    if [[ -d "${state_dir}/backups" ]]; then
+        find "${state_dir}/backups" -maxdepth 1 -type f -regextype posix-extended \
+            -regex '.*-[0-9]{8}T[0-9]{6}\.[0-9]{6}Z' -delete
+        rmdir --ignore-fail-on-non-empty "${state_dir}/backups"
+    fi
+    rm -f "${state_dir}/lock" "${token_file}" /etc/bindhole/bindhole.conf
+    rmdir --ignore-fail-on-non-empty "${state_dir}" /etc/bindhole
+    ok "Deleted the backups and the configuration"
+}
+
+main() {
+    local purge="" unattended="" known=yes argument
+    for argument in "$@"; do
+        case "${argument}" in
+            --purge) purge=yes ;;
+            --yes) unattended=yes ;;
+            -h | --help)
+                usage
+                exit
+                ;;
+            *)
+                usage >&2
+                exit 2
+                ;;
+        esac
+    done
+    [[ "${EUID}" -eq 0 ]] || die "Run this as root, for example with sudo."
+    [[ -n "${unattended}" || -t 0 ]] || die "There is no terminal for questions. To go without them, use --yes."
+    [[ -e "${BINDHOLED}" ]] || die "bindhole is not installed, as there is no ${BINDHOLED}."
+    find_files || known=""
+
+    if [[ -z "${purge}" ]]; then
+        [[ -n "${unattended}" ]] || confirm "Remove bindhole? BIND goes on with all zones." || die "Nothing has changed."
+        remove_program
+        if [[ -n "${known}" ]]; then
+            info "BIND goes on with all zones, so named.conf still includes the first of these files:"
+            printf '      %s\n' "${zone_conf}" "${zone_dir}" "${state_dir}" /etc/bindhole
+        fi
+        exit
+    fi
+
+    [[ -n "${known}" ]] || die "So bindhole does not know what to delete."
+    find_zones
+    if [[ -z "${unattended}" ]]; then
+        info "This deletes bindhole, its configuration, all backups, and ${#zones[@]} zones:"
+        printf '      %s\n' "${zones[@]:-none}"
+        confirm "Delete all of that? There is no way back." || die "Nothing has changed."
+    fi
+    delete_zones
+    remove_program
+    delete_state
+}
+
+main "$@"

@@ -1,0 +1,20 @@
+# Build artifacts
+/bin/
+web/dist/
+web/node_modules/
+engine/internal/webui/dist/*
+!engine/internal/webui/dist/.gitkeep
+coverage.out
+
+# Go test binaries (`go test -c`). Not a plain *.test: zone fixtures are often
+# named after a reserved .test domain (testdata/db.example.test).
+/engine/**/*.test
+!/engine/**/testdata/**
+
+# Local config overrides (never commit real secrets)
+*.local.toml
+
+# Editor / OS noise
+.DS_Store
+*.swp
+*~

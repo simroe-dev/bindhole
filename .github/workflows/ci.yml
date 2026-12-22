@@ -1,0 +1,56 @@
+# Runs the targets of the Makefile, so everything here also works on your own machine.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency: # a new push to the same branch makes the old run pointless
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  code:
+    name: make ${{ matrix.target }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [test-engine, test-web, lint-shell]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: make ${{ matrix.target }}
+
+  # All systems that the installer supports.
+  systems:
+    name: ${{ matrix.image }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        image:
+          - debian:12
+          - debian:13
+          - ubuntu:22.04
+          - ubuntu:24.04
+          - ubuntu:26.04
+          - fedora:latest
+          - opensuse/leap:15.6
+          - opensuse/leap:16.0
+          - opensuse/tumbleweed:latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # With sudo, as podman without root needs a user who is logged in for these.
+      - run: sudo make build
+      - run: sudo make test-installer TEST_IMAGE=docker.io/${{ matrix.image }}
+      - run: sudo make e2e TEST_IMAGE=docker.io/${{ matrix.image }}

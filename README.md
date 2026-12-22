@@ -1,0 +1,399 @@
+# bindhole
+
+> [!WARNING]
+> **bindhole is a vibecoded project: its code was written with AI. It is not intended for
+> production use.** Forks and pull requests are welcome.
+
+> A Pi-hole-style companion for managing an **authoritative BIND DNS server**
+> through a web interface — the counterpart to Pi-hole's recursive dnsmasq.
+
+**Status: version 1.0.0,** the first release. It has the daemon with its web UI and REST
+API, the installer, the `bindhole` command and the tests. There are no ready-made binaries,
+so you build bindhole yourself.
+The structure deliberately mirrors the Pi-hole suite:
+
+| Directory    | Pi-hole analog   | What lives here                                              |
+|--------------|------------------|--------------------------------------------------------------|
+| `engine/`    | `FTL/`           | `bindholed` — Go daemon: REST API + embedded web UI          |
+| `web/`       | `web/`           | Vue 3 + TypeScript + Vite + Pinia + Tailwind CSS 4 UI        |
+| `installer/` | `pi-hole/`       | bash installer, `bindhole` CLI, systemd unit, manpages       |
+| `test/`      | `pi-hole/test/`  | BATS installer tests + podman end-to-end suite               |
+
+bindhole is an independent project — not affiliated with, derived from, or
+endorsed by Pi-hole. It borrows only the *layout philosophy*: a Go/C engine
+serving an API + UI, a modern web frontend, and a conservative bash installer
+layer with a CLI.
+
+## What it does
+
+- **Zones & records** — full CRUD over BIND zone files through a conservative
+  tokenizer/editor that preserves comments and layout, auto-bumps the SOA
+  serial, validates every change with `named-checkzone`, and writes atomically
+  with timestamped backups.
+- **named.conf** — manages one dedicated include file for zone statements and
+  edits a safe subset of `options` (`listen-on`, `allow-query`,
+  `allow-transfer`, `recursion`, …), gated by `named-checkconf`.
+- **BIND control** — status / reload / reconfig through `rndc`, restart
+  through `systemctl`.
+- **Web UI + REST API** — session-cookie auth with CSRF protection for the
+  browser; bearer-token auth for the CLI (`bindhole status`, `zones list`, …).
+- **Installer** — installs BIND if it is missing, sets up everything, and upgrades
+  bindhole later. For Debian 12+, Ubuntu 22.04+, Fedora and openSUSE.
+
+Explicitly **not** in v1: TSIG keys, ACL management, BIND views, DNSSEC,
+query-log viewer, dynamic updates (nsupdate).
+
+## Installation
+
+bindhole runs on a server with systemd and one of these systems: Debian 12 or later,
+Ubuntu 22.04 or later, Fedora, openSUSE Leap or Tumbleweed. BIND may already be installed,
+with zones of its own.
+
+Build it on a machine with podman, and copy it to the server. Both machines need the same
+kind of processor, and only x86-64 has been tested so far:
+
+```console
+$ make build
+$ tar -czf bindhole.tar.gz --transform 's,^,bindhole/,' bin/bindholed installer LICENSE
+$ scp bindhole.tar.gz ns1.example.com:
+```
+
+Then start the installer on the server:
+
+```console
+$ tar -xzf bindhole.tar.gz
+$ sudo bash bindhole/installer/install.sh
+```
+
+It asks before it changes anything, and then it
+
+- installs BIND, `curl` and `jq` with the package manager, if they are missing,
+- creates `/etc/bindhole/bindhole.conf`, with the paths that the system uses for BIND,
+- adds one line to the configuration of BIND, which includes the file with your zones,
+- starts the service `bindholed`, now and after every reboot,
+- asks for a password for the web UI.
+
+After that, the web UI is at `http://<address of the server>:8087`. Every machine that can
+reach the server can open it, so read the [security notes](#security-notes).
+
+The installer does not change a firewall. Where firewalld runs, as on many servers with
+Fedora or openSUSE, it shows the commands that open the ports for DNS and the web UI. On
+Fedora, BIND also only answers queries from the server itself at first. To change that, set
+"Take queries on these IPv4 addresses" and "Answer queries from" to `any` in the web UI,
+under Settings.
+
+For an **upgrade**, do the same with the new version. The configuration, the password and
+the zones stay. In a script, `install.sh --yes` asks no questions, and
+`bindhole password < file` sets the password.
+
+To **remove** bindhole:
+
+```console
+$ sudo bash /usr/lib/bindhole/uninstall.sh
+```
+
+BIND keeps serving all zones then. With `--purge`, the script also deletes the zones of
+bindhole, its backups, its configuration and the line in `named.conf`; for that,
+`bindholed` has to be running. It never removes BIND, nor zones that you have added to
+`named.conf` yourself.
+
+## The bindhole command
+
+| Command               | What it does                                                         |
+|-----------------------|----------------------------------------------------------------------|
+| `bindhole status`     | shows whether `bindholed` and BIND work                              |
+| `bindhole reload`     | lets BIND read its configuration and all zones again                 |
+| `bindhole reconfig`   | the same, but only for the configuration and new zones; this is fast |
+| `bindhole restart`    | restarts BIND, after a check of the configuration and all zones      |
+| `bindhole zones list` | lists the zones that bindhole manages                                |
+| `bindhole password`   | sets the password of the web UI                                      |
+| `bindhole version`    | shows the versions of bindhole and BIND                              |
+
+The command calls `sudo` itself if it needs it. (`sudo bindhole` does not work on openSUSE,
+where `sudo` does not look into `/usr/local/bin`.) For more, see `man bindhole`.
+
+`journalctl -u bindholed` shows the messages of the daemon.
+
+## Building — containers only
+
+The host needs nothing but **podman** (or docker), git, and make. Go, Node,
+shellcheck and BATS all run in containers via the Makefile:
+
+```console
+$ make help             # list every target
+$ make build            # web/dist embedded into bin/bindholed
+$ make test-engine      # gofmt + go vet + go test in a golang container
+$ make test-web         # eslint + prettier + vue-tsc + vitest in a node container
+$ make lint-shell       # shellcheck over the installer and its tests
+$ make test-installer   # installs, upgrades and removes bindhole in a container
+$ make e2e              # installs it in a container, and uses it from another one
+$ make dev-engine       # engine alone on http://localhost:8087, password: bindhole
+$ make dev              # engine :8087 + Vite dev server :5173 for the browser
+```
+
+Override the runtime with `make CONTAINER=docker <target>`. That works for all targets but
+`make test-installer` and `make e2e`, which need podman, as they start a container with
+systemd. Those two use Debian 12, unless you name another system, like
+`make e2e TEST_IMAGE=fedora:latest`. Cache volumes (`bindhole-gocache`, `bindhole-gomod`,
+`bindhole-nodemodules`) keep repeat runs fast; `make distclean` removes them.
+
+[`.github/workflows/ci.yml`](.github/workflows/ci.yml) is a workflow for GitHub Actions
+that runs all of these tests, on every system that the installer supports.
+[AGENTS.md](AGENTS.md) describes the layout of the code and the rules for changes.
+
+With `make dev` running, open http://localhost:5173 and log in with the password
+`bindhole`. A change in `web/` is visible at once; one in `engine/` needs a
+restart. There is no BIND in the container, so you can edit zones, but not apply the
+changes. The servers are reachable from this machine only, unless you use
+`make DEV_BIND=0.0.0.0 dev`. From another machine, open the IP address of this one,
+as Vite refuses other host names than `localhost`.
+
+## Configuration
+
+`bindholed` reads `/etc/bindhole/bindhole.conf` when it starts. After a change:
+`systemctl restart bindholed`. The file must exist, but every key is optional. These
+are the defaults:
+
+```toml
+listen = "0.0.0.0:8087"             # web UI and REST API; "[::]:8087" adds IPv6
+state_dir = "/var/lib/bindhole"     # has the backups of changed files
+
+[auth]
+password_hash = ""                  # argon2id; while empty, web login is off
+token_file = "/etc/bindhole/token"  # API token, created on the first start
+session_timeout = "30m"             # for a browser session that is not used
+
+[bind]
+rndc = "/usr/sbin/rndc"
+rndc_key = ""                       # key file for rndc -k; empty: rndc decides
+checkzone = "/usr/bin/named-checkzone"
+checkconf = "/usr/bin/named-checkconf"
+service = "named"                   # the systemd unit for a restart
+named_conf = "/etc/bind/named.conf"
+zone_conf = "/etc/bind/named.conf.bindhole"  # gets a statement for each new zone
+zone_dir = "/etc/bind/zones"        # has a file example.com.zone for example.com
+serial = "date"                     # like 2026121500; or "increment": 1, 2, 3, ...
+```
+
+A misspelled key is an error, so that a typo cannot leave the API open by
+accident.
+
+The paths are those of Debian and Ubuntu. On openSUSE and Fedora, the installer writes
+these into the file:
+
+```toml
+[bind]
+named_conf = "/etc/named.conf"
+zone_conf = "/etc/named.conf.bindhole"
+zone_dir = "/var/lib/named/bindhole"    # on Fedora: /var/named/bindhole
+```
+
+bindhole keeps the `zone` statements in a file of its own, `zone_conf`. `named.conf` has to
+include it. The installer adds this line, on Debian and Ubuntu to
+`/etc/bind/named.conf.local`. If you change `zone_conf`, change the line as well.
+
+## Web UI
+
+`bindholed` serves the UI on port 8087. There is no login without a password. If you
+skipped it in the installer, or forgot it, set one with `bindhole password`.
+
+The UI saves every change at once, but `named` serves it only after **Apply
+changes**. This button appears after a change that you made in the same browser. For
+other changes, for example those of a script, there is **Reload** on the dashboard.
+
+In a reverse zone you can enter addresses: bindhole turns the network `192.0.2.0/24`
+into the zone `2.0.192.in-addr.arpa`, and `192.0.2.25` into the name `25` in it.
+
+## REST API
+
+| Request                                 | Credentials      | What it does                            |
+|-----------------------------------------|------------------|-----------------------------------------|
+| `POST /api/auth`                        | none             | log in, start a browser session         |
+| `DELETE /api/auth`                      | session          | log out                                 |
+| `GET /api/auth/session`                 | none             | is this browser logged in?              |
+| `PUT /api/auth/password`                | session or token | set the web password, end all sessions  |
+| `GET /api/info`                         | session or token | version of bindhole, status of `named`  |
+| `GET /api/bind/status`                  | session or token | status of `named`                       |
+| `POST /api/bind/reload`                 | session or token | `rndc reload`                           |
+| `POST /api/bind/reconfig`               | session or token | `rndc reconfig`                         |
+| `POST /api/bind/restart`                | session or token | `systemctl restart named`               |
+| `GET /api/config/named`                 | session or token | show the options of `named`             |
+| `PUT /api/config/named`                 | session or token | change some of them                     |
+| `GET /api/zones`                        | session or token | list the zones                          |
+| `POST /api/zones`                       | session or token | create a zone                           |
+| `GET /api/zones/{zone}`                 | session or token | settings and warnings of a zone         |
+| `PUT /api/zones/{zone}`                 | session or token | change its SOA record and default TTL   |
+| `DELETE /api/zones/{zone}`              | session or token | delete it, but keep a backup            |
+| `GET /api/zones/{zone}/records`         | session or token | list records, also `?name=www&type=A`   |
+| `POST /api/zones/{zone}/records`        | session or token | add a record                            |
+| `PUT /api/zones/{zone}/records/{id}`    | session or token | replace a record, which changes its ID  |
+| `DELETE /api/zones/{zone}/records/{id}` | session or token | delete a record                         |
+
+Scripts send the token from `token_file`, which only root can read:
+
+```console
+$ token=$(sudo cat /etc/bindhole/token)
+$ curl -H "Authorization: Bearer $token" http://localhost:8087/api/info
+```
+
+With `make dev-engine`, it is in the container:
+`podman exec bindholed-dev cat /tmp/bindhole-token`.
+
+Browsers log in with `{"password": "…"}` at `POST /api/auth`, and get a cookie plus a
+CSRF token. In such a session, every request other than `GET` must repeat that token in the
+`X-CSRF-Token` header; `GET /api/auth/session` returns it again after a page
+load. A session ends when it is not used for `session_timeout`, after 24 hours at the
+latest, and when `bindholed` restarts. To change the password in a session, send the old
+one as well, as `current_password`.
+
+Errors have the form `{"error": {"key": "unauthorized", "message": "…"}}`.
+
+### Zones and records
+
+```console
+$ curl -H "Authorization: Bearer $token" -H "Content-Type: application/json" \
+    -d '{"name": "example.com", "records": [
+          {"name": "@", "type": "NS", "data": ["ns1"]},
+          {"name": "ns1", "type": "A", "data": ["192.0.2.1"]}]}' \
+    http://localhost:8087/api/zones
+$ curl -H "Authorization: Bearer $token" -H "Content-Type: application/json" \
+    -d '{"name": "www", "ttl": 300, "type": "A", "data": ["192.0.2.2"]}' \
+    http://localhost:8087/api/zones/example.com/records
+```
+
+A new zone needs an `NS` record for itself. `default_ttl` and the fields of `soa`
+(`mname`, `rname`, `refresh`, `retry`, `expire`, `minimum`) are optional. Only a
+reverse zone like `2.0.192.in-addr.arpa` needs the `rname`, which is the mail
+address of the admin with a dot in place of the `@`.
+
+`named` serves a change after the next `POST /api/bind/reload`. For a new or
+deleted zone, `POST /api/bind/reconfig` is enough, and faster. bindhole adds and
+removes the `zone` statements itself, but only in its own file. If you wrote a
+statement somewhere else, remove it before you delete the zone.
+
+The `data` of a record is what follows the type in a zone file, as a list of
+strings:
+
+| Type                 | `data`                                                |
+|----------------------|-------------------------------------------------------|
+| `A`, `AAAA`          | address                                               |
+| `CNAME`, `NS`, `PTR` | name                                                  |
+| `MX`                 | preference, name                                      |
+| `SRV`                | priority, weight, port, name                          |
+| `CAA`                | flags, tag, value                                     |
+| `TXT`                | one or more texts without quotes; long ones are split |
+
+- Names work as in a zone file: `www` is in the zone, `www.example.net.` with a
+  dot at the end is a full name, and `@` is the zone itself. bindhole does not
+  accept `www.example.net` without the dot, as that would mean
+  `www.example.net.example.com.`.
+- Without a `ttl`, a record has the default TTL of the zone. All records with the
+  same name and type share one TTL, so a new one takes that of the others, and
+  setting a TTL changes it for all of them.
+- Records of other types are in the list as well, marked with `read_only`.
+
+Comments and the layout of a zone file survive every change, except for a comment
+behind a record that you delete. If bindhole is not sure that it reads a file like
+BIND does, it refuses to edit it. This concerns files with `$INCLUDE` or
+`$GENERATE`, and zones for which `named` has a journal (`example.com.zone.jnl`)
+because it changes or signs them itself.
+
+### Options of named
+
+`GET /api/config/named` shows the options that bindhole can edit, and the file that
+they are in. An option that is not set is `null`:
+
+```json
+{
+  "file": "/etc/bind/named.conf.options",
+  "options": {
+    "allow-query": null,
+    "allow-transfer": ["192.0.2.53", "!any"],
+    "listen-on": {"port": null, "addresses": ["any"]},
+    "listen-on-v6": {"port": null, "addresses": ["any"]},
+    "recursion": false,
+    "version": "none"
+  },
+  "read_only": {},
+  "warnings": []
+}
+```
+
+`PUT` changes the options in the request and leaves the others alone. A `null`
+removes an option:
+
+```console
+$ curl -X PUT -H "Authorization: Bearer $token" -H "Content-Type: application/json" \
+    -d '{"options": {"recursion": false, "allow-transfer": ["none"], "version": null}}' \
+    http://localhost:8087/api/config/named
+```
+
+`named` uses the new values after the next `POST /api/bind/reconfig`. None of these
+options needs a restart.
+
+| Option                      | Meaning                                                   | If it is not set                              |
+|-----------------------------|-----------------------------------------------------------|-----------------------------------------------|
+| `listen-on`, `listen-on-v6` | own addresses and port (`null`: 53) for queries           | all addresses                                 |
+| `allow-query`               | who may ask for records                                   | everyone                                      |
+| `allow-transfer`            | who may copy whole zones                                  | **everyone** in BIND 9.18, nobody in 9.20     |
+| `recursion`                 | look up names of other zones for clients?                 | yes, for the networks of the server           |
+| `version`                   | answer to a query for the version; `"none"` for no answer | the real version                              |
+
+- A list can have addresses, networks like `192.0.2.0/24`, the words `any`, `none`,
+  `localhost` and `localnets`, and names of `acl` statements. A `!` in front means
+  "not". The first entry that fits a client decides.
+- Other entries, like keys, stay in the list, but bindhole cannot add new ones.
+- What bindhole cannot edit is in `read_only`, for example several `listen-on`
+  statements. `warnings` has what `named-checkconf` says about the configuration.
+
+Here, too, comments and the layout survive, except for a comment behind an option
+that you remove. bindhole finds the `options` statement by following the `include`
+statements from `named_conf`. It skips those without a full path. If it cannot
+follow an `include` inside of `options`, an option could be set there. Then only
+the options that are set elsewhere can be edited, and not `listen-on` and
+`listen-on-v6`.
+
+`POST /api/bind/restart` first checks the configuration and all zones, and refuses
+the restart if `named` might not come back.
+
+### Backups
+
+Before each change of a zone file or of `named.conf`, the old file goes to
+`/var/lib/bindhole/backups/`. Only `uninstall.sh --purge` deletes them. A name has the zone,
+or the file of `named.conf`, and the time in UTC, like
+`example.com-20261222T142501.123456Z`. Only root can read them.
+
+bindhole cannot restore a backup for you. Copy it over the file that it belongs to. For a
+zone, raise the serial in the SOA record above the current one, as secondary servers ignore
+older data, check the file with `named-checkzone`, and run `bindhole reload`. For a file of
+`named.conf`, check with `named-checkconf`, and run `bindhole reconfig`. If you deleted a
+zone, create it again first, so that its file has the owner and permissions that `named`
+needs.
+
+## Security notes
+
+`bindholed` runs as root on the BIND host and listens on `0.0.0.0:8087` by
+default. Firewall the port or set `listen = "127.0.0.1:8087"` in
+`/etc/bindhole/bindhole.conf`, and then restart `bindholed`. The web password hash and the
+CLI bearer token live in `/etc/bindhole/` (mode 0600, root-owned). Whoever has the token
+can do everything that the web UI can do. After five wrong passwords, a client has only one
+attempt every ten seconds.
+
+`bindholed` speaks plain HTTP. Outside a trusted network, use an SSH tunnel or
+a reverse proxy with TLS, and keep port 8087 closed for others. A tunnel is
+`ssh -L 8087:localhost:8087 ns1.example.com`, and then the web UI is at
+http://localhost:8087. A proxy has to serve bindhole at the root of its host name, not
+under a path like `/bindhole/`. Behind a proxy, all clients share one login limit.
+
+Every zone-file and `named.conf` write is validate-before-commit: temp file →
+`named-checkzone`/`named-checkconf` → atomic rename, with timestamped backups
+in `/var/lib/bindhole/backups/`.
+
+## License
+
+Copyright (C) 2026 bindhole contributors
+
+bindhole is free software under the [GNU Affero General Public License](LICENSE), either
+version 3 of the License, or (at your option) any later version (`AGPL-3.0-or-later`). It
+comes without any warranty. If you change bindhole and let others use it over a network,
+section 13 of the license requires that you offer them your source code.

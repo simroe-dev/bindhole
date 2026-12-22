@@ -1,0 +1,25 @@
+# Config for `make dev-engine`. The password is public, so this is not a
+# starting point for a real installation.
+
+# All interfaces of the container. The Makefile decides who can reach it: only
+# this machine, unless you set DEV_BIND.
+listen = "0.0.0.0:8087"
+# Everything in /tmp is gone when the container stops.
+state_dir = "/tmp/bindhole-state"
+
+[auth]
+# Password: bindhole
+password_hash = "$argon2id$v=19$m=65536,t=3,p=4$bE8wYmVPWi9CZmxXVDcwUA$FFGE7EZtqACMxCerVaEflXWLa6CvX4aXf0GdlgjrOWc"
+# Read it with: podman exec bindholed-dev cat /tmp/bindhole-token
+token_file = "/tmp/bindhole-token"
+
+[bind]
+# The dev container has no BIND, so the status says that named is unreachable.
+# The stand-ins for its checkers find everything good, unless the text "reject me"
+# is in it.
+checkzone = "/src/engine/internal/bind/testdata/fake-checkzone.sh"
+checkconf = "/src/engine/internal/bind/testdata/fake-checkconf.sh"
+# The Makefile makes both files, the first one from dev/named.conf.
+named_conf = "/tmp/named.conf"
+zone_conf = "/tmp/named.conf.bindhole"
+zone_dir = "/tmp/bindhole-zones"

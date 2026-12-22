@@ -1,0 +1,8 @@
+rndc: connection to remote host closed.
+* This may indicate that the
+* remote server is using an older
+* version of the command protocol,
+* this host is not authorized to connect,
+* the clocks are not synchronized,
+* the key signing algorithm is incorrect
+* or the key is invalid.

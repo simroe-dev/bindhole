@@ -1,0 +1,77 @@
+# AGENTS.md
+
+## Project overview
+
+bindhole is a companion to the Pi-hole suite: instead of managing a recursive
+dnsmasq resolver, it manages an **authoritative BIND server** through a web
+interface. It is a single monorepo mirroring the layout of Pi-hole's three
+repositories. BIND itself is the engine; bindhole is the management layer —
+it safely edits zone files and `named.conf`, validates and applies changes via
+`rndc`, and serves a REST API + embedded web UI.
+
+## Repository layout
+
+- `Makefile` — the container entry point; every target runs in an OCI image via `$(CONTAINER)` (default podman)
+- `Dockerfile` — multi-stage production build (web → engine with embedded dist → runtime image)
+- `engine/cmd/bindholed/` — daemon entry point (≈ FTL), and one-time jobs for the installer (`--get`, `--add-include`, `--remove-include`)
+- `engine/internal/config/` — TOML config loading + validation
+- `engine/internal/api/` — REST handlers, one file per area (mirrors FTL's `src/api/*.c`)
+- `engine/internal/auth/` — argon2id password hash, sessions + CSRF, bearer API token
+- `engine/internal/bind/` — the core: zone tokenizer/editor, named.conf parser/editor, validation gate, rndc control
+- `engine/internal/webui/` — `go:embed` of the built UI (mirrors FTL bundling its web assets)
+- `web/src/` — Vue 3 app: typed API client, Pinia stores, router, views, components
+- `web/tests/` — vitest; `helpers.ts` runs the whole UI against a fake `bindholed`
+- `installer/` — install.sh/uninstall.sh, `bindhole` CLI, `advanced/Scripts/`, `advanced/Templates/`, bash completion, manpage (≈ pi-hole/)
+- `test/` — `run.sh` (BATS in distro containers), `installer/` (the tests and the image that they run in), `e2e/` (a server and a client, each in a container)
+- `.github/workflows/ci.yml` — runs the targets of the `Makefile` on GitHub
+- `.devcontainer/` — dev container: Go + Node 26 + shellcheck + BATS + bind9utils
+- `dev/` — config for `make dev-engine`; its password is public
+
+## Dev environment tips
+
+- **Container-first**: the host needs only podman (or docker) + git + make. Do not install Go, Node, shellcheck or BATS on the host; do not add Makefile targets that assume host toolchains.
+- `make help` lists every target. Verification: `make test-engine`, `make test-web`, `make lint-shell`, `make test-installer`, `make e2e`; full build: `make build`.
+- podman cannot run inside Claude Code's sandboxed Bash environment (`/run` is a read-only tmpfs there, and podman needs `/run/user/<uid>/libpod`); container commands run outside the sandbox via the permission prompt.
+- Cache volumes (`bindhole-gocache`, `bindhole-gomod`, `bindhole-nodemodules`) keep repeat container runs fast; `make distclean` removes them.
+- Installed scripts must remain executable; keep them bash-compatible across all supported distros (Debian 12+/Ubuntu 22.04+, openSUSE, Fedora).
+
+## Testing instructions
+
+- Engine: `make test-engine` (gofmt check + go vet + go test). Zone-editor and named.conf tests use fixture files in `engine/internal/bind/testdata/` and a **fake `named-checkzone`** and **`named-checkconf`** wired through the configurable validator paths — no BIND installation needed for unit tests.
+- Web: `make test-web` (eslint + prettier + vue-tsc + vitest). Tests of pages find buttons and fields by the text that a user sees, and check what was sent to the API.
+- Installer: `make lint-shell` (shellcheck is enforced, CI runs it) and `make test-installer` (BATS in a Debian container with systemd, mirroring `pi-hole/test/run.sh`). These tests install, upgrade and remove BIND and bindhole for real; only what cannot be real there has stand-ins. `make test-installer TEST_IMAGE=fedora:latest` runs them on another distribution: do that for each one that a change concerns.
+- End-to-end: `make e2e` — installs the binary of `make build` like on a server, in a container with systemd, and uses it over a podman network from another container. There, `test/e2e/client.bats` changes zones and options like the web UI does, and asks the real BIND with `dig` whether it serves the result. It also takes a `TEST_IMAGE`.
+- Run the relevant target(s) before proposing changes; CI runs the full set.
+- Add or update tests for any behavioural change.
+
+## PR instructions
+
+- v1 scope is zones + records CRUD, named.conf options editing, and rndc control. TSIG, ACLs, views, DNSSEC, query logs and dynamic updates are out of scope — do not implement them speculatively.
+- Stability comes before features (same philosophy as Pi-hole): prefer conservative, well-tested changes; every write path is validate-before-commit.
+- Never pass user-supplied strings through a shell. All external calls (`rndc`, `named-checkzone`, `named-checkconf`, `systemctl`) go through `exec.Command` argument arrays.
+- Match the existing style of surrounding code: Go via gofmt, bash shellcheck-clean with quoted variables, web via prettier/eslint.
+- Use Unix line endings (LF). Code is licensed under the GNU AGPL, version 3 or later (`AGPL-3.0-or-later`).
+- The correct project spelling is "bindhole" (all lowercase, no hyphen).
+
+## Security considerations
+
+- `bindholed` runs as root on the BIND host and edits files under `/etc/bind`; quote and validate everything, and treat all API input as untrusted.
+- Zone and `named.conf` writes are gated: temp file → `named-check*` → atomic rename, with timestamped backups in `/var/lib/bindhole/backups/`. Never write a zone file in place, and never skip the validation gate.
+- Secrets live in `/etc/bindhole/` (config with the argon2id password hash + bearer API token, mode 0600, root-owned). The web UI defaults to `0.0.0.0:8087` — keep the README's firewall/localhost-bind warning accurate.
+- All users of a system can see the arguments of its processes. In the scripts, the API token and passwords go through pipes only.
+- Login is rate-limited; browser sessions use a cookie + `X-CSRF-Token` header (mirroring Pi-hole's approach); CLI/automation uses the bearer token.
+- Zone files containing `$GENERATE`/`$INCLUDE` or other unsupported syntax must be rejected for editing with a clear error, never guessed at.
+- The engine sends a strict `Content-Security-Policy`: the UI cannot use inline scripts or styles, `data:` URLs, or anything from another server. Never use `v-html`, as names and texts in zone files are untrusted.
+- `web/.npmrc` keeps npm from running scripts of packages and from installing versions that are younger than a week. Leave it that way, and be slow to add dependencies: what is in the UI can do everything that the admin can.
+- If you believe you have found a vulnerability, report it privately (GitHub security advisory process), not via a public issue.
+
+## Common pitfalls
+
+- Editing zone files without preserving comments/layout — the tokenizer/editor must stay conservative; reject unsupported directives rather than risk corruption.
+- Forgetting the SOA serial bump: every record change must bump the serial (timestamp or increment, per config).
+- Assuming the host has a toolchain — everything builds and verifies in containers.
+- Changing installer behaviour without updating the BATS tests in `test/`.
+- Reading `bindhole.conf` or editing `named.conf` with bash. The scripts let `bindholed` do both, so that there is one parser and one validation gate.
+- Adding a setting without adding it to `installer/manpages/bindhole.8` (a test of the engine compares them).
+- Using a colour of Tailwind like `bg-black`: `web/src/style.css` defines all colours that exist, and a class for another one does nothing, without any error.
+- Publishing privileged host ports — rootless podman constraints mean e2e/dev stay on high ports (8087/5173) or inside podman networks.

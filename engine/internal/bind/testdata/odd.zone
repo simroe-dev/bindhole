@@ -1,0 +1,29 @@
+; What BIND accepts, although it looks wrong. There is no $TTL, ( and no end ".
+@ ( 1h30m ; as long as nothing else is given
+ in) soa NS.Example.Test. john\.doe ( 1 2
+3 ) 4 5
+   ; only a comment
+	 in ns ns.example.net. ; the TTL is 5400
+\097bc 0600 Class1 A 192.0.2.1 ;;
+	 A 192.0.2.2	; 600 from now on
+IN IN 1W2d A 192.0.2.3
+  a 192.0.2.4
+60 60 A 192.0.2.5
+A A 192.0.2.6
+soa TXT soa ( "a;b" ; not "this
+"(c" d\;e
+) "f\"g""h" \"i "" "\\" "caf\195\169" "$TTL 5"
+$origin sub
+a\.b 300 MX ( 010
+@)
+www.example.test. PTR .
+ CAA 128 iodef "mailto:a@example.net; x=1"
+$Origin EXAMPLE.test.
+other.example.net. A 192.0.2.7
+WWW HTTPS 1 . alpn="h2,h3" ipv4hint=192.0.2.8
+sp\ ace 1d TYPE65400 \# 2 ab CD
+q\@\$\(\" SRV 0 0 5060 .
+$TTL 2h
+x A 192.0.2.9
+$TTL 60
+y 1h A 192.0.2.10

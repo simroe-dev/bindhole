@@ -1,0 +1,36 @@
+$TTL 3600	; 1 hour
+example.test.		IN SOA	ns1.example.test. hostmaster.example.test. (
+				2026121400 ; serial
+				14400      ; refresh (4 hours)
+				3600       ; retry (1 hour)
+				1209600    ; expire (2 weeks)
+				3600       ; minimum (1 hour)
+				)
+			NS	ns1.example.test.
+			NS	ns2.example.net.
+			MX	10 mail.example.test.
+			MX	20 mail.example.net.
+			TXT	"v=spf1 mx -all"
+			CAA	0 issue "letsencrypt.org"
+key._domainkey.example.test. TXT "v=DKIM1; k=rsa; " "p=MFwwDQYJKoZIhvcNAQEBBQADSwAwSAJBAKj34Gkx"
+_sip._tcp.example.test.	SRV	0 5 5060 sip.example.net.
+branch.example.test.	A	192.0.2.64
+pc.branch.example.test.	A	192.0.2.65
+$TTL 86400	; 1 day
+router.branch.example.test. A	192.0.2.66
+$TTL 3600	; 1 hour
+*.dev.example.test.	CNAME	www.example.test.
+ftp.example.test.	CNAME	www.example.test.
+mail.example.test.	A	192.0.2.2
+ns1.example.test.	A	192.0.2.1
+			AAAA	2001:db8::1
+printer.example.test.	A	192.0.2.20
+			HINFO	"LaserJet 4" "none"
+$TTL 300	; 5 minutes
+www.example.test.	A	192.0.2.3
+			A	192.0.2.4
+			AAAA	2001:db8::3
+$TTL 3600	; 1 hour
+_443._tcp.www.example.test. TLSA 3 1 1 (
+				0123456789ABCDEF0123456789ABCDEF0123456789AB
+				CDEF0123456789ABCDEF )

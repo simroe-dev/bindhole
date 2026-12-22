@@ -1,0 +1,25 @@
+root = true
+
+[*]
+charset = utf-8
+end_of_line = lf
+insert_final_newline = true
+trim_trailing_whitespace = true
+
+[*.{go,py}]
+indent_style = tab
+
+[Makefile]
+indent_style = tab
+
+[*.{sh,bash,bats}]
+indent_style = space
+indent_size = 4
+
+[*.{js,mjs,ts,vue,json,css,html,yml,yaml,toml,md}]
+indent_style = space
+indent_size = 2
+
+[*.{8,5}]
+indent_style = space
+indent_size = 2

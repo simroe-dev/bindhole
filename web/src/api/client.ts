@@ -1,0 +1,128 @@
+import { UserError } from "../lib/task";
+
+/** Why a request failed. */
+export class ApiError extends UserError {
+  constructor(
+    readonly status: number, // of HTTP, or 0 if there was no answer
+    readonly key: string, // of bindholed, see README.md
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+type Method = "GET" | "POST" | "PUT" | "DELETE";
+
+// Longer than the slowest answer of bindholed, see WriteTimeout in main.go.
+const requestTimeoutMs = 200_000;
+
+interface Refusal {
+  error: { key: string; message: string };
+}
+
+let csrfToken = "";
+let sessionLost = () => {};
+
+/** Sets the token that bindholed wants to see in every request other than GET. */
+export function setCsrfToken(token: string): void {
+  csrfToken = token;
+}
+
+/** Sets what happens when bindholed no longer accepts the session. */
+export function onSessionLost(handler: () => void): void {
+  sessionLost = handler;
+}
+
+/** Sends a request to bindholed and returns the JSON that it answers. */
+export async function request<T>(
+  method: Method,
+  path: string,
+  body?: unknown,
+  retry = true,
+): Promise<T> {
+  try {
+    return await send<T>(method, path, body);
+  } catch (error) {
+    const key = error instanceof ApiError && error.key;
+    if (key === "csrf" && retry) {
+      // Someone has logged in again in another tab. The browser shares the new
+      // cookie with this one, but not the token.
+      setCsrfToken((await getSession()).csrf ?? "");
+      return request<T>(method, path, body, false);
+    }
+    if (key === "unauthorized") sessionLost();
+    throw error;
+  }
+}
+
+export interface Session {
+  valid: boolean;
+  csrf?: string;
+}
+
+export async function getSession(): Promise<Session> {
+  return (await send<{ session: Session }>("GET", "/auth/session")).session;
+}
+
+async function send<T>(
+  method: Method,
+  path: string,
+  body?: unknown,
+): Promise<T> {
+  const headers: Record<string, string> = { Accept: "application/json" };
+  if (method !== "GET") headers["X-CSRF-Token"] = csrfToken;
+  if (body !== undefined) headers["Content-Type"] = "application/json";
+
+  let response: Response;
+  let text: string;
+  try {
+    response = await fetch(`/api${path}`, {
+      method,
+      headers,
+      body: body === undefined ? null : JSON.stringify(body),
+      signal: AbortSignal.timeout(requestTimeoutMs),
+    });
+    text = await response.text();
+  } catch {
+    throw new ApiError(0, "no_answer", "There is no answer from bindhole.");
+  }
+  // Exemption: bindholed answers 204 only where T is void.
+  if (response.status === 204) return undefined as T;
+  const answer = parse(text);
+  // Exemption: api/types.ts describes what bindholed answers.
+  if (response.ok && answer !== undefined) return answer as T;
+  if (isRefusal(answer)) {
+    const { key, message } = answer.error;
+    throw new ApiError(response.status, key, message);
+  }
+  // This comes from a proxy in between, or from Vite during development.
+  throw new ApiError(
+    response.status,
+    "no_answer",
+    `There is no answer from bindhole, only the status ${response.status} from a server in front of it.`,
+  );
+}
+
+/** Tells whether an answer says why bindholed refused a request. */
+function isRefusal(answer: unknown): answer is Refusal {
+  if (typeof answer !== "object" || answer === null || !("error" in answer)) {
+    return false;
+  }
+  const { error } = answer;
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    "key" in error &&
+    typeof error.key === "string" &&
+    "message" in error &&
+    typeof error.message === "string"
+  );
+}
+
+function parse(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+}

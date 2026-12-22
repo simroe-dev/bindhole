@@ -1,0 +1,131 @@
+@import "tailwindcss" source("./");
+
+/* The colours are named after what they are for. A theme is a list of values. */
+:root {
+  color-scheme: dark;
+  --page: oklch(0.19 0.015 230);
+  --panel: oklch(0.235 0.018 230);
+  --raised: oklch(0.3 0.022 230);
+  --line: oklch(0.35 0.02 230);
+  --edge: oklch(0.56 0.025 230);
+  --ink: oklch(0.94 0.008 230);
+  --muted: oklch(0.74 0.02 230);
+  --accent: oklch(0.79 0.12 175);
+  --on-accent: oklch(0.2 0.03 200);
+  --good: oklch(0.79 0.15 150);
+  --warn: oklch(0.84 0.13 80);
+  --warn-soft: oklch(0.31 0.045 80);
+  --bad: oklch(0.75 0.15 25);
+  --bad-soft: oklch(0.3 0.07 25);
+  --shade: oklch(0 0 0 / 0.6);
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+  --page: oklch(0.97 0.004 230);
+  --panel: oklch(1 0 0);
+  --raised: oklch(0.94 0.008 230);
+  --line: oklch(0.88 0.01 230);
+  --edge: oklch(0.62 0.02 230);
+  --ink: oklch(0.27 0.02 230);
+  --muted: oklch(0.49 0.02 230);
+  --accent: oklch(0.49 0.09 180);
+  --on-accent: oklch(1 0 0);
+  --good: oklch(0.5 0.12 150);
+  --warn: oklch(0.48 0.1 70);
+  --warn-soft: oklch(0.95 0.05 85);
+  --bad: oklch(0.51 0.19 27);
+  --bad-soft: oklch(0.95 0.03 25);
+  --shade: oklch(0 0 0 / 0.4);
+}
+
+@theme inline {
+  --color-*: initial; /* only these, so a class like bg-black does not exist */
+  --color-page: var(--page);
+  --color-panel: var(--panel);
+  --color-raised: var(--raised); /* buttons, the current page */
+  --color-line: var(--line);
+  --color-edge: var(--edge); /* around what people can type into */
+  --color-ink: var(--ink);
+  --color-muted: var(--muted);
+  --color-accent: var(--accent);
+  --color-on-accent: var(--on-accent);
+  --color-good: var(--good);
+  --color-warn: var(--warn);
+  --color-warn-soft: var(--warn-soft);
+  --color-bad: var(--bad);
+  --color-bad-soft: var(--bad-soft);
+  --color-shade: var(--shade); /* over the page behind a dialog */
+}
+
+@layer base {
+  body {
+    @apply bg-page text-ink accent-accent;
+  }
+
+  h1 {
+    @apply text-xl font-semibold wrap-anywhere;
+  }
+
+  h2 {
+    @apply text-base font-semibold wrap-anywhere;
+  }
+
+  :focus-visible {
+    @apply outline-2 outline-offset-2 outline-accent;
+  }
+
+  a {
+    @apply text-accent underline-offset-4 hover:underline;
+  }
+}
+
+@layer components {
+  .panel {
+    @apply rounded-lg border border-line bg-panel p-4;
+  }
+
+  .button {
+    @apply inline-flex cursor-pointer items-center justify-center rounded-md border border-line bg-raised px-3 py-1.5 text-sm font-medium whitespace-nowrap hover:border-edge aria-disabled:cursor-default aria-disabled:opacity-60;
+  }
+
+  .button-primary {
+    @apply border-accent bg-accent text-on-accent hover:border-ink;
+  }
+
+  .button-danger {
+    @apply border-bad bg-bad-soft text-bad hover:border-ink;
+  }
+
+  .label {
+    @apply mb-1 block text-sm font-medium;
+  }
+
+  .hint {
+    @apply text-sm text-muted;
+  }
+
+  .input {
+    @apply block w-full rounded-md border border-edge bg-page px-3 py-1.5 text-sm placeholder:text-muted;
+  }
+
+  .name {
+    @apply font-mono text-[0.8125rem] wrap-anywhere;
+  }
+
+  .table {
+    @apply w-full text-left text-sm;
+
+    th {
+      @apply border-b border-line px-3 py-2 font-medium text-muted;
+    }
+
+    td {
+      @apply border-b border-line px-3 py-2 align-baseline;
+    }
+
+    tr:last-child td {
+      @apply border-b-0;
+    }
+  }
+}

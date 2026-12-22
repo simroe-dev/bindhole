@@ -1,0 +1,42 @@
+; example.test, the way people write a zone file
+$TTL 1h			; unless a record says otherwise
+@	IN	SOA	ns1.example.test. hostmaster.example.test. (
+			2026121400	; serial
+			4h		; refresh
+			1h		; retry
+			2w		; expire
+			1h )		; minimum
+
+; --- the zone itself ---
+		NS	ns1
+		NS	ns2.example.net.
+		MX	10 mail
+		MX	20 mail.example.net.	; backup
+		TXT	"v=spf1 mx -all"
+		CAA	0 issue "letsencrypt.org"
+
+; --- hosts ---
+ns1		A	192.0.2.1
+		AAAA	2001:db8::1
+mail		A	192.0.2.2
+www	300	A	192.0.2.3	; new since May
+	300	A	192.0.2.4
+	300	AAAA	2001:DB8:0:0:0:0:0:3
+ftp		CNAME	www
+*.dev		CNAME	www.example.test.
+printer		A	192.0.2.20
+printer		HINFO	"LaserJet 4" none
+;scanner	A	192.0.2.21
+
+; --- services ---
+_sip._tcp	SRV	0 5 5060 sip.example.net.
+_443._tcp.www	TLSA	3 1 1 ( 0123456789abcdef0123456789abcdef
+				0123456789abcdef0123456789abcdef )
+key._domainkey	TXT	( "v=DKIM1; k=rsa; "	; the mail server
+			  "p=MFwwDQYJKoZIhvcNAQEBBQADSwAwSAJBAKj34Gkx" )
+
+; --- the branch office ---
+$ORIGIN branch.example.test.
+@		A	192.0.2.64
+pc		A	192.0.2.65
+router	1d IN	A	192.0.2.66

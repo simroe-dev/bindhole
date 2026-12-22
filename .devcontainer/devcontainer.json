@@ -1,0 +1,23 @@
+{
+  "name": "bindhole devcontainer",
+  "build": {
+    "dockerfile": "Dockerfile",
+    "context": ".."
+  },
+  "postCreateCommand": "cd web && npm ci",
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "golang.go",
+        "Vue.volar",
+        "dbaeumer.vscode-eslint",
+        "esbenp.prettier-vscode",
+        "timonwong.shellcheck",
+        "jetmartin.bats",
+        "EditorConfig.EditorConfig",
+        "github.vscode-github-actions",
+        "eamodio.gitlens"
+      ]
+    }
+  }
+}

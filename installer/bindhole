@@ -1,0 +1,77 @@
+#!/bin/bash
+# bindhole controls BIND and bindholed from the command line. What the commands do is in
+# /usr/lib/bindhole. They use the same API as the web UI.
+set -euo pipefail
+
+PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+readonly scripts="/usr/lib/bindhole"
+
+# shellcheck source=installer/advanced/Scripts/COL_TABLE
+source "${scripts}/COL_TABLE"
+# shellcheck source=installer/advanced/Scripts/utils.sh
+source "${scripts}/utils.sh"
+# shellcheck source=installer/advanced/Scripts/status.sh
+source "${scripts}/status.sh"
+# shellcheck source=installer/advanced/Scripts/reload.sh
+source "${scripts}/reload.sh"
+# shellcheck source=installer/advanced/Scripts/password.sh
+source "${scripts}/password.sh"
+# shellcheck source=installer/advanced/Scripts/zone.sh
+source "${scripts}/zone.sh"
+
+usage() {
+    cat <<'TEXT'
+Usage: bindhole <command>
+
+  status       show whether bindholed and BIND work
+  reload       let BIND read its configuration and all zones again
+  reconfig     let BIND read its configuration again, but only the zones that are new
+  restart      stop BIND and start it again
+  zones list   list the zones that bindhole manages
+  password     set the password of the web UI
+  version      show the versions of bindhole and BIND
+  help         show this text
+
+See also: man bindhole
+TEXT
+}
+
+# as_root ARGUMENTS: starts this command again with sudo, unless root has started it. Only
+# root can read the API token. sudo gets the whole path, as on some systems it does not
+# look for commands in /usr/local/bin.
+as_root() {
+    if [[ "${EUID}" -eq 0 ]]; then
+        return
+    fi
+    command -v sudo >/dev/null || die "Only root can use this command."
+    exec sudo /usr/local/bin/bindhole "$@"
+}
+
+case "$*" in
+    status)
+        as_root "$@"
+        show_status
+        ;;
+    reload | reconfig | restart)
+        as_root "$@"
+        control_bind "$1"
+        ;;
+    zones | "zones list")
+        as_root "$@"
+        list_zones
+        ;;
+    password)
+        as_root "$@"
+        change_password
+        ;;
+    version | -v | --version) show_version ;;
+    help | -h | --help) usage ;;
+    "")
+        usage >&2
+        exit 2
+        ;;
+    *)
+        fail "There is no command \"bindhole $*\". To see all: bindhole help"
+        exit 2
+        ;;
+esac

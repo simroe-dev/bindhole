@@ -1,0 +1,225 @@
+#!/usr/bin/env bats
+# Uses bindhole from another machine: it changes zones and options like the web UI does, and
+# asks BIND for the result. Each test goes on with the server as the one before has left it.
+# run-e2e.sh prepares the server, and says in SERVER and PASSWORD how to get in.
+
+# Each test is like a page of the web UI after it has been loaded again.
+setup() { csrf="$(api 200 GET auth/session | jq -r '.session.csrf // empty')"; }
+
+# load PATH [OPTION]...: loads a file of the web UI.
+load() {
+    local path="$1"
+    shift
+    curl --silent --show-error --max-time 30 "$@" "http://${SERVER}:8087${path}"
+}
+
+# api STATUS METHOD PATH [JSON]: sends a request, prints the answer, and checks the status.
+api() {
+    local answer status body=()
+    if [[ "$#" -gt 3 ]]; then
+        body=(--header "Content-Type: application/json" --data-binary "$4")
+    fi
+    answer="$(curl --silent --show-error --max-time 120 --request "$2" "${body[@]}" \
+        --cookie /tmp/cookies --cookie-jar /tmp/cookies --header "X-CSRF-Token: ${csrf:-}" \
+        --write-out '%{http_code}' "http://${SERVER}:8087/api/$3")"
+    status="${answer: -3}"
+    answer="${answer%"${status}"}"
+    if [[ "${status}" != "$1" ]]; then
+        printf 'The status of %s %s is %s, not %s:\n%s' "$2" "$3" "${status}" "$1" "${answer}" >&2
+        return 1
+    fi
+    printf '%s' "${answer}"
+}
+
+# ask NAME [TYPE] [OPTION]...: prints the records in the answer of BIND.
+ask() { query +answer "$@" | tr -s '\t ' ' ' | sort; }
+
+# verdict NAME [TYPE] [OPTION]...: prints the status and the flags of the answer.
+verdict() {
+    query +comments "$@" |
+        sed -nE 's/.* status: ([A-Z]+),.*/\1/p; s/^;; flags: ([a-z ]*);.*/\1/p' | paste -sd ' '
+}
+
+query() { dig "@${SERVER}" +time=2 +tries=1 +norecurse +noall "$@"; }
+
+# becomes TEXT COMMAND...: checks what a command prints. It tries for some seconds, as BIND
+# loads zones in the background.
+becomes() {
+    local text="$1" output
+    shift
+    for _ in {1..20}; do
+        output="$("$@" 2>&1)" || true
+        if [[ "${output}" == "${text}" ]]; then
+            return
+        fi
+        sleep 0.5
+    done
+    printf 'The output of "%s" is:\n%s\nIt should be:\n%s\n' "$*" "${output}" "${text}"
+    return 1
+}
+
+@test "The web UI loads" {
+    local page path types=""
+    page="$(load / --fail)"
+    while read -r path; do
+        types+="$(load "${path}" --fail --output /dev/null --write-out '%{content_type}') "
+    done < <(grep -oE '(href|src)="/[^"]+"' <<<"${page}" | cut -d '"' -f 2)
+    # Browsers refuse scripts and styles that are sent as something else.
+    [[ "${types}" == *javascript* && "${types}" == *text/css* && "${types}" == *image/svg+xml* ]]
+
+    [[ "$(load /zones/example.test --header "Accept: text/html")" == "${page}" ]]
+    [[ "$(load / --head)" == *"Content-Security-Policy: default-src 'self';"* ]]
+}
+
+@test "Nobody gets in without the password" {
+    api 401 GET zones
+    api 401 POST bind/reload
+    api 401 POST auth '{"password": "a wrong one"}'
+    api 401 GET zones
+}
+
+@test "The password opens a session" {
+    api 200 POST auth "$(jq -n --arg password "${PASSWORD}" '$ARGS.named')"
+    [[ "$(api 200 GET info | jq .named.reachable)" == true ]]
+    # The cookie alone is not enough for a change.
+    [[ "$(api 403 POST bind/reload)" == *X-CSRF-Token* ]]
+}
+
+@test "BIND answers other machines" {
+    api 200 PUT config/named '{"options": {
+        "listen-on": {"port": null, "addresses": ["any"]},
+        "listen-on-v6": {"port": null, "addresses": ["any"]},
+        "allow-query": ["any"],
+        "allow-transfer": ["any"],
+        "recursion": false}}'
+    api 204 POST bind/reconfig
+    becomes "REFUSED qr" verdict example.test SOA
+}
+
+@test "BIND serves a new zone" {
+    api 201 POST zones '{"name": "example.test", "records": [
+        {"name": "@", "type": "NS", "data": ["ns1"]},
+        {"name": "ns1", "type": "A", "data": ["10.9.8.1"]}]}'
+    api 204 POST bind/reconfig
+    becomes "NOERROR qr aa" verdict example.test SOA
+    becomes "example.test. 3600 IN NS ns1.example.test." ask example.test NS
+}
+
+@test "BIND serves a new record" {
+    api 201 POST zones/example.test/records '{"name": "host", "type": "A", "data": ["10.9.8.7"]}'
+    api 204 POST bind/reload
+    becomes "10.9.8.7" ask host.example.test A +short
+}
+
+# transfer ZONE: prints all records that BIND has in a zone, without the SOA record.
+transfer() { ask "$1" AXFR | grep -v ' SOA '; }
+
+@test "BIND serves records of all types" {
+    local record
+    while read -r record; do
+        api 201 POST zones/example.test/records "${record}"
+    done <<'RECORDS'
+{"name": "host", "type": "AAAA", "data": ["2001:db8::7"], "ttl": 300}
+{"name": "www", "type": "CNAME", "data": ["host"]}
+{"name": "@", "type": "MX", "data": ["10", "host"]}
+{"name": "@", "type": "TXT", "data": ["v=spf1 mx -all; \"quotes\" and \\", "für alle"]}
+{"name": "sub", "type": "NS", "data": ["ns.example.net."]}
+{"name": "_sip._tcp", "type": "SRV", "data": ["1", "2", "5060", "host"]}
+{"name": "@", "type": "CAA", "data": ["0", "issue", "ca.example.net"]}
+RECORDS
+    api 204 POST bind/reload
+    cat >/tmp/zone <<'ZONE'
+_sip._tcp.example.test. 3600 IN SRV 1 2 5060 host.example.test.
+example.test. 3600 IN CAA 0 issue "ca.example.net"
+example.test. 3600 IN MX 10 host.example.test.
+example.test. 3600 IN NS ns1.example.test.
+example.test. 3600 IN TXT "v=spf1 mx -all; \"quotes\" and \\" "f\195\188r alle"
+host.example.test. 300 IN AAAA 2001:db8::7
+host.example.test. 3600 IN A 10.9.8.7
+ns1.example.test. 3600 IN A 10.9.8.1
+sub.example.test. 3600 IN NS ns.example.net.
+www.example.test. 3600 IN CNAME host.example.test.
+ZONE
+    becomes "$(</tmp/zone)" transfer example.test
+}
+
+@test "BIND serves a reverse zone" {
+    api 201 POST zones '{"name": "8.9.10.in-addr.arpa", "soa": {"rname": "hostmaster.example.test."}, "records": [
+        {"name": "@", "type": "NS", "data": ["ns1.example.test."]},
+        {"name": "7", "type": "PTR", "data": ["host.example.test."]}]}'
+    api 204 POST bind/reconfig
+    becomes "7.8.9.10.in-addr.arpa. 3600 IN PTR host.example.test." ask -x 10.9.8.7
+}
+
+# record_id NAME TYPE: prints the ID of a record.
+record_id() { api 200 GET "zones/example.test/records?name=$1&type=$2" | jq -r '.records[0].id'; }
+
+@test "BIND serves changes of records" {
+    api 204 DELETE "zones/example.test/records/$(record_id www CNAME)"
+    api 200 PUT "zones/example.test/records/$(record_id host A)" '{"name": "host", "type": "A", "data": ["10.9.8.8"], "ttl": 60}'
+    api 204 POST bind/reload
+    becomes "host.example.test. 60 IN A 10.9.8.8" ask host.example.test A
+    becomes "NXDOMAIN qr aa" verdict www.example.test A
+}
+
+@test "A wrong record changes nothing" {
+    local zone records
+    zone="$(api 200 GET zones/example.test)"
+    records="$(api 200 GET zones/example.test/records)"
+    api 400 POST zones/example.test/records '{"name": "bad", "type": "A", "data": ["10.9.8.777"]}'
+    # Here it takes named-checkzone to find the mistake: ns2 has no address.
+    [[ "$(api 422 POST zones/example.test/records '{"name": "@", "type": "NS", "data": ["ns2"]}')" == *ns2.example.test* ]]
+
+    [[ "$(api 200 GET zones/example.test)" == "${zone}" ]]
+    [[ "$(api 200 GET zones/example.test/records)" == "${records}" ]]
+}
+
+@test "BIND follows its options" {
+    api 200 PUT config/named '{"options": {"version": "no version", "recursion": true, "allow-transfer": ["none"]}}'
+    api 204 POST bind/reconfig
+    becomes '"no version"' ask version.bind TXT CH +short
+    becomes "NOERROR qr aa rd ra" verdict example.test SOA +recurse
+    becomes "; Transfer failed." transfer example.test
+
+    api 200 PUT config/named '{"options": {"version": null, "recursion": false, "allow-query": ["127.0.0.1"]}}'
+    api 204 POST bind/reconfig
+    becomes "REFUSED qr" verdict example.test SOA
+
+    api 200 PUT config/named '{"options": {"allow-query": ["any"]}}'
+    api 204 POST bind/reconfig
+    becomes "NOERROR qr aa rd" verdict example.test SOA +recurse
+}
+
+@test "A wrong option changes nothing" {
+    local options
+    options="$(api 200 GET config/named)"
+    # It takes named-checkconf to find out that there is no access control list "friends".
+    [[ "$(api 422 PUT config/named '{"options": {"recursion": true, "allow-query": ["friends"]}}')" == *friends* ]]
+    [[ "$(api 200 GET config/named)" == "${options}" ]]
+}
+
+@test "BIND has everything again after a restart" {
+    local before after
+    before="$(api 200 GET bind/status | jq .boot_time)"
+    api 204 POST bind/restart
+    # The web UI also asks at once, and would say that BIND is not reachable.
+    after="$(api 200 GET bind/status)"
+    [[ "$(jq .reachable <<<"${after}")" == true ]]
+    [[ "$(jq .boot_time <<<"${after}")" != "${before}" ]]
+    becomes "10.9.8.8" ask host.example.test A +short
+    becomes "host.example.test." ask -x 10.9.8.7 +short
+}
+
+@test "BIND does not serve deleted zones" {
+    api 204 DELETE zones/example.test
+    api 204 DELETE zones/8.9.10.in-addr.arpa
+    api 204 POST bind/reconfig
+    becomes "REFUSED qr" verdict host.example.test A
+    becomes "REFUSED qr" verdict -x 10.9.8.7
+    [[ "$(api 200 GET zones)" == '{"zones":[]}' ]]
+}
+
+@test "The session ends" {
+    api 204 DELETE auth
+    api 401 GET zones
+}

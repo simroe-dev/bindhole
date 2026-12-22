@@ -1,0 +1,183 @@
+#!/usr/bin/env bats
+# Tests install.sh: what it makes of other systems, the way from a server without BIND to
+# one with bindhole, an upgrade, and what happens if something is wrong. Each test goes on
+# with the server as the one before has left it.
+
+# shellcheck source=test/installer/helpers.bash
+source "${BATS_TEST_DIRNAME}/helpers.bash"
+
+setup_file() { copy_release; }
+
+install() { bash "${release}/installer/install.sh" "$@"; }
+
+# detect LINE...: prints what the installer finds out with these lines in /etc/os-release.
+detect() {
+    printf '%s\n' "$@" >/tmp/os-release
+    bash -c 'source "$1"
+        detect_system /tmp/os-release
+        echo "${family} ${bind_package} ${include_in}:${named_conf} ${zone_conf} ${zone_dir}"' \
+        - "${release}/installer/install.sh"
+}
+
+@test "It knows how the systems package BIND" {
+    local debian="Debian bind9 /etc/bind/named.conf.local:/etc/bind/named.conf /etc/bind/named.conf.bindhole /etc/bind/zones"
+    local fedora="Fedora bind /etc/named.conf:/etc/named.conf /etc/named.conf.bindhole /var/named/bindhole"
+    local suse="openSUSE bind /etc/named.conf:/etc/named.conf /etc/named.conf.bindhole /var/lib/named/bindhole"
+
+    [[ "$(detect ID=debian 'VERSION_ID="12"')" == "${debian}" ]]
+    [[ "$(detect ID=debian)" == "${debian}" ]] # testing has no version
+    [[ "$(detect ID=ubuntu ID_LIKE=debian 'VERSION_ID="22.04"')" == "${debian}" ]]
+    [[ "$(detect ID=fedora VERSION_ID=45)" == "${fedora}" ]]
+    [[ "$(detect 'ID="opensuse-leap"' 'ID_LIKE="suse opensuse"' 'VERSION_ID="15.6"')" == "${suse}" ]]
+    [[ "$(detect 'ID="opensuse-tumbleweed"' 'ID_LIKE="opensuse suse"' 'VERSION_ID="20261214"')" == "${suse}" ]]
+}
+
+@test "It warns about a system that only resembles one of these" {
+    check 0 detect ID=debian 'VERSION_ID="11"' 'PRETTY_NAME="Debian GNU/Linux 11 (bullseye)"'
+    has "Nobody has tested bindhole on Debian GNU/Linux 11 (bullseye). It goes on as on Debian."
+    check 0 detect ID=ubuntu ID_LIKE=debian 'VERSION_ID="20.04"' 'PRETTY_NAME="Ubuntu 20.04.6 LTS"'
+    has "Nobody has tested bindhole on Ubuntu 20.04.6 LTS." "Debian bind9 "
+    check 0 detect ID=linuxmint 'ID_LIKE="ubuntu debian"' 'VERSION_ID="22"' 'PRETTY_NAME="Linux Mint 22"'
+    has "Nobody has tested bindhole on Linux Mint 22." "Debian bind9 "
+    check 0 detect 'ID="rocky"' 'ID_LIKE="rhel centos fedora"' 'VERSION_ID="9.5"' 'PRETTY_NAME="Rocky Linux 9.5"'
+    has "Nobody has tested bindhole on Rocky Linux 9.5. It goes on as on Fedora." "Fedora bind "
+
+    check 1 detect ID=arch 'PRETTY_NAME="Arch Linux"'
+    has "bindhole does not work on Arch Linux, only on Debian, Ubuntu, Fedora and openSUSE."
+}
+
+@test "It shows why a package cannot be installed" {
+    check 1 bash -c 'source "$1"
+        family=Debian missing=(bind9 jq)
+        apt-get() { echo "E: Unable to locate package"; return 100; }
+        command() { [[ "$2" != jq ]]; }
+        install_packages' - "${release}/installer/install.sh"
+    has "Installing bind9 jq" "E: Unable to locate package" "jq is still missing"
+}
+
+@test "It shows how to open the firewall" {
+    check 0 bash -c 'source "$1"
+        api() { :; }
+        show_status() { :; }
+        setting() { echo "0.0.0.0:8088"; }
+        systemctl() { [[ "$*" == "is-active --quiet firewalld" ]]; }
+        show_result' - "${release}/installer/install.sh"
+    has "firewall-cmd --permanent --add-service=dns" "firewall-cmd --permanent --add-port=8088/tcp" "firewall-cmd --reload"
+}
+
+@test "It does nothing if it cannot work" {
+    check 2 install --nonsense
+    has "Usage:"
+    check 0 install --help
+    has "Usage:"
+    check 1 sudo -u someone bash "${release}/installer/install.sh" --yes
+    has "Run this as root"
+    check 1 install </dev/null
+    has "use --yes"
+
+    mv "${release}/bin/bindholed" "${release}/bin/away"
+    check 1 install --yes
+    has "Build it first, with: make build"
+    echo "for another machine" >"${release}/bin/bindholed"
+    chmod 755 "${release}/bin/bindholed"
+    check 1 install --yes
+    has "does not run on this machine"
+    mv "${release}/bin/away" "${release}/bin/bindholed"
+
+    [[ ! -e /usr/local/bin/bindholed && ! -e /etc/bindhole ]]
+}
+
+@test "It does nothing after a no" {
+    check 1 on_terminal "bash ${release}/installer/install.sh" "Go on?" "n"
+    has "This installs bindhole" "these packages of the system: bind" "Nothing has changed."
+    [[ ! -e /usr/local/bin/bindholed && ! -e /etc/bindhole ]]
+    [[ -z "$(command -v named)" ]]
+}
+
+@test "It installs BIND and bindhole, and asks for a password" {
+    check 0 on_terminal "bash ${release}/installer/install.sh" "Go on?" "y" \
+        "New password" "short" "The same again" "short" \
+        "New password" "correct horse" "The same again" "battery staple" \
+        "New password" "correct horse" "The same again" "correct horse"
+    has "Installed bind" "at least 8 characters" "are not the same" "The password is set" "0 zones with 0 records"
+    has_no "correct horse" "battery staple" "Nobody can log in"
+
+    local service key settings=""
+    for service in named bindholed; do
+        check 0 systemctl is-active "${service}"
+        check 0 systemctl is-enabled "${service}"
+    done
+    for key in named_conf zone_conf zone_dir; do
+        settings+=" $(bindholed --get "bind.${key}")"
+    done
+    check 0 detect "$(</etc/os-release)"
+    [[ "${output}" == *":${settings# }" ]]
+    [[ "$(login "correct horse")" == 200 ]]
+    check 0 bindhole version
+}
+
+@test "BIND uses the zones of bindhole" {
+    create_zone example.com
+    check 0 bindhole reconfig
+    check 0 rndc zonestatus example.com
+    has "type: primary"
+}
+
+# everything prints all files that an upgrade must not change.
+everything() {
+    local named_conf zone_dir
+    named_conf="$(bindholed --get bind.named_conf)"
+    zone_dir="$(bindholed --get bind.zone_dir)"
+    head -n 1000 /etc/bindhole/* "${named_conf}"* "${zone_dir}"/*
+}
+
+@test "An upgrade keeps the configuration, the password and the zones" {
+    local before pid
+    sed -i 's/^listen = .*/listen = "127.0.0.1:8088"/' /etc/bindhole/bindhole.conf
+    before="$(everything)"
+    echo >>"${release}/bin/bindholed" # makes it another file
+
+    check 0 on_terminal "bash ${release}/installer/install.sh" "Go on?" "yes"
+    has "This replaces bindhole" "Kept /etc/bindhole/bindhole.conf" "already includes" \
+        "The web UI is at http://127.0.0.1:8088" "1 zone with 2 records"
+    has_no "password with at least" "Nobody can log in" "packages"
+
+    [[ "$(everything)" == "${before}" ]]
+    cmp "${release}/bin/bindholed" /usr/local/bin/bindholed
+    pid="$(systemctl show --property MainPID bindholed)"
+    cmp "${release}/bin/bindholed" "/proc/${pid#*=}/exe"
+}
+
+@test "It shows why bindholed does not start" {
+    local config=/etc/bindhole/bindhole.conf
+    save "${config}"
+    sed -i 's/^listen = .*/listen = "127.0.0.1:53"/' "${config}" # here is BIND
+    check 1 install --yes
+    has "listen tcp4 127.0.0.1:53: bind: address already in use" "bindholed does not start"
+    has_no "systemd"
+
+    echo "nonsense = 1" >>"${config}"
+    check 1 install --yes
+    has "nonsense" "Correct ${config}"
+
+    restore "${config}"
+    check 0 install --yes
+}
+
+@test "It does not touch a named.conf with mistakes" {
+    local config=/etc/bindhole/bindhole.conf named_conf
+    named_conf="$(bindholed --get bind.named_conf)"
+    save "${config}"
+    save "${named_conf}"
+    sed -i 's/named.conf.bindhole/named.conf.other/' "${config}" # so there is no line for it yet
+    echo "nonsense;" >>"${named_conf}"
+    cp "${named_conf}" /tmp/with-mistake
+    check 1 install --yes
+    has "nonsense" "named.conf is unchanged"
+    cmp "${named_conf}" /tmp/with-mistake
+
+    rm "$(bindholed --get bind.zone_conf)" # an empty one that is already there for the next time
+    restore "${named_conf}"
+    restore "${config}"
+    check 0 install --yes
+}

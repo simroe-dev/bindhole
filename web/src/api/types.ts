@@ -1,0 +1,90 @@
+// What bindholed sends and accepts, see the structs in engine/internal/api and
+// engine/internal/bind.
+
+/** A zone in the list of all zones, or why bindhole cannot read it. */
+export type ZoneItem =
+  | { name: string; error: string }
+  | { name: string; error?: undefined; serial: number; records: number };
+
+export interface SoaInput {
+  mname: string;
+  rname: string;
+  refresh: number;
+  retry: number;
+  expire: number;
+  minimum: number;
+}
+
+export interface Zone {
+  name: string;
+  file: string;
+  default_ttl: number;
+  soa: SoaInput & { serial: number };
+  records: number;
+  warnings: string[];
+}
+
+/** A change of the zone settings. What is not in it stays the same. */
+export interface ZoneInput {
+  default_ttl?: number;
+  soa?: Partial<SoaInput>;
+}
+
+export interface NewZone extends ZoneInput {
+  name: string;
+  records: RecordInput[];
+}
+
+export interface RecordInput {
+  name: string; // without the zone, "@" for the zone itself
+  ttl: number | null; // null for the default TTL of the zone
+  type: string;
+  data: string[]; // what follows the type in a zone file, word by word
+}
+
+export interface DnsRecord extends RecordInput {
+  id: string; // depends on the content, so it changes with it
+  read_only?: boolean;
+}
+
+export type NamedStatus =
+  | { reachable: false; error: string }
+  | {
+      reachable: true;
+      version: string;
+      config_file: string;
+      boot_time?: string;
+      last_configured?: string;
+      zones: number; // with the automatic ones
+      automatic_zones: number;
+      last_reload: string; // "done", "in progress" or "failed"
+    };
+
+export interface Info {
+  version: string;
+  named: NamedStatus;
+}
+
+export type BindCommand = "reload" | "reconfig" | "restart";
+
+export interface Listen {
+  port: number | null;
+  addresses: string[];
+}
+
+/** The options of named that bindhole can edit. null means that one is not set. */
+export interface NamedOptions {
+  "listen-on": Listen | null;
+  "listen-on-v6": Listen | null;
+  "allow-query": string[] | null;
+  "allow-transfer": string[] | null;
+  recursion: boolean | null;
+  version: string | null; // "none" for no answer at all
+}
+
+export interface NamedConfig {
+  file: string;
+  options: Partial<NamedOptions>;
+  read_only: Partial<Record<keyof NamedOptions, string>>; // the others, as text
+  warnings: string[];
+}

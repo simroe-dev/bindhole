@@ -1,0 +1,22 @@
+# bindhole replaces this file with each new version. To change the service, use:
+# systemctl edit bindholed
+
+[Unit]
+Description=bindhole, web interface for BIND
+Documentation=man:bindhole(8)
+After=network.target named.service
+
+[Service]
+Type=notify
+ExecStart=/usr/local/bin/bindholed
+# This also helps if the address in bindhole.conf is not there yet when the system starts.
+Restart=on-failure
+RestartSec=5
+# bindholed has to be root, to change files in /etc and to restart BIND. But it has no
+# business here:
+NoNewPrivileges=yes
+ProtectSystem=yes
+ProtectHome=yes
+
+[Install]
+WantedBy=multi-user.target

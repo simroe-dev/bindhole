@@ -1,0 +1,59 @@
+import { getSession, request, type Session } from "./client";
+import type {
+  BindCommand,
+  DnsRecord,
+  Info,
+  NamedConfig,
+  NamedOptions,
+  NewZone,
+  RecordInput,
+  Zone,
+  ZoneInput,
+  ZoneItem,
+} from "./types";
+
+const zonePath = (zone: string) => `/zones/${encodeURIComponent(zone)}`;
+const recordPath = (zone: string, id: string) =>
+  `${zonePath(zone)}/records/${encodeURIComponent(id)}`;
+
+/** The REST API of bindholed, as in README.md. */
+export const api = {
+  getSession,
+  login: async (password: string) =>
+    (await request<{ session: Session }>("POST", "/auth", { password }))
+      .session,
+  logout: () => request<void>("DELETE", "/auth"),
+  setPassword: (current: string, password: string) =>
+    request<void>("PUT", "/auth/password", {
+      current_password: current,
+      password,
+    }),
+
+  getInfo: () => request<Info>("GET", "/info"),
+  control: (command: BindCommand) => request<void>("POST", `/bind/${command}`),
+  getConfig: () => request<NamedConfig>("GET", "/config/named"),
+  setOptions: (options: Partial<NamedOptions>) =>
+    request<NamedConfig>("PUT", "/config/named", { options }),
+
+  listZones: async () =>
+    (await request<{ zones: ZoneItem[] }>("GET", "/zones")).zones,
+  createZone: (zone: NewZone) => request<Zone>("POST", "/zones", zone),
+  getZone: (zone: string) => request<Zone>("GET", zonePath(zone)),
+  updateZone: (zone: string, change: ZoneInput) =>
+    request<Zone>("PUT", zonePath(zone), change),
+  deleteZone: (zone: string) => request<void>("DELETE", zonePath(zone)),
+
+  listRecords: async (zone: string) =>
+    (
+      await request<{ records: DnsRecord[] }>(
+        "GET",
+        `${zonePath(zone)}/records`,
+      )
+    ).records,
+  addRecord: (zone: string, record: RecordInput) =>
+    request<DnsRecord>("POST", `${zonePath(zone)}/records`, record),
+  replaceRecord: (zone: string, id: string, record: RecordInput) =>
+    request<DnsRecord>("PUT", recordPath(zone, id), record),
+  deleteRecord: (zone: string, id: string) =>
+    request<void>("DELETE", recordPath(zone, id)),
+};

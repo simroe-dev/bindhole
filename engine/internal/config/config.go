@@ -1,0 +1,184 @@
+// Package config loads bindhole.conf and stores a changed web password in it.
+package config
+
+import (
+	"errors"
+	"fmt"
+	"net"
+	"os"
+	"path/filepath"
+	"reflect"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+	"unicode"
+
+	"github.com/BurntSushi/toml"
+
+	"bindhole/engine/internal/auth"
+	"bindhole/engine/internal/bind"
+)
+
+// DefaultPath is where the installer puts the config file.
+const DefaultPath = "/etc/bindhole/bindhole.conf"
+
+// Config is the content of bindhole.conf. A key that the file leaves out has
+// the value from defaults.
+type Config struct {
+	Listen   string `toml:"listen"`    // host:port of the web UI and the API
+	StateDir string `toml:"state_dir"` // has the backups of changed files
+	Auth     Auth   `toml:"auth"`
+	Bind     Bind   `toml:"bind"`
+}
+
+// Auth is the [auth] table.
+type Auth struct {
+	PasswordHash   auth.Hash     `toml:"password_hash"`   // empty: no web login
+	TokenFile      string        `toml:"token_file"`      // created if missing
+	SessionTimeout time.Duration `toml:"session_timeout"` // of an unused session
+}
+
+// Bind is the [bind] table.
+type Bind struct {
+	Rndc      string `toml:"rndc"`       // the rndc binary
+	RndcKey   string `toml:"rndc_key"`   // for rndc -k, empty: rndc's own default
+	Checkzone string `toml:"checkzone"`  // the named-checkzone binary
+	Checkconf string `toml:"checkconf"`  // the named-checkconf binary
+	Service   string `toml:"service"`    // the systemd unit of named
+	NamedConf string `toml:"named_conf"` // the configuration of named
+	ZoneConf  string `toml:"zone_conf"`  // has the zone statements of bindhole
+	ZoneDir   string `toml:"zone_dir"`   // has the zone files
+	Serial    string `toml:"serial"`     // bind.SerialDate or bind.SerialIncrement
+}
+
+func defaults() Config {
+	return Config{
+		Listen:   "0.0.0.0:8087",
+		StateDir: "/var/lib/bindhole",
+		Auth: Auth{
+			TokenFile:      "/etc/bindhole/token",
+			SessionTimeout: 30 * time.Minute,
+		},
+		Bind: Bind{
+			Rndc:      "/usr/sbin/rndc",
+			Checkzone: "/usr/bin/named-checkzone",
+			Checkconf: "/usr/bin/named-checkconf",
+			Service:   "named",
+			NamedConf: "/etc/bind/named.conf",
+			ZoneConf:  "/etc/bind/named.conf.bindhole",
+			ZoneDir:   "/etc/bind/zones",
+			Serial:    bind.SerialDate,
+		},
+	}
+}
+
+// Load reads and checks the config file. A missing file is an error: falling
+// back to the defaults could open the API to a network that the lost file kept
+// out.
+func Load(path string) (Config, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return Config{}, err
+	}
+	cfg, err := parse(data)
+	if err != nil {
+		return Config{}, fmt.Errorf("%s: %w", path, err)
+	}
+	return cfg, nil
+}
+
+func parse(data []byte) (Config, error) {
+	cfg := defaults()
+	meta, err := toml.Decode(string(data), &cfg)
+	if err != nil {
+		return Config{}, err
+	}
+	// The decoder skips keys it does not know. That must not happen silently,
+	// as a misspelled "listen" would leave the API open on every interface.
+	if unknown := meta.Undecoded(); len(unknown) > 0 {
+		return Config{}, fmt.Errorf("unknown key %q", unknown[0])
+	}
+	// It also ignores case, so that one file could set the same key twice.
+	for _, key := range meta.Keys() {
+		if name := key.String(); name != strings.ToLower(name) {
+			return Config{}, fmt.Errorf("unknown key %q, keys are lower case", name)
+		}
+	}
+	return cfg, cfg.validate()
+}
+
+// Get returns a setting as text, for scripts. The key is one like "listen" or
+// "bind.zone_dir".
+func (c Config) Get(key string) (string, error) {
+	value, ok := c.settings()[key]
+	if !ok {
+		return "", fmt.Errorf("there is no setting %q", key)
+	}
+	return value, nil
+}
+
+// settings returns the text of all settings by their keys.
+func (c Config) settings() map[string]string {
+	all := map[string]string{}
+	var add func(prefix string, table reflect.Value)
+	add = func(prefix string, table reflect.Value) {
+		for field, value := range table.Fields() {
+			key := prefix + field.Tag.Get("toml")
+			switch v := value.Interface().(type) {
+			case Auth, Bind:
+				add(key+".", value)
+			default:
+				all[key] = fmt.Sprint(v)
+			}
+		}
+	}
+	add("", reflect.ValueOf(c))
+	return all
+}
+
+var unitName = regexp.MustCompile(`^[A-Za-z0-9_.@:][A-Za-z0-9_.@:-]*$`)
+
+func (c Config) validate() error {
+	_, port, err := net.SplitHostPort(c.Listen)
+	if err != nil {
+		return fmt.Errorf("listen: %w", err)
+	}
+	if n, err := strconv.ParseUint(port, 10, 16); err != nil || n == 0 {
+		return fmt.Errorf("listen: %q is not a port number", port)
+	}
+	// The lower limit also catches a bare number, which means nanoseconds.
+	if t := c.Auth.SessionTimeout; t < time.Minute || t > auth.MaxSessionAge {
+		return errors.New(`auth.session_timeout: must be between "1m" and "24h", with the unit`)
+	}
+	if s := c.Bind.Serial; s != bind.SerialDate && s != bind.SerialIncrement {
+		return fmt.Errorf("bind.serial: must be %q or %q", bind.SerialDate, bind.SerialIncrement)
+	}
+	if !unitName.MatchString(c.Bind.Service) {
+		return fmt.Errorf("bind.service: %q is not the name of a systemd unit", c.Bind.Service)
+	}
+	paths := [][2]string{
+		{"state_dir", c.StateDir},
+		{"auth.token_file", c.Auth.TokenFile},
+		{"bind.rndc", c.Bind.Rndc},
+		{"bind.checkzone", c.Bind.Checkzone},
+		{"bind.checkconf", c.Bind.Checkconf},
+		{"bind.named_conf", c.Bind.NamedConf},
+		{"bind.zone_conf", c.Bind.ZoneConf},
+		{"bind.zone_dir", c.Bind.ZoneDir},
+	}
+	if c.Bind.RndcKey != "" {
+		paths = append(paths, [2]string{"bind.rndc_key", c.Bind.RndcKey})
+	}
+	for _, p := range paths {
+		key, path := p[0], p[1]
+		if !filepath.IsAbs(path) {
+			return fmt.Errorf("%s: %q is not an absolute path", key, path)
+		}
+		// Some of the paths go into named.conf, where these are special.
+		if strings.ContainsAny(path, `"\*?[`) || strings.ContainsFunc(path, unicode.IsControl) {
+			return fmt.Errorf("%s: %q has a character that does not work in named.conf", key, path)
+		}
+	}
+	return nil
+}

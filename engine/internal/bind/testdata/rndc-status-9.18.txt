@@ -1,0 +1,18 @@
+version: BIND 9.18.49-1~deb12u3-Debian (Extended Support Version) <id:>
+running on ns1: Linux x86_64 6.1.0-18-amd64 #1 SMP PREEMPT_DYNAMIC Debian
+boot time: Tue, 15 Dec 2026 12:24:08 GMT
+last configured: Tue, 15 Dec 2026 12:24:08 GMT
+configuration file: /etc/bind/named.conf
+CPUs found: 4
+worker threads: 4
+UDP listeners per interface: 4
+number of zones: 103 (98 automatic)
+debug level: 0
+xfers running: 0
+xfers deferred: 0
+soa queries in progress: 0
+query logging is OFF
+recursive clients: 0/900/1000
+tcp clients: 0/150
+TCP high-water: 0
+server is up and running

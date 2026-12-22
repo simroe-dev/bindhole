@@ -1,0 +1,28 @@
+# Runs a command on a terminal, with somebody who answers its questions.
+#
+# usage: expect terminal.exp COMMAND [TEXT]...
+#
+# The answers come on stdin, one line for each text. They are not in the
+# arguments, because all users can see those. It types each answer once the
+# text before it has appeared. The exit code is the one of the command, or 99
+# if a text does not appear, if there is no answer for it, or if the command
+# waits for another answer.
+set timeout 180
+spawn -noecho bash -c [lindex $argv 0]
+foreach text [lrange $argv 1 end] {
+    expect {
+        -ex $text {}
+        default { send_user "\nThis did not appear: $text\n"; exit 99 }
+    }
+    sleep 0.3
+    if {[gets stdin answer] < 0} {
+        send_user "\nThere is no answer for: $text\n"
+        exit 99
+    }
+    send -- "$answer\r"
+}
+expect {
+    eof {}
+    timeout { send_user "\nThe command does not end.\n"; exit 99 }
+}
+exit [lindex [wait] 3]
