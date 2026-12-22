@@ -1,17 +1,29 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from "vue";
 import { useRouter } from "vue-router";
+import { api } from "../api";
 import type { NewZone } from "../api/types";
 import LoadError from "../components/LoadError.vue";
 import NewZoneDialog from "../components/NewZoneDialog.vue";
 import { addressOf } from "../lib/names";
+import { useLoad } from "../lib/task";
 import { useNoticesStore } from "../stores/notices";
 import { useZonesStore } from "../stores/zones";
 
 const router = useRouter();
 const store = useZonesStore();
 const notices = useNoticesStore();
-onMounted(store.load);
+
+const {
+  data: deleted,
+  error: deletedError,
+  load: loadDeleted,
+} = useLoad(api.listDeletedZones);
+
+async function load(): Promise<void> {
+  await Promise.all([store.load(), loadDeleted()]);
+}
+onMounted(load);
 
 const creating = ref(false);
 const search = ref("");
@@ -43,7 +55,11 @@ async function create(input: NewZone): Promise<void> {
       New zone
     </button>
   </div>
-  <LoadError :error="store.error" class="mb-6" @retry="store.load()" />
+  <LoadError
+    :error="store.error || deletedError"
+    class="mb-6"
+    @retry="load()"
+  />
 
   <div v-if="rows?.length === 0" class="panel">
     <p>There are no zones yet.</p>
@@ -104,6 +120,21 @@ async function create(input: NewZone): Promise<void> {
     </div>
   </div>
   <p v-else-if="!store.error" class="text-muted">Loading…</p>
+
+  <section v-if="deleted?.length" class="panel mt-6">
+    <h2>Deleted zones</h2>
+    <p class="hint mb-2">bindhole can bring them back from its backups.</p>
+    <ul class="space-y-1">
+      <li v-for="name in deleted" :key="name">
+        <RouterLink
+          :to="{ name: 'history', params: { zone: name } }"
+          class="name"
+        >
+          {{ name }}
+        </RouterLink>
+      </li>
+    </ul>
+  </section>
 
   <NewZoneDialog v-if="creating" :create="create" @close="creating = false" />
 </template>

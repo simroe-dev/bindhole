@@ -141,14 +141,22 @@ async function removeZone(): Promise<void> {
       <h1>{{ zone }}</h1>
       <p v-if="addressOf(zone)" class="hint">{{ addressOf(zone) }}</p>
     </div>
-    <button
-      v-if="settings"
-      type="button"
-      class="button button-danger"
-      @click="dialog = 'delete'"
-    >
-      Delete zone
-    </button>
+    <div class="flex gap-2">
+      <RouterLink
+        :to="{ name: 'history', params: { zone } }"
+        class="button text-ink hover:no-underline"
+      >
+        History
+      </RouterLink>
+      <button
+        v-if="settings"
+        type="button"
+        class="button button-danger"
+        @click="dialog = 'delete'"
+      >
+        Delete zone
+      </button>
+    </div>
   </div>
 
   <div class="space-y-6">
@@ -353,8 +361,8 @@ async function removeZone(): Promise<void> {
     @close="dialog = undefined"
   >
     <p class="text-sm">
-      This also deletes its {{ records?.length }} records. The zone file stays
-      in the backups of bindhole.
+      This also deletes its {{ records?.length }} records. You can restore the
+      zone from the list of deleted zones.
     </p>
   </AppDialog>
 </template>

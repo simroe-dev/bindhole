@@ -55,6 +55,7 @@ func TestLoad(t *testing.T) {
 	got, err := Load(writeConfig(t, `
 listen = "127.0.0.1:80"
 state_dir = "/srv/bindhole"
+keep_versions = 50
 [auth]
 password_hash = "`+testHash+`"
 token_file = "/run/token"
@@ -78,9 +79,10 @@ serial = "increment"
 	}
 	got.Auth.PasswordHash = auth.Hash{}
 	want := Config{
-		Listen:   "127.0.0.1:80",
-		StateDir: "/srv/bindhole",
-		Auth:     Auth{TokenFile: "/run/token", SessionTimeout: 90 * time.Minute},
+		Listen:       "127.0.0.1:80",
+		StateDir:     "/srv/bindhole",
+		KeepVersions: 50,
+		Auth:         Auth{TokenFile: "/run/token", SessionTimeout: 90 * time.Minute},
 		Bind: Bind{
 			Rndc:      "/opt/bind/rndc",
 			RndcKey:   "/opt/bind/key",
@@ -106,6 +108,7 @@ func TestGet(t *testing.T) {
 	for key, want := range map[string]string{
 		"listen":               "[::1]:80",
 		"state_dir":            "/var/lib/bindhole", // the default
+		"keep_versions":        "0",
 		"auth.password_hash":   testHash,
 		"auth.token_file":      "/etc/bindhole/token",
 		"auth.session_timeout": "30m0s",
@@ -149,6 +152,7 @@ func TestManpage(t *testing.T) {
 func TestLoadRejects(t *testing.T) {
 	for _, tc := range []struct{ text, message string }{
 		{`lisen = "127.0.0.1:8087"`, `unknown key "lisen"`},
+		{`keep_versions = -1`, "keep_versions: "},
 		{"[auth]\nsession_timout = \"1h\"", `unknown key "auth.session_timout"`},
 		{"[authentication]", `unknown key "authentication"`},
 		{`Listen = "127.0.0.1:8087"`, `unknown key "Listen"`},

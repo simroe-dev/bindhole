@@ -30,6 +30,8 @@ layer with a CLI.
   tokenizer/editor that preserves comments and layout, auto-bumps the SOA
   serial, validates every change with `named-checkzone`, and writes atomically
   with timestamped backups.
+- **History** — lists the changes of a zone with the records that they added and
+  removed, and restores the zone as it was before any of them, also a deleted zone.
 - **named.conf** — manages one dedicated include file for zone statements and
   edits a safe subset of `options` (`listen-on`, `allow-query`,
   `allow-transfer`, `recursion`, …), gated by `named-checkconf`.
@@ -157,6 +159,7 @@ are the defaults:
 ```toml
 listen = "0.0.0.0:8087"             # web UI and REST API; "[::]:8087" adds IPv6
 state_dir = "/var/lib/bindhole"     # has the backups of changed files
+keep_versions = 0                   # backups of each file that stay; 0: all
 
 [auth]
 password_hash = ""                  # argon2id; while empty, web login is off
@@ -201,33 +204,39 @@ The UI saves every change at once, but `named` serves it only after **Apply
 changes**. This button appears after a change that you made in the same browser. For
 other changes, for example those of a script, there is **Reload** on the dashboard.
 
+**History** on the page of a zone lists its changes, the newest first. Each of them can
+be undone, together with all that came after it. Deleted zones are on the Zones page.
+
 In a reverse zone you can enter addresses: bindhole turns the network `192.0.2.0/24`
 into the zone `2.0.192.in-addr.arpa`, and `192.0.2.25` into the name `25` in it.
 
 ## REST API
 
-| Request                                 | Credentials      | What it does                            |
-|-----------------------------------------|------------------|-----------------------------------------|
-| `POST /api/auth`                        | none             | log in, start a browser session         |
-| `DELETE /api/auth`                      | session          | log out                                 |
-| `GET /api/auth/session`                 | none             | is this browser logged in?              |
-| `PUT /api/auth/password`                | session or token | set the web password, end all sessions  |
-| `GET /api/info`                         | session or token | version of bindhole, status of `named`  |
-| `GET /api/bind/status`                  | session or token | status of `named`                       |
-| `POST /api/bind/reload`                 | session or token | `rndc reload`                           |
-| `POST /api/bind/reconfig`               | session or token | `rndc reconfig`                         |
-| `POST /api/bind/restart`                | session or token | `systemctl restart named`               |
-| `GET /api/config/named`                 | session or token | show the options of `named`             |
-| `PUT /api/config/named`                 | session or token | change some of them                     |
-| `GET /api/zones`                        | session or token | list the zones                          |
-| `POST /api/zones`                       | session or token | create a zone                           |
-| `GET /api/zones/{zone}`                 | session or token | settings and warnings of a zone         |
-| `PUT /api/zones/{zone}`                 | session or token | change its SOA record and default TTL   |
-| `DELETE /api/zones/{zone}`              | session or token | delete it, but keep a backup            |
-| `GET /api/zones/{zone}/records`         | session or token | list records, also `?name=www&type=A`   |
-| `POST /api/zones/{zone}/records`        | session or token | add a record                            |
-| `PUT /api/zones/{zone}/records/{id}`    | session or token | replace a record, which changes its ID  |
-| `DELETE /api/zones/{zone}/records/{id}` | session or token | delete a record                         |
+| Request                                            | Credentials      | What it does                             |
+|----------------------------------------------------|------------------|------------------------------------------|
+| `POST /api/auth`                                   | none             | log in, start a browser session          |
+| `DELETE /api/auth`                                 | session          | log out                                  |
+| `GET /api/auth/session`                            | none             | is this browser logged in?               |
+| `PUT /api/auth/password`                           | session or token | set the web password, end all sessions   |
+| `GET /api/info`                                    | session or token | version of bindhole, status of `named`   |
+| `GET /api/bind/status`                             | session or token | status of `named`                        |
+| `POST /api/bind/reload`                            | session or token | `rndc reload`                            |
+| `POST /api/bind/reconfig`                          | session or token | `rndc reconfig`                          |
+| `POST /api/bind/restart`                           | session or token | `systemctl restart named`                |
+| `GET /api/config/named`                            | session or token | show the options of `named`              |
+| `PUT /api/config/named`                            | session or token | change some of them                      |
+| `GET /api/zones`                                   | session or token | list the zones                           |
+| `POST /api/zones`                                  | session or token | create a zone                            |
+| `GET /api/zones/{zone}`                            | session or token | settings and warnings of a zone          |
+| `PUT /api/zones/{zone}`                            | session or token | change its SOA record and default TTL    |
+| `DELETE /api/zones/{zone}`                         | session or token | delete it, but keep a backup             |
+| `GET /api/zones/{zone}/records`                    | session or token | list records, also `?name=www&type=A`    |
+| `POST /api/zones/{zone}/records`                   | session or token | add a record                             |
+| `PUT /api/zones/{zone}/records/{id}`               | session or token | replace a record, which changes its ID   |
+| `DELETE /api/zones/{zone}/records/{id}`            | session or token | delete a record                          |
+| `GET /api/zones/{zone}/history`                    | session or token | earlier versions of a zone, also deleted |
+| `POST /api/zones/{zone}/history/{version}/restore` | session or token | put a zone back as it was                |
+| `GET /api/deleted-zones`                           | session or token | list deleted zones that have a history   |
 
 Scripts send the token from `token_file`, which only root can read:
 
@@ -359,16 +368,24 @@ the restart if `named` might not come back.
 ### Backups
 
 Before each change of a zone file or of `named.conf`, the old file goes to
-`/var/lib/bindhole/backups/`. Only `uninstall.sh --purge` deletes them. A name has the zone,
-or the file of `named.conf`, and the time in UTC, like
-`example.com-20261222T142501.123456Z`. Only root can read them.
+`/var/lib/bindhole/backups/`. A name has the zone, or the file of `named.conf`, and the
+time in UTC, like `example.com-20261222T142501.123456Z`. Only root can read them.
 
-bindhole cannot restore a backup for you. Copy it over the file that it belongs to. For a
-zone, raise the serial in the SOA record above the current one, as secondary servers ignore
-older data, check the file with `named-checkzone`, and run `bindhole reload`. For a file of
-`named.conf`, check with `named-checkconf`, and run `bindhole reconfig`. If you deleted a
-zone, create it again first, so that its file has the owner and permissions that `named`
-needs.
+bindhole keeps all of them. To keep only the newest ones of each file, set
+`keep_versions`. Apart from that, only `uninstall.sh --purge` deletes them.
+
+The history of a zone is made of its backups. A restore is a change like any other: the
+zone gets a new serial, as secondary servers ignore older data, `named-checkzone` checks
+it, and the file that it replaces goes to the backups. A change that you make by hand is
+not a version of its own. It shows as part of the last change by bindhole before it.
+
+`GET /api/zones/{zone}/history` answers with `deleted` and `versions`, the newest first.
+A version is the zone until a change: its `id`, its `serial`, the time of the change in
+`replaced`, the records that the change `added` and `removed`, and whether it changed the
+`settings`.
+
+bindhole cannot restore a backup of `named.conf`. Copy it over the file that it belongs
+to, check it with `named-checkconf`, and run `bindhole reconfig`.
 
 ## Security notes
 

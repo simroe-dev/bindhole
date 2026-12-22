@@ -31,7 +31,7 @@ func testConf(t *testing.T) *NamedConf {
 	c := &NamedConf{
 		Path:      filepath.Join(dir, "named.conf"),
 		ZoneConf:  filepath.Join(dir, "named.conf.bindhole"),
-		StateDir:  StateDir(filepath.Join(dir, "state")),
+		StateDir:  StateDir{Dir: filepath.Join(dir, "state")},
 		Checkconf: fakeCheckconf(t),
 	}
 	writeFile(t, c.Path, "include \""+c.ZoneConf+"\";\n")
@@ -45,8 +45,8 @@ var backupStamp = regexp.MustCompile(`-20\d{6}T\d{6}\.\d{6}Z$`)
 func wantBackups(t *testing.T, dir StateDir, want map[string]string) {
 	t.Helper()
 	got := map[string]string{}
-	for _, name := range files(t, filepath.Join(string(dir), "backups")) {
-		got[backupStamp.ReplaceAllString(name, "")] += read(t, filepath.Join(string(dir), "backups", name))
+	for _, name := range files(t, filepath.Join(dir.Dir, "backups")) {
+		got[backupStamp.ReplaceAllString(name, "")] += read(t, filepath.Join(dir.Dir, "backups", name))
 	}
 	if !maps.Equal(got, want) {
 		t.Errorf("the backups are\n%q\nwant\n%q", got, want)
@@ -76,7 +76,7 @@ func TestAddZone(t *testing.T) {
 	} {
 		c := testConf(t)
 		writeFile(t, c.ZoneConf, before)
-		if err := os.MkdirAll(string(c.StateDir), 0o755); err != nil {
+		if err := os.MkdirAll(c.StateDir.Dir, 0o755); err != nil {
 			t.Fatal(err)
 		}
 		if err := apply(c.addZone(t.Context(), "b.test", "/zones/b.test.zone")); err != nil {
@@ -106,7 +106,7 @@ func TestRemoveZone(t *testing.T) {
 	} {
 		c := testConf(t)
 		writeFile(t, c.ZoneConf, before)
-		if err := os.MkdirAll(string(c.StateDir), 0o755); err != nil {
+		if err := os.MkdirAll(c.StateDir.Dir, 0o755); err != nil {
 			t.Fatal(err)
 		}
 		if err := apply(c.removeZone(t.Context(), "b.test")); err != nil {
@@ -146,7 +146,7 @@ func TestZoneElsewhere(t *testing.T) {
 	}
 	wantBackups(t, c.StateDir, nil)
 	wantLines(t, "files", files(t, filepath.Dir(c.Path)), []string{"named.conf", "named.conf.bindhole", "other.conf", "state", "zones"})
-	wantLines(t, "state", files(t, string(c.StateDir)), []string{"lock"})
+	wantLines(t, "state", files(t, c.StateDir.Dir), []string{"lock"})
 }
 
 // The admin has to add one line to named.conf. Until then, nothing changes.
@@ -242,7 +242,7 @@ func TestAddAndRemoveInclude(t *testing.T) {
 				t.Errorf("remove from %s, again: got %q, %v", name, got, err)
 			}
 			wantLines(t, "files", files(t, dir), names)
-			wantLines(t, "state", files(t, string(c.StateDir)), []string{"backups", "lock"})
+			wantLines(t, "state", files(t, c.StateDir.Dir), []string{"backups", "lock"})
 		}
 	}
 }
@@ -341,7 +341,7 @@ func TestZoneConfInIncludes(t *testing.T) {
 	for name, text := range texts {
 		writeFile(t, path(name), text)
 	}
-	if err := os.MkdirAll(string(c.StateDir), 0o755); err != nil {
+	if err := os.MkdirAll(c.StateDir.Dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
 
@@ -371,7 +371,7 @@ func TestZoneConfInIncludes(t *testing.T) {
 		}
 	}
 	wantLines(t, "files", files(t, dir), []string{"[a].conf", "a.conf", "b.conf", "link.conf", "named.conf", "named.conf.bindhole", "state"})
-	wantLines(t, "state", files(t, string(c.StateDir)), []string{"backups"})
+	wantLines(t, "state", files(t, c.StateDir.Dir), []string{"backups"})
 }
 
 func refusal(message string) func(error) bool {
@@ -437,7 +437,7 @@ func TestCheckIsPrivate(t *testing.T) {
 	other := filepath.Join(filepath.Dir(c.Path), "other.conf")
 	writeFile(t, other, "// x\n")
 	writeFile(t, c.Path, "include \""+other+"\";\n"+read(t, c.Path))
-	if err := os.MkdirAll(string(c.StateDir), 0o755); err != nil {
+	if err := os.MkdirAll(c.StateDir.Dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	c.Checkconf.Path = script(t, `stat -c %a "$2" "$(dirname "$2")"; ls "$(dirname "$2")" | wc -l; exit 1`).Path

@@ -151,6 +151,26 @@ ZONE
     becomes "7.8.9.10.in-addr.arpa. 3600 IN PTR host.example.test." ask -x 10.9.8.7
 }
 
+# serial: prints the serial that BIND has for example.test.
+serial() { ask example.test SOA +short | cut -d ' ' -f 3; }
+
+# newest_version: prints the ID of the newest version of example.test.
+newest_version() { api 200 GET zones/example.test/history | jq -r '.versions[0].id'; }
+
+@test "BIND serves a zone as it was after a restore" {
+    local before
+    api 201 POST zones/example.test/records '{"name": "gone", "type": "A", "data": ["10.9.8.9"]}'
+    api 204 POST bind/reload
+    becomes "10.9.8.9" ask gone.example.test A +short
+    before="$(serial)"
+
+    # The newest version is the zone until the change that has added the record.
+    api 200 POST "zones/example.test/history/$(newest_version)/restore"
+    api 204 POST bind/reload
+    becomes "NXDOMAIN qr aa" verdict gone.example.test A
+    [[ "$(serial)" -gt "${before}" ]]
+}
+
 # record_id NAME TYPE: prints the ID of a record.
 record_id() { api 200 GET "zones/example.test/records?name=$1&type=$2" | jq -r '.records[0].id'; }
 
@@ -217,6 +237,14 @@ record_id() { api 200 GET "zones/example.test/records?name=$1&type=$2" | jq -r '
     becomes "REFUSED qr" verdict host.example.test A
     becomes "REFUSED qr" verdict -x 10.9.8.7
     [[ "$(api 200 GET zones)" == '{"zones":[]}' ]]
+}
+
+@test "BIND serves a deleted zone again after a restore" {
+    [[ "$(api 200 GET deleted-zones)" == *'"example.test"'* ]]
+    api 200 POST "zones/example.test/history/$(newest_version)/restore"
+    api 204 POST bind/reload
+    becomes "10.9.8.8" ask host.example.test A +short
+    becomes "NXDOMAIN qr aa" verdict gone.example.test A
 }
 
 @test "The session ends" {

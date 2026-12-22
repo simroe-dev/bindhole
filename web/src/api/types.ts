@@ -47,6 +47,21 @@ export interface DnsRecord extends RecordInput {
   read_only?: boolean;
 }
 
+/** A change of a zone, and the zone as it was until then. */
+export interface ZoneVersion {
+  id: string;
+  replaced: string; // when the change came
+  serial: number; // of the zone before the change
+  added: DnsRecord[]; // by the change
+  removed: DnsRecord[]; // by the change
+  settings: boolean; // the change was to the zone settings, too
+}
+
+export interface ZoneHistory {
+  deleted: boolean; // the zone is gone, but can be restored
+  versions: ZoneVersion[]; // the newest first
+}
+
 export type NamedStatus =
   | { reachable: false; error: string }
   | {

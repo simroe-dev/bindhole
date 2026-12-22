@@ -17,6 +17,7 @@ const (
 	ZoneExists        = "zone_exists"        // a new zone has the name of an old one
 	ZoneUnsupported   = "zone_unsupported"   // the file has something that bindhole cannot edit
 	ZoneRejected      = "zone_rejected"      // named would not load the result
+	VersionNotFound   = "version_not_found"  // there is no backup of that time
 	RecordNotFound    = "record_not_found"   // it never existed, or it changed
 	RecordExists      = "record_exists"      // the zone has the same record already
 	RecordReadOnly    = "record_read_only"   // of a type that bindhole cannot edit

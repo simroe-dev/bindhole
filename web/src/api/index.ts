@@ -8,6 +8,7 @@ import type {
   NewZone,
   RecordInput,
   Zone,
+  ZoneHistory,
   ZoneInput,
   ZoneItem,
 } from "./types";
@@ -42,6 +43,16 @@ export const api = {
   updateZone: (zone: string, change: ZoneInput) =>
     request<Zone>("PUT", zonePath(zone), change),
   deleteZone: (zone: string) => request<void>("DELETE", zonePath(zone)),
+
+  listDeletedZones: async () =>
+    (await request<{ zones: string[] }>("GET", "/deleted-zones")).zones,
+  getHistory: (zone: string) =>
+    request<ZoneHistory>("GET", `${zonePath(zone)}/history`),
+  restoreVersion: (zone: string, version: string) =>
+    request<Zone>(
+      "POST",
+      `${zonePath(zone)}/history/${encodeURIComponent(version)}/restore`,
+    ),
 
   listRecords: async (zone: string) =>
     (

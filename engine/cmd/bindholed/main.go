@@ -172,7 +172,7 @@ func namedConf(cfg config.Config) *bind.NamedConf {
 	return &bind.NamedConf{
 		Path:      cfg.Bind.NamedConf,
 		ZoneConf:  cfg.Bind.ZoneConf,
-		StateDir:  bind.StateDir(cfg.StateDir),
+		StateDir:  bind.StateDir{Dir: cfg.StateDir, Keep: cfg.KeepVersions},
 		Checkconf: bind.Checkconf{Path: cfg.Bind.Checkconf},
 	}
 }

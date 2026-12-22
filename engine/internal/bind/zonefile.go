@@ -139,41 +139,45 @@ func (s *Zones) Create(ctx context.Context, name string, soa SOA, defaultTTL uin
 	if err := z.setSerial(s.nextSerial(0)); err != nil {
 		return nil, err
 	}
+	if err := s.createZone(ctx, zone, z); err != nil {
+		return nil, err
+	}
+	return z, nil
+}
 
+// createZone writes the file of a zone that has none, and its statement in named.conf.
+func (s *Zones) createZone(ctx context.Context, zone string, z *Zone) error {
 	unlock, err := s.StateDir.lock(ctx)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer unlock()
 	exists := refuse(ZoneExists, "There is already a zone %q.", zone)
 	if _, err := os.Lstat(s.File(zone)); err == nil {
-		return nil, exists
+		return exists
 	}
 	if err := checkJournal(s.File(zone)); err != nil { // of an earlier zone
-		return nil, err
+		return err
 	}
 	if err := os.MkdirAll(s.Dir, 0o755); err != nil {
-		return nil, err
+		return err
 	}
 	tmp, err := s.writeChecked(ctx, zone, s.Dir, z)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer os.Remove(tmp)
 	statement, err := s.Conf.addZone(ctx, zone, s.File(zone))
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer statement.discard()
 	if err := create(tmp, s.File(zone)); errors.Is(err, fs.ErrExist) {
-		return nil, exists
+		return exists
 	} else if err != nil {
-		return nil, err
+		return err
 	}
-	if err := commitNewZone(statement.commit, s.File(zone)); err != nil {
-		return nil, err
-	}
-	return z, nil
+	return commitNewZone(statement.commit, s.File(zone))
 }
 
 // commitNewZone adds the statement of a new zone, and removes the file of the

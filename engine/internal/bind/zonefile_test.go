@@ -179,7 +179,7 @@ func TestCreateFails(t *testing.T) {
 	check("named-checkconf")
 
 	writeFile(t, s.Conf.Path, "include \""+s.Conf.ZoneConf+"\";\n")
-	backups := filepath.Join(string(s.StateDir), "backups")
+	backups := filepath.Join(s.StateDir.Dir, "backups")
 	writeFile(t, backups, "not a directory")
 	if _, err := s.Create(t.Context(), "example.test", testSOA, 3600, testRecords); !errors.Is(err, syscall.ENOTDIR) {
 		t.Errorf("without a backup: got %v", err)
@@ -226,7 +226,7 @@ func TestUpdate(t *testing.T) {
 
 	// The old content is in the backups, which only root can read.
 	wantBackups(t, s.StateDir, map[string]string{"example.test": before})
-	dir := filepath.Join(string(s.StateDir), "backups")
+	dir := filepath.Join(s.StateDir.Dir, "backups")
 	backups := files(t, dir)
 	if d, f := mode(t, dir).Perm(), mode(t, filepath.Join(dir, backups[0])); d != 0o700 || f != 0o600 {
 		t.Errorf("the modes of the backups are %v and %v", d, f)
@@ -240,7 +240,8 @@ func TestUpdateWithoutChange(t *testing.T) {
 	if _, err := s.Update(t.Context(), "example.test", func(*Zone) error { return nil }); err != nil {
 		t.Error(err)
 	}
-	if got := read(t, path); got != head || mode(t, path) != old || files(t, filepath.Join(string(s.StateDir), "backups")) != nil {
+	backups := files(t, filepath.Join(s.StateDir.Dir, "backups"))
+	if got := read(t, path); got != head || mode(t, path) != old || backups != nil {
 		t.Errorf("the file has changed:\n%s", got)
 	}
 }
@@ -258,7 +259,7 @@ func TestUpdateFails(t *testing.T) {
 	}
 	_, err := s.add(t, "example.test", "www TXT reject_me")
 	wantError(t, "named-checkzone", err, ZoneRejected, "line 4: near 'reject me': syntax error")
-	if got := files(t, filepath.Join(string(s.StateDir), "backups")); got != nil {
+	if got := files(t, filepath.Join(s.StateDir.Dir, "backups")); got != nil {
 		t.Errorf("there are backups of a file that has not changed: %q", got)
 	}
 
@@ -268,10 +269,10 @@ func TestUpdateFails(t *testing.T) {
 	}
 
 	s.Checkzone = fakeCheckzone(t)
-	if err := os.MkdirAll(string(s.StateDir), 0o755); err != nil {
+	if err := os.MkdirAll(s.StateDir.Dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	writeFile(t, filepath.Join(string(s.StateDir), "backups"), "not a directory")
+	writeFile(t, filepath.Join(s.StateDir.Dir, "backups"), "not a directory")
 	if _, err := s.add(t, "example.test", "www A 192.0.2.1"); !errors.Is(err, syscall.ENOTDIR) {
 		t.Errorf("without a backup: got %v", err)
 	}
@@ -437,7 +438,7 @@ func TestDeleteFails(t *testing.T) {
 func TestGetUnknownZone(t *testing.T) {
 	s := testZones(t)
 	s.put(t, "example.test", head)
-	writeFile(t, string(s.StateDir)+".zone", head)
+	writeFile(t, s.StateDir.Dir+".zone", head)
 	for _, name := range []string{"", "other.test", "test", "example.test.zone", "../state", "./example.test", "example.test/"} {
 		_, err := s.Get(name)
 		wantError(t, name, err, ZoneNotFound, fmt.Sprintf("There is no zone %q.", name))

@@ -345,7 +345,7 @@ func TestOptions(t *testing.T) {
 	}
 	wantBackups(t, c.StateDir, map[string]string{"named.conf": readFixture(t, "named.conf")})
 	wantLines(t, "files", files(t, filepath.Dir(c.Path)), []string{"named.conf", "named.conf.bindhole", "state"})
-	wantLines(t, "state", files(t, string(c.StateDir)), []string{"backups", "lock"})
+	wantLines(t, "state", files(t, c.StateDir.Dir), []string{"backups", "lock"})
 
 	o, err = c.Options(t.Context())
 	if err != nil {

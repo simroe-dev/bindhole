@@ -50,6 +50,7 @@ export function serve(more: Record<string, unknown> = {}) {
   const answers: Record<string, unknown> = {
     "GET /auth/session": session,
     "GET /info": info,
+    "GET /deleted-zones": { zones: [] },
     ...more,
   };
   const changes: Call[] = [];

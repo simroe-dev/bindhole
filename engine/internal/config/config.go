@@ -26,10 +26,11 @@ const DefaultPath = "/etc/bindhole/bindhole.conf"
 // Config is the content of bindhole.conf. A key that the file leaves out has
 // the value from defaults.
 type Config struct {
-	Listen   string `toml:"listen"`    // host:port of the web UI and the API
-	StateDir string `toml:"state_dir"` // has the backups of changed files
-	Auth     Auth   `toml:"auth"`
-	Bind     Bind   `toml:"bind"`
+	Listen       string `toml:"listen"`        // host:port of the web UI and the API
+	StateDir     string `toml:"state_dir"`     // has the backups of changed files
+	KeepVersions int    `toml:"keep_versions"` // newest backups of each file that stay; 0: all
+	Auth         Auth   `toml:"auth"`
+	Bind         Bind   `toml:"bind"`
 }
 
 // Auth is the [auth] table.
@@ -150,6 +151,9 @@ func (c Config) validate() error {
 	// The lower limit also catches a bare number, which means nanoseconds.
 	if t := c.Auth.SessionTimeout; t < time.Minute || t > auth.MaxSessionAge {
 		return errors.New(`auth.session_timeout: must be between "1m" and "24h", with the unit`)
+	}
+	if c.KeepVersions < 0 {
+		return errors.New("keep_versions: must be 0, which keeps all, or more")
 	}
 	if s := c.Bind.Serial; s != bind.SerialDate && s != bind.SerialIncrement {
 		return fmt.Errorf("bind.serial: must be %q or %q", bind.SerialDate, bind.SerialIncrement)

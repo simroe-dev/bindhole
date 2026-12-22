@@ -38,7 +38,7 @@ func attribute(t *testing.T, path, name string) string {
 // Other users could keep bindhole from working if they could open the lock file.
 func TestLockIsPrivate(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "state")
-	unlock, err := StateDir(dir).lock(t.Context())
+	unlock, err := StateDir{Dir: dir}.lock(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -55,7 +55,8 @@ func TestLockFails(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, want := range map[string]error{"file": syscall.ENOTDIR, "state": syscall.EISDIR} {
-		if _, err := StateDir(filepath.Join(dir, name)).lock(t.Context()); !errors.Is(err, want) {
+		state := StateDir{Dir: filepath.Join(dir, name)}
+		if _, err := state.lock(t.Context()); !errors.Is(err, want) {
 			t.Errorf("%s: got %v, want %v", name, err, want)
 		}
 	}
@@ -108,7 +109,7 @@ func TestReplaceKeepsAccess(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		state := StateDir(t.TempDir())
+		state := StateDir{Dir: t.TempDir()}
 		if err := state.replace("x", old, tmp); err != nil {
 			t.Fatal(err)
 		}

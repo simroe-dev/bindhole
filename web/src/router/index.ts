@@ -10,6 +10,7 @@ import DashboardView from "../views/DashboardView.vue";
 import LoginView from "../views/LoginView.vue";
 import SettingsView from "../views/SettingsView.vue";
 import ZoneDetailView from "../views/ZoneDetailView.vue";
+import ZoneHistoryView from "../views/ZoneHistoryView.vue";
 import ZonesView from "../views/ZonesView.vue";
 
 const routes: RouteRecordRaw[] = [
@@ -24,6 +25,12 @@ const routes: RouteRecordRaw[] = [
         path: "zones/:zone",
         name: "zone",
         component: ZoneDetailView,
+        props: true,
+      },
+      {
+        path: "zones/:zone/history",
+        name: "history",
+        component: ZoneHistoryView,
         props: true,
       },
       { path: "settings", name: "settings", component: SettingsView },

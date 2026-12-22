@@ -65,6 +65,10 @@ Address and port of the web interface and the API. 0.0.0.0 stands for all IPv4 a
 .TP
 .BR state_dir " = \(dq/var/lib/bindhole\(dq"
 The directory with the backups of changed files.
+.TP
+.BR keep_versions " = \(dq0\(dq"
+How many backups of each file to keep, the newest ones. With 0, bindhole keeps all of them.
+The history of a zone is made of its backups, so it goes back as far as they do.
 .SS [auth]
 .TP
 .BR password_hash " = \(dq\(dq"

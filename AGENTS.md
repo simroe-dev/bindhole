@@ -17,7 +17,7 @@ it safely edits zone files and `named.conf`, validates and applies changes via
 - `engine/internal/config/` — TOML config loading + validation
 - `engine/internal/api/` — REST handlers, one file per area (mirrors FTL's `src/api/*.c`)
 - `engine/internal/auth/` — argon2id password hash, sessions + CSRF, bearer API token
-- `engine/internal/bind/` — the core: zone tokenizer/editor, named.conf parser/editor, validation gate, rndc control
+- `engine/internal/bind/` — the core: zone tokenizer/editor, named.conf parser/editor, validation gate, history of zones, rndc control
 - `engine/internal/webui/` — `go:embed` of the built UI (mirrors FTL bundling its web assets)
 - `web/src/` — Vue 3 app: typed API client, Pinia stores, router, views, components
 - `web/tests/` — vitest; `helpers.ts` runs the whole UI against a fake `bindholed`
@@ -46,7 +46,7 @@ it safely edits zone files and `named.conf`, validates and applies changes via
 
 ## PR instructions
 
-- v1 scope is zones + records CRUD, named.conf options editing, and rndc control. TSIG, ACLs, views, DNSSEC, query logs and dynamic updates are out of scope — do not implement them speculatively.
+- v1 scope is zones + records CRUD, history and restore of zones, named.conf options editing, and rndc control. TSIG, ACLs, views, DNSSEC, query logs and dynamic updates are out of scope — do not implement them speculatively.
 - Stability comes before features (same philosophy as Pi-hole): prefer conservative, well-tested changes; every write path is validate-before-commit.
 - Never pass user-supplied strings through a shell. All external calls (`rndc`, `named-checkzone`, `named-checkconf`, `systemctl`) go through `exec.Command` argument arrays.
 - Match the existing style of surrounding code: Go via gofmt, bash shellcheck-clean with quoted variables, web via prettier/eslint.
@@ -69,6 +69,7 @@ it safely edits zone files and `named.conf`, validates and applies changes via
 
 - Editing zone files without preserving comments/layout — the tokenizer/editor must stay conservative; reject unsupported directives rather than risk corruption.
 - Forgetting the SOA serial bump: every record change must bump the serial (timestamp or increment, per config).
+- Changing how backups are named (`<name>-<UTC time>`): the history of zones reads them, and `uninstall.sh --purge` finds them by that pattern.
 - Assuming the host has a toolchain — everything builds and verifies in containers.
 - Changing installer behaviour without updating the BATS tests in `test/`.
 - Reading `bindhole.conf` or editing `named.conf` with bash. The scripts let `bindholed` do both, so that there is one parser and one validation gate.

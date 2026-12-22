@@ -193,7 +193,8 @@ func (ch *confChange) discard() { os.Remove(ch.tmp) }
 
 // checkWith checks the configuration as if the target had the content of tmp.
 func (c *NamedConf) checkWith(ctx context.Context, root *confFile, target, tmp string) (zones []string, err error) {
-	dir, err := os.MkdirTemp(string(c.StateDir), "check-*") // only for root, as there can be keys in named.conf
+	// Only for root, as there can be keys in named.conf.
+	dir, err := os.MkdirTemp(c.StateDir.Dir, "check-*")
 	if err != nil {
 		return nil, err
 	}

@@ -39,7 +39,7 @@ func testZones(t *testing.T) *bind.Zones {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
-	state := bind.StateDir(filepath.Join(dir, "state"))
+	state := bind.StateDir{Dir: filepath.Join(dir, "state")}
 	conf := &bind.NamedConf{
 		Path:      filepath.Join(dir, "named.conf"),
 		ZoneConf:  filepath.Join(dir, "named.conf.bindhole"),

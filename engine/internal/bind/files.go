@@ -7,22 +7,30 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"syscall"
 	"time"
 )
 
 // StateDir is the directory with the lock file and the backups. Everything that
 // changes a file of BIND goes through it.
-type StateDir string
+type StateDir struct {
+	Dir  string
+	Keep int // the newest backups of each file that stay; 0: all
+}
 
 const lockTimeout = 20 * time.Second
 
+// stampLayout is how the name of a backup says when it was made, in UTC.
+const stampLayout = "20060102T150405.000000Z"
+
 // lock makes sure that nobody else changes a file, not even another process.
 func (d StateDir) lock(ctx context.Context) (unlock func(), err error) {
-	if err := os.MkdirAll(string(d), 0o755); err != nil {
+	if err := os.MkdirAll(d.Dir, 0o755); err != nil {
 		return nil, err
 	}
-	f, err := os.OpenFile(filepath.Join(string(d), "lock"), os.O_RDWR|os.O_CREATE, 0o600)
+	f, err := os.OpenFile(filepath.Join(d.Dir, "lock"), os.O_RDWR|os.O_CREATE, 0o600)
 	if err != nil {
 		return nil, err
 	}
@@ -160,12 +168,11 @@ func copyAttributes(from, to string) error {
 // backup saves the content of a file that is about to change. It also notices if
 // someone else has changed the file in the meantime.
 func (d StateDir) backup(name string, old file) error {
-	dir := filepath.Join(string(d), "backups")
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	if err := os.MkdirAll(filepath.Join(d.Dir, "backups"), 0o700); err != nil {
 		return err
 	}
-	stamp := time.Now().UTC().Format("20060102T150405.000000Z")
-	f, err := os.OpenFile(filepath.Join(dir, name+"-"+stamp), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	stamp := time.Now().UTC().Format(stampLayout)
+	f, err := os.OpenFile(d.backupPath(name, stamp), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return err
 	}
@@ -179,6 +186,57 @@ func (d StateDir) backup(name string, old file) error {
 	}
 	if string(now) != old.text {
 		return refuse(Busy, "Someone else has just changed %s. Try again.", old.path)
+	}
+	return d.prune(name, stamp)
+}
+
+// backupPath returns the path of the backup of a file from that time.
+func (d StateDir) backupPath(name, stamp string) string {
+	return filepath.Join(d.Dir, "backups", name+"-"+stamp)
+}
+
+// stamps returns when the backups of each file were made, the oldest first.
+func (d StateDir) stamps() (map[string][]string, error) {
+	entries, err := os.ReadDir(filepath.Join(d.Dir, "backups")) // sorted by name
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, fmt.Errorf("look for backups: %w", err)
+	}
+	stamps := map[string][]string{}
+	for _, e := range entries {
+		// A name of a zone can have a "-", but a stamp cannot.
+		i := strings.LastIndexByte(e.Name(), '-')
+		if i < 0 {
+			continue
+		}
+		name, stamp := e.Name()[:i], e.Name()[i+1:]
+		if _, ok := parseStamp(stamp); ok {
+			stamps[name] = append(stamps[name], stamp)
+		}
+	}
+	return stamps, nil
+}
+
+// parseStamp returns when a backup was made, and whether the text is a stamp.
+func parseStamp(stamp string) (time.Time, bool) {
+	t, err := time.Parse(stampLayout, stamp)
+	return t, err == nil && t.Format(stampLayout) == stamp
+}
+
+// prune removes the oldest backups of a file, so that at most Keep stay. The one
+// that was just made stays even if the clock has been set back, and it looks old.
+func (d StateDir) prune(name, made string) error {
+	if d.Keep <= 0 {
+		return nil
+	}
+	all, err := d.stamps()
+	if err != nil {
+		return err
+	}
+	others := slices.DeleteFunc(all[name], func(stamp string) bool { return stamp == made })
+	for _, stamp := range others[:max(len(others)-d.Keep+1, 0)] {
+		if err := os.Remove(d.backupPath(name, stamp)); err != nil {
+			return fmt.Errorf("remove an old backup of %s: %w", name, err)
+		}
 	}
 	return nil
 }

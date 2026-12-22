@@ -32,5 +32,11 @@ export const useZonesStore = defineStore("zones", () => {
     await load();
   }
 
-  return { zones, error, load, broken, records, create, remove };
+  async function restore(name: string, version: string): Promise<void> {
+    await api.restoreVersion(name, version);
+    // A reload also covers a deleted zone, as named reads named.conf again.
+    useBindStore().changed("reload");
+  }
+
+  return { zones, error, load, broken, records, create, remove, restore };
 });
