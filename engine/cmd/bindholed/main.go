@@ -111,8 +111,8 @@ func run(ctx context.Context, configPath string) error {
 	return shutDown(ctx, server, stopTimeout)
 }
 
-// Running changes get this long at a stop. systemd kills bindholed after 90s by
-// default, on Fedora already after 45s.
+// Running changes get this long at a stop, so TimeoutStopSec in
+// bindholed.service has to be longer.
 const stopTimeout = time.Minute
 
 func shutDown(ctx context.Context, server *http.Server, timeout time.Duration) error {

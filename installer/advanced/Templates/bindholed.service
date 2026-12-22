@@ -12,6 +12,10 @@ ExecStart=/usr/local/bin/bindholed
 # Also for an address in bindhole.conf that is not up yet at boot.
 Restart=on-failure
 RestartSec=5
+# A stop lets running changes finish: their programs get no SIGTERM, and they have longer
+# than the 45s of Fedora.
+KillMode=mixed
+TimeoutStopSec=90
 # bindholed needs root for files in /etc and to restart BIND, but not for these:
 NoNewPrivileges=yes
 ProtectSystem=yes

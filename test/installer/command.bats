@@ -221,3 +221,33 @@ TABLE
     check 0 with_scripts 'setting() { echo ":8087"; }; ip() { return 1; }; HOSTNAME=ns1; web_url'
     [[ "${output}" == "http://ns1:8087" ]]
 }
+
+# systemd would also stop named-checkzone at once, and give Fedora's stops only 45s.
+@test "A stop lets a running change finish" {
+    local config=/etc/bindhole/bindhole.conf request answered=0
+    [[ "$(systemctl show --property TimeoutStopUSec --value bindholed)" == "1min 30s" ]]
+
+    save "${config}"
+    printf '#!/bin/sh\ntouch /tmp/checking\nsleep 3\nexec %s "$@"\n' "$(bindholed --get bind.checkzone)" \
+        >/usr/local/bin/slow-checkzone
+    chmod 755 /usr/local/bin/slow-checkzone
+    sed -i 's|^\[bind\]$|&\ncheckzone = "/usr/local/bin/slow-checkzone"|' "${config}"
+    systemctl restart bindholed
+    rm -f /tmp/checking
+
+    api POST zones/example.com/records '{"name": "slow", "type": "A", "data": ["192.0.2.81"]}' >/dev/null 3>&- &
+    request=$!
+    for _ in {1..100}; do # until bindholed checks the zone
+        [[ ! -e /tmp/checking ]] || break
+        sleep 0.1
+    done
+    [[ -e /tmp/checking ]]
+    systemctl stop bindholed
+    wait "${request}" || answered=$?
+    restore "${config}"
+    rm /usr/local/bin/slow-checkzone
+    systemctl start bindholed
+
+    [[ "${answered}" -eq 0 ]]
+    grep -qw slow "$(bindholed --get bind.zone_dir)/example.com.zone"
+}
