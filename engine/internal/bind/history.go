@@ -18,6 +18,7 @@ type Version struct {
 	Added    []Record  `json:"added"`    // by that change
 	Removed  []Record  `json:"removed"`  // by that change
 	Settings bool      `json:"settings"` // the change was to the SOA or the default TTL, too
+	Deletion bool      `json:"deletion"` // the change deleted the zone
 }
 
 // snapshot is a zone as a backup has it.
@@ -26,36 +27,71 @@ type snapshot struct {
 	zone  *Zone
 }
 
-// History is what a zone was before its changes.
+// History is a page of what a zone was before its changes.
 type History struct {
 	Deleted  bool      `json:"deleted"`  // the zone is gone, but can be restored
 	Versions []Version `json:"versions"` // the newest first
+	More     bool      `json:"more"`     // there are older versions
 }
 
-// History returns the earlier versions of a zone. A deleted zone has them, too.
-func (s *Zones) History(name string) (History, error) {
+// Keeps the time and memory for a request the same, however many backups there are.
+const historyPage = 50
+
+// History returns the newest versions of a zone, or those older than the version
+// before. A deleted zone has them, too.
+func (s *Zones) History(name, before string) (History, error) {
 	notFound := refuse(ZoneNotFound, "There is no zone %q.", name)
 	zone, err := zoneName(name)
 	if err != nil {
 		return History{}, notFound
 	}
-	next, exists, err := s.current(zone) // nil if the zone has been deleted
+	current, exists, err := s.current(zone)
 	if err != nil {
 		return History{}, err
 	}
-	old, err := s.snapshots(zone)
+	all, err := s.StateDir.stamps()
 	if err != nil {
 		return History{}, err
 	}
-	if !exists && len(old) == 0 {
-		return History{}, notFound
+	stamps, next := all[zone], current // next is nil if the zone has been deleted
+	if before != "" {
+		if next, err = s.version(zone, before); err != nil {
+			return History{}, err
+		}
+		i, _ := slices.BinarySearch(stamps, before)
+		stamps = stamps[:i]
 	}
 	h := History{Deleted: !exists, Versions: []Version{}}
-	for _, snap := range slices.Backward(old) {
-		h.Versions = append(h.Versions, versionOf(snap, next))
-		next = snap.zone
+	if err := s.addVersions(&h, zone, stamps, next); err != nil {
+		return History{}, err
+	}
+	if !exists && before == "" && len(h.Versions) == 0 {
+		return History{}, notFound
 	}
 	return h, nil
+}
+
+// addVersions fills h from the newest stamp back. next is the zone after that one.
+func (s *Zones) addVersions(h *History, zone string, stamps []string, next *Zone) error {
+	for _, stamp := range slices.Backward(stamps) {
+		z, ok, err := s.snapshot(zone, stamp)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			continue
+		}
+		if len(h.Versions) == historyPage {
+			h.More = true
+			break
+		}
+		if s.StateDir.isDeletion(zone, stamp) {
+			next = nil // and not the zone that was created anew later
+		}
+		h.Versions = append(h.Versions, versionOf(snapshot{stamp, z}, next))
+		next = z
+	}
+	return nil
 }
 
 // Deleted returns the names of the zones that are gone but have earlier
@@ -114,23 +150,39 @@ func putBack(old *Zone) func(*Zone) error {
 	}
 }
 
-// revive gives a deleted zone a serial newer than any a secondary may have.
+// revive brings a deleted zone back.
 func (s *Zones) revive(ctx context.Context, zone string, old *Zone) (*Zone, error) {
-	all, err := s.snapshots(zone)
+	serial, err := s.serialAfterBackups(zone)
 	if err != nil {
 		return nil, err
 	}
-	var highest uint32 // not always the last one: the zone may have been created anew
-	for _, snap := range all {
-		highest = max(highest, snap.zone.SOA().Serial)
-	}
-	if err := old.setSerial(s.nextSerial(highest)); err != nil {
+	if err := old.setSerial(serial); err != nil {
 		return nil, err
 	}
 	if err := s.createZone(ctx, zone, old); err != nil {
 		return nil, err
 	}
 	return old, nil
+}
+
+// serialAfterBackups returns a serial newer than any that the zone had before, as
+// a secondary may still have that one.
+func (s *Zones) serialAfterBackups(zone string) (uint32, error) {
+	all, err := s.StateDir.stamps()
+	if err != nil {
+		return 0, err
+	}
+	var highest uint32 // not always the last one: the zone may have been created anew
+	for _, stamp := range all[zone] {
+		z, ok, err := s.snapshot(zone, stamp)
+		if err != nil {
+			return 0, err
+		}
+		if ok {
+			highest = max(highest, z.SOA().Serial)
+		}
+	}
+	return s.nextSerial(highest), nil
 }
 
 func (s *Zones) current(zone string) (*Zone, bool, error) {
@@ -142,25 +194,6 @@ func (s *Zones) current(zone string) (*Zone, bool, error) {
 		return nil, false, err
 	}
 	return z, true, nil
-}
-
-// snapshots returns a zone's backups, oldest first.
-func (s *Zones) snapshots(zone string) ([]snapshot, error) {
-	all, err := s.StateDir.stamps()
-	if err != nil {
-		return nil, err
-	}
-	var list []snapshot
-	for _, stamp := range all[zone] {
-		z, ok, err := s.snapshot(zone, stamp)
-		if err != nil {
-			return nil, err
-		}
-		if ok {
-			list = append(list, snapshot{stamp, z})
-		}
-	}
-	return list, nil
 }
 
 // snapshot skips backups that are no zone file: a file of named.conf can have
@@ -197,7 +230,7 @@ func versionOf(snap snapshot, next *Zone) Version {
 	replaced, _ := parseStamp(snap.stamp) // stamps has checked it
 	v := Version{ID: snap.stamp, Replaced: replaced, Serial: snap.zone.SOA().Serial}
 	if next == nil {
-		v.Added, v.Removed = []Record{}, snap.zone.Records("", "")
+		v.Added, v.Removed, v.Deletion = []Record{}, snap.zone.Records("", ""), true
 		return v
 	}
 	v.Added = without(next, snap.zone)

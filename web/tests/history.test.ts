@@ -13,6 +13,7 @@ function version(serial: number, more: Partial<ZoneVersion> = {}): ZoneVersion {
     added: [],
     removed: [],
     settings: false,
+    deletion: false,
     ...more,
   };
 }
@@ -36,7 +37,11 @@ test("restore a version from the zone page", async () => {
     removed: [record("2", "old", "A", "192.0.2.9")],
     settings: true,
   });
-  const { changes } = serveHistory({ deleted: false, versions: [change] });
+  const { changes } = serveHistory({
+    deleted: false,
+    versions: [change],
+    more: false,
+  });
   await open(path);
   await click("History");
   expect(texts("h1")).toEqual(["History of example.com"]);
@@ -60,7 +65,8 @@ test("restore a deleted zone from the list of zones", async () => {
   const removed = [record("1", "www", "A", "192.0.2.2")];
   const { answers, changes } = serveHistory({
     deleted: true,
-    versions: [version(1003, { removed })],
+    versions: [version(1003, { removed, deletion: true })],
+    more: false,
   });
   answers["GET /zones"] = { zones: [] };
   answers["GET /deleted-zones"] = { zones: ["example.com"] };
@@ -85,6 +91,7 @@ test("a long change is cut short, and one without records says so", async () => 
   serveHistory({
     deleted: false,
     versions: [version(1002, { added }), version(1001)],
+    more: false,
   });
   await open(`${path}/history`);
   expect(texts("li.name")).toHaveLength(10);
@@ -92,8 +99,25 @@ test("a long change is cut short, and one without records says so", async () => 
   expect(text()).toContain("No record changed.");
 });
 
+test("older changes come on demand", async () => {
+  const { answers } = serveHistory({
+    deleted: false,
+    versions: [version(1002)],
+    more: true,
+  });
+  answers[`GET ${path}/history?before=v1002`] = {
+    deleted: false,
+    versions: [version(1001)],
+    more: false,
+  };
+  await open(`${path}/history`);
+  await click("Show older changes");
+  expect(texts("h2")).toHaveLength(2);
+  expect(text()).not.toContain("Show older changes");
+});
+
 test("a zone without an earlier version", async () => {
-  serveHistory({ deleted: false, versions: [] });
+  serveHistory({ deleted: false, versions: [], more: false });
   await open(`${path}/history`);
   expect(text()).toContain("bindhole has no earlier version of this zone.");
 });

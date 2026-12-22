@@ -134,7 +134,14 @@ func (c *confFile) without(unwanted func(statement) bool) (text string, ok bool)
 
 // missing also names what bindhole could not read, as the thing might be there.
 func (c *confFile) missing(message string) error {
-	var reasons []string
+	if reasons := c.unread(); reasons != nil {
+		message += " But it might be in a part that bindhole has not seen: " + strings.Join(reasons, "; ") + "."
+	}
+	return refuse(ConfigUnsupported, "%s", message)
+}
+
+// unread says why bindhole could not read some included files.
+func (c *confFile) unread() (reasons []string) {
 	for _, f := range c.all() {
 		for _, inc := range f.includes {
 			if inc.err != nil {
@@ -142,10 +149,7 @@ func (c *confFile) missing(message string) error {
 			}
 		}
 	}
-	if reasons != nil {
-		message += " But it might be in a part that bindhole has not seen: " + strings.Join(reasons, "; ") + "."
-	}
-	return refuse(ConfigUnsupported, "%s", message)
+	return reasons
 }
 
 // confChange is a new text for a file of the configuration. named-checkconf has
@@ -331,6 +335,10 @@ func (c *NamedConf) RemoveInclude(ctx context.Context) (path string, err error) 
 		}
 	}
 	if count == 0 {
+		// The caller deletes the file next, which named must not miss.
+		if root.unread() != nil {
+			return "", root.missing(fmt.Sprintf("bindhole cannot find where %s includes %s.", c.Path, c.ZoneConf))
+		}
 		return "", nil
 	}
 	if len(own.statements) > 0 {

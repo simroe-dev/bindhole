@@ -283,7 +283,8 @@ reverse zone like `2.0.192.in-addr.arpa` needs the `rname`, which is the mail
 address of the admin with a dot in place of the `@`.
 
 `named` serves a change after the next `POST /api/bind/reload`. For a new or
-deleted zone, `POST /api/bind/reconfig` is enough, and faster. bindhole adds and
+deleted zone, `POST /api/bind/reconfig` is enough, and faster. But if you create
+a zone again that you have just deleted, `named` needs the reload. bindhole adds and
 removes the `zone` statements itself, but only in its own file. If you wrote a
 statement somewhere else, remove it before you delete the zone.
 
@@ -435,8 +436,9 @@ not a version of its own. It shows as part of the last change by bindhole before
 
 `GET /api/zones/{zone}/history` answers with `deleted` and `versions`, the newest first.
 A version is the zone until a change: its `id`, its `serial`, the time of the change in
-`replaced`, the records that the change `added` and `removed`, and whether it changed the
-`settings`.
+`replaced`, the records that the change `added` and `removed`, whether it changed the
+`settings`, and whether it was the `deletion` of the zone. It has the newest 50 versions. If `more` is true, there are older ones: add
+`?before=` with the `id` of the last one to get them.
 
 bindhole cannot restore a backup of `named.conf`. Copy it over the file that it belongs
 to, check it with `named-checkconf`, and run `bindhole reconfig`.

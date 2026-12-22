@@ -3,10 +3,11 @@ import { computed, onMounted, ref } from "vue";
 import { useRouter } from "vue-router";
 import { api } from "../api";
 import type { DnsRecord, ZoneVersion } from "../api/types";
+import AlertBox from "../components/AlertBox.vue";
 import AppDialog from "../components/AppDialog.vue";
 import LoadError from "../components/LoadError.vue";
 import { formatData } from "../lib/records";
-import { useLoad } from "../lib/task";
+import { useLoad, useTask } from "../lib/task";
 import { dateTime } from "../lib/time";
 import { useNoticesStore } from "../stores/notices";
 import { useZonesStore } from "../stores/zones";
@@ -38,21 +39,30 @@ function line(kind: Line["kind"], record: DnsRecord): Line {
 }
 
 const changes = computed(() =>
-  (zoneHistory.value?.versions ?? []).map((version, i) => {
+  (zoneHistory.value?.versions ?? []).map((version) => {
     const lines = [
       ...version.added.map((record) => line("Added", record)),
       ...version.removed.map((record) => line("Removed", record)),
     ];
-    // The newest change of a deleted zone is its deletion.
-    const deletion = zoneHistory.value?.deleted && i === 0;
     return {
       version,
-      title: `${deletion ? "Deleted" : "Changed"} ${dateTime(version.replaced)}`,
+      title: `${version.deletion ? "Deleted" : "Changed"} ${dateTime(version.replaced)}`,
       lines: lines.slice(0, most),
       more: Math.max(0, lines.length - most),
     };
   }),
 );
+
+const {
+  busy: loadingOlder,
+  error: olderError,
+  run: showOlder,
+} = useTask(async () => {
+  const shown = zoneHistory.value!;
+  const page = await api.getHistory(props.zone, shown.versions.at(-1)!.id);
+  const versions = [...shown.versions, ...page.versions];
+  zoneHistory.value = { ...page, versions };
+});
 
 const restoring = ref<ZoneVersion>();
 
@@ -119,6 +129,17 @@ async function restore(): Promise<void> {
     </li>
   </ol>
   <p v-else-if="!error" class="text-muted">Loading…</p>
+  <div v-if="zoneHistory?.more" class="mt-4 space-y-2">
+    <AlertBox v-if="olderError">{{ olderError }}</AlertBox>
+    <button
+      type="button"
+      class="button"
+      :aria-disabled="loadingOlder"
+      @click="showOlder()"
+    >
+      Show older changes
+    </button>
+  </div>
 
   <AppDialog
     v-if="restoring"

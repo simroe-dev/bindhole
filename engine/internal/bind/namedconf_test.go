@@ -322,6 +322,17 @@ func TestRemoveIncludeRefuses(t *testing.T) {
 	}
 }
 
+// The line can be where bindhole cannot see it, and the file is still in use.
+func TestRemoveIncludeThatMayBeUnseen(t *testing.T) {
+	c := testConf(t)
+	writeFile(t, c.Path, "include \"rest/*.conf\";\n")
+	path, err := c.RemoveInclude(t.Context())
+	wantError(t, "unseen", err, ConfigUnsupported, "bindhole cannot find where "+c.Path+" includes "+c.ZoneConf+".")
+	if path != "" {
+		t.Errorf("got %q", path)
+	}
+}
+
 // The way from named.conf to bindhole's file can be long.
 func TestZoneConfInIncludes(t *testing.T) {
 	c := testConf(t)

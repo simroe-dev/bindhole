@@ -22,7 +22,8 @@ export const useZonesStore = defineStore("zones", () => {
 
   async function create(zone: NewZone): Promise<Zone> {
     const created = await api.createZone(zone);
-    useBindStore().changed("reconfig");
+    // named may still have a deleted zone of this name, which a reconfig keeps.
+    useBindStore().changed("reload");
     return created;
   }
 

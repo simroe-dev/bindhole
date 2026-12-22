@@ -81,6 +81,18 @@ nothing_left() {
     has "zzz.example.zone: line 1" "cannot delete all zones"
     rm "${zone_dir}/zzz.example.zone"
 
+    # A zone that someone else has declared, with its file among bindhole's.
+    local named_conf
+    named_conf="$(bindholed --get bind.named_conf)"
+    cp "${named_conf}" /root/named.conf.saved
+    cp "${zone_dir}/example.com.zone" "${zone_dir}/zzz.example.zone"
+    sed -i 's/example\.com/zzz.example/g' "${zone_dir}/zzz.example.zone"
+    echo "zone \"zzz.example\" { type primary; file \"${zone_dir}/zzz.example.zone\"; };" >>"${named_conf}"
+    check 1 uninstall --purge --yes
+    has "zzz.example" "outside of" "cannot delete all zones"
+    cp /root/named.conf.saved "${named_conf}"
+    rm /root/named.conf.saved "${zone_dir}/zzz.example.zone"
+
     check 0 bindhole status
     has "2 zones with 4 records"
 }

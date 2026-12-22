@@ -43,6 +43,8 @@ find_zones() {
         printf '%s\n' "${errors}" >&2
         die "So bindhole cannot delete all zones. Move these files away, and then start this again."
     fi
+    quietly "${BINDHOLED}" --check-delete ||
+        die "So bindhole cannot delete all zones. Correct this, and then start this again."
     mapfile -t zones < <(jq -r '.zones[].name' <<<"${answer}")
 }
 
@@ -51,7 +53,10 @@ find_zones() {
 delete_zones() {
     local zone
     for zone in "${zones[@]}"; do
-        api DELETE "zones/${zone}" || die "bindhole stays, as it cannot delete the zone ${zone}."
+        if ! api DELETE "zones/${zone}"; then
+            api POST bind/reconfig || true # BIND must not go on with the deleted ones
+            die "bindhole stays, as it cannot delete the zone ${zone}."
+        fi
     done
     if quietly "${BINDHOLED}" --remove-include; then
         rm -f "${zone_conf}"
@@ -77,11 +82,14 @@ remove_program() {
 # delete_state only deletes bindhole's own files: the paths are settings, so someone may
 # keep other things there.
 delete_state() {
-    if [[ -d "${state_dir}/backups" ]]; then
-        find "${state_dir}/backups" -maxdepth 1 -type f -regextype posix-extended \
-            -regex '.*-[0-9]{8}T[0-9]{6}\.[0-9]{6}Z' -delete
-        rmdir --ignore-fail-on-non-empty "${state_dir}/backups"
-    fi
+    local dir
+    for dir in "${state_dir}/backups" "${state_dir}/deletions"; do
+        if [[ -d "${dir}" ]]; then
+            find "${dir}" -maxdepth 1 -type f -regextype posix-extended \
+                -regex '.*-[0-9]{8}T[0-9]{6}\.[0-9]{6}Z' -delete
+            rmdir --ignore-fail-on-non-empty "${dir}"
+        fi
+    done
     rm -f "${state_dir}/lock" "${token_file}" /etc/bindhole/bindhole.conf
     rmdir --ignore-fail-on-non-empty "${state_dir}" /etc/bindhole
     ok "Deleted the backups and the configuration"

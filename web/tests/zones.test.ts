@@ -115,6 +115,8 @@ test("a new zone with its name server in it", async () => {
   expect(currentRoute.value.path).toBe("/zones/example.com");
   expect(text()).toContain("The zone example.com is ready.");
   expect(text()).toContain("BIND does not use them yet");
+  // A reconfig would keep a deleted zone of the same name.
+  expect(localStorage.getItem("bindhole.pending")).toBe("reload");
 });
 
 test("a new zone with its name server elsewhere", async () => {

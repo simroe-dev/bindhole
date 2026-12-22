@@ -1,5 +1,5 @@
 import { expect, test, vi } from "vitest";
-import { formatData } from "../src/lib/records";
+import { formatData, recordData } from "../src/lib/records";
 import { useLoad, useTask, UserError } from "../src/lib/task";
 import { duration } from "../src/lib/time";
 import { record } from "./helpers";
@@ -21,6 +21,11 @@ test("data of records on one line", () => {
   // What bindhole cannot edit comes as it is in the zone file.
   const latin = record("1", "www", "TXT", String.raw`"lat\233in"`);
   expect(formatData({ ...latin, read_only: true })).toBe(latin.data[0]);
+});
+
+test("blanks at the ends count only in quoted texts", () => {
+  const data = recordData("CAA", ["0 ", " iodef", "mailto:a@example.com "]);
+  expect(data).toEqual(["0", "iodef", "mailto:a@example.com "]);
 });
 
 test("durations", () => {

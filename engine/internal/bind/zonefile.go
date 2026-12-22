@@ -133,7 +133,11 @@ func (s *Zones) Create(ctx context.Context, name string, soa SOA, defaultTTL uin
 	if err != nil {
 		return nil, err
 	}
-	if err := z.setSerial(s.nextSerial(0)); err != nil {
+	serial, err := s.serialAfterBackups(zone)
+	if err != nil {
+		return nil, err
+	}
+	if err := z.setSerial(serial); err != nil {
 		return nil, err
 	}
 	if err := s.createZone(ctx, zone, z); err != nil {
@@ -274,7 +278,8 @@ func (s *Zones) Delete(ctx context.Context, name string) (*Zone, error) {
 		return nil, err
 	}
 	defer statement.discard()
-	if err := s.StateDir.backup(z.Name(), old); err != nil {
+	stamp, err := s.StateDir.backup(z.Name(), old)
+	if err != nil {
 		return nil, err
 	}
 	if err := statement.commit(); err != nil {
@@ -283,7 +288,28 @@ func (s *Zones) Delete(ctx context.Context, name string) (*Zone, error) {
 	if err := os.Remove(s.File(z.Name())); err != nil {
 		return nil, err
 	}
+	// The zone is gone. Without the mark, the history only calls this a change.
+	_ = s.StateDir.markDeletion(z.Name(), stamp)
 	return z, nil
+}
+
+// CheckDelete returns why Delete would refuse a zone, and changes nothing.
+func (s *Zones) CheckDelete(ctx context.Context, name string) error {
+	unlock, err := s.StateDir.lock(ctx)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	_, z, err := s.load(name)
+	if err != nil {
+		return err
+	}
+	statement, err := s.Conf.removeZone(ctx, z.Name())
+	if err != nil {
+		return err
+	}
+	statement.discard()
+	return nil
 }
 
 // writeChecked writes the zone to a temporary file in dir, ready to rename, if

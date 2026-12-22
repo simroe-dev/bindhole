@@ -18,7 +18,7 @@ func restorePath(id string) string { return historyPath + "/" + id + "/restore" 
 func TestHistory(t *testing.T) {
 	c, _ := zoneClient(t)
 	res := c.expect(200, "", "GET", historyPath, "")
-	if res.body != `{"deleted":false,"versions":[]}`+"\n" {
+	if res.body != `{"deleted":false,"versions":[],"more":false}`+"\n" {
 		t.Errorf("a zone without history: %s", res.body)
 	}
 	c.expect(201, "", "POST", "/api/zones/example.test/records",
@@ -30,8 +30,13 @@ func TestHistory(t *testing.T) {
 
 	c.expect(200, "", "POST", restorePath(got[0].ID), "")
 	c.expectRecords("?name=mail")
-	if got := versions(c); len(got) != 2 || len(got[0].Removed) != 1 {
-		t.Errorf("after the restore: %+v", got)
+	after := versions(c)
+	if len(after) != 2 || len(after[0].Removed) != 1 {
+		t.Fatalf("after the restore: %+v", after)
+	}
+	older := get[struct{ Versions []bind.Version }](c, historyPath+"?before="+after[0].ID)
+	if len(older.Versions) != 1 || older.Versions[0].ID != after[1].ID {
+		t.Errorf("older than the newest: %+v", older.Versions)
 	}
 
 	c.expect(404, "version_not_found", "POST", restorePath("20200101T000000.000000Z"), "")

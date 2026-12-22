@@ -134,7 +134,7 @@ func (d StateDir) replace(name string, old file, tmp string) error {
 	if err := copyAttributes(old.path, tmp); err != nil {
 		return err
 	}
-	if err := d.backup(name, old); err != nil {
+	if _, err := d.backup(name, old); err != nil {
 		return err
 	}
 	if err := os.Rename(tmp, old.path); err != nil {
@@ -166,31 +166,49 @@ func copyAttributes(from, to string) error {
 
 // backup saves a file before a change, and refuses if it changed since it was
 // read.
-func (d StateDir) backup(name string, old file) error {
+func (d StateDir) backup(name string, old file) (stamp string, err error) {
 	if err := os.MkdirAll(filepath.Join(d.Dir, "backups"), 0o700); err != nil {
-		return err
+		return "", err
 	}
-	stamp := time.Now().UTC().Format(stampLayout)
+	stamp = time.Now().UTC().Format(stampLayout)
 	f, err := os.OpenFile(d.backupPath(name, stamp), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
-		return err
+		return "", err
 	}
 	_, err = f.WriteString(old.text)
 	if err := errors.Join(err, f.Sync(), f.Close()); err != nil {
-		return err
+		return "", err
 	}
 	now, err := os.ReadFile(old.path)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if string(now) != old.text {
-		return refuse(Busy, "Someone else has just changed %s. Try again.", old.path)
+		return "", refuse(Busy, "Someone else has just changed %s. Try again.", old.path)
 	}
-	return d.prune(name, stamp)
+	return stamp, d.prune(name, stamp)
 }
 
 func (d StateDir) backupPath(name, stamp string) string {
 	return filepath.Join(d.Dir, "backups", name+"-"+stamp)
+}
+
+// deletionPath is an empty file that tells the history that a backup was made to
+// delete the zone.
+func (d StateDir) deletionPath(name, stamp string) string {
+	return filepath.Join(d.Dir, "deletions", name+"-"+stamp)
+}
+
+func (d StateDir) markDeletion(name, stamp string) error {
+	if err := os.MkdirAll(filepath.Join(d.Dir, "deletions"), 0o700); err != nil {
+		return err
+	}
+	return os.WriteFile(d.deletionPath(name, stamp), nil, 0o600)
+}
+
+func (d StateDir) isDeletion(name, stamp string) bool {
+	_, err := os.Lstat(d.deletionPath(name, stamp))
+	return err == nil
 }
 
 // stamps returns each file's backup times, oldest first.
@@ -233,6 +251,10 @@ func (d StateDir) prune(name, made string) error {
 	others := slices.DeleteFunc(all[name], func(stamp string) bool { return stamp == made })
 	for _, stamp := range others[:max(len(others)-d.Keep+1, 0)] {
 		if err := os.Remove(d.backupPath(name, stamp)); err != nil {
+			return fmt.Errorf("remove an old backup of %s: %w", name, err)
+		}
+		err := os.Remove(d.deletionPath(name, stamp))
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return fmt.Errorf("remove an old backup of %s: %w", name, err)
 		}
 	}

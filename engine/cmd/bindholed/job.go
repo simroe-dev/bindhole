@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 
@@ -53,6 +54,23 @@ func removeInclude(ctx context.Context, cfg config.Config, out io.Writer) error 
 		fmt.Fprintf(out, "%s does not include %s\n", conf.Path, conf.ZoneConf)
 	}
 	return nil
+}
+
+// checkDelete lets uninstall.sh --purge see every refusal before it deletes the
+// first zone.
+func checkDelete(ctx context.Context, cfg config.Config, _ io.Writer) error {
+	zones := newZones(cfg, namedConf(cfg))
+	names, err := zones.List()
+	if err != nil {
+		return err
+	}
+	var refused []error
+	for _, name := range names {
+		if err := zones.CheckDelete(ctx, name); err != nil {
+			refused = append(refused, fmt.Errorf("%s: %w", name, err))
+		}
+	}
+	return errors.Join(refused...)
 }
 
 func (j job) do(ctx context.Context, configPath string, out io.Writer) error {

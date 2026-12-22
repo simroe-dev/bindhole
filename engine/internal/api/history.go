@@ -15,7 +15,7 @@ func (s *server) listDeletedZones(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) listVersions(w http.ResponseWriter, r *http.Request) {
-	history, err := s.zones.History(r.PathValue("zone"))
+	history, err := s.zones.History(r.PathValue("zone"), r.URL.Query().Get("before"))
 	if err != nil {
 		bindError(w, r, err)
 		return

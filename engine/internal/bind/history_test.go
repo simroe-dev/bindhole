@@ -23,7 +23,7 @@ func newHistory(t *testing.T, s *Zones, zone, line string) {
 
 func history(t *testing.T, s *Zones, zone string, count int) []Version {
 	t.Helper()
-	h, err := s.History(zone)
+	h, err := s.History(zone, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -35,7 +35,7 @@ func history(t *testing.T, s *Zones, zone string, count int) []Version {
 
 func wantDeleted(t *testing.T, s *Zones, zone string, deleted bool) {
 	t.Helper()
-	h, err := s.History(zone)
+	h, err := s.History(zone, "")
 	if err != nil || h.Deleted != deleted {
 		t.Errorf("%s: deleted is %t, %v", zone, h.Deleted, err)
 	}
@@ -167,7 +167,7 @@ func TestRestoreDeleted(t *testing.T) {
 	}
 }
 
-// A zone that was created anew has started with a lower serial than before.
+// Secondaries may have any serial that the zone had before.
 func TestRestoreDeletedAfterNewStart(t *testing.T) {
 	s := testZones(t)
 	newHistory(t, s, "example.test", mail) // leaves the serial at 2026121501
@@ -178,13 +178,22 @@ func TestRestoreDeletedAfterNewStart(t *testing.T) {
 		}
 	}
 	remove()
-	if _, err := s.Create(t.Context(), "example.test", testSOA, 3600, testRecords); err != nil {
+	z, err := s.Create(t.Context(), "example.test", testSOA, 3600, testRecords)
+	if err != nil {
 		t.Fatal(err)
+	}
+	if serial := z.SOA().Serial; serial != 2026121502 {
+		t.Errorf("the serial of the new zone is %d", serial)
+	}
+	// The deletion stays one, with the new zone in place.
+	before := history(t, s, "example.test", 2)
+	if !before[0].Deletion || before[1].Deletion || len(before[0].Added) != 0 {
+		t.Errorf("after the new start: %+v", before)
 	}
 	remove()
 
 	newest := history(t, s, "example.test", 3)[0]
-	if _, serial := restored(t, s, "example.test", newest.ID); serial != 2026121502 {
+	if _, serial := restored(t, s, "example.test", newest.ID); serial != 2026121503 {
 		t.Errorf("the serial is %d", serial)
 	}
 }
@@ -260,7 +269,48 @@ func TestHistoryOfUnknownZone(t *testing.T) {
 	history(t, s, "example.test", 0) // a new zone has none yet
 
 	for _, name := range []string{"", "other.test", "../x", "example.test.zone"} {
-		_, err := s.History(name)
+		_, err := s.History(name, "")
 		wantError(t, name, err, ZoneNotFound, fmt.Sprintf("There is no zone %q.", name))
 	}
+}
+
+func TestHistoryPages(t *testing.T) {
+	s := testZones(t)
+	newHistory(t, s, "example.test", mail)
+	for i := range historyPage {
+		if _, err := s.add(t, "example.test", fmt.Sprintf("host%d A 192.0.2.9", i)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	first, err := s.History("example.test", "")
+	if err != nil || len(first.Versions) != historyPage || !first.More {
+		t.Fatalf("got %d versions, more %t, %v", len(first.Versions), first.More, err)
+	}
+	rest, err := s.History("example.test", first.Versions[historyPage-1].ID)
+	if err != nil || len(rest.Versions) != 1 || rest.More {
+		t.Fatalf("got %+v, %v", rest, err)
+	}
+	wantLines(t, "added first", lines(rest.Versions[0].Added), []string{mail})
+
+	_, err = s.History("example.test", "../x")
+	wantError(t, "a wrong version", err, VersionNotFound, "no such version")
+}
+
+func TestCheckDelete(t *testing.T) {
+	s := testZones(t)
+	newHistory(t, s, "example.test", mail)
+	file, statements := read(t, s.File("example.test")), read(t, s.Conf.ZoneConf)
+	if err := s.CheckDelete(t.Context(), "example.test"); err != nil {
+		t.Fatal(err)
+	}
+	if read(t, s.File("example.test")) != file || read(t, s.Conf.ZoneConf) != statements {
+		t.Error("the check has changed a file")
+	}
+	history(t, s, "example.test", 1)
+
+	// A statement that someone has written elsewhere, for a file of bindhole.
+	s.put(t, "hand.test", file)
+	writeFile(t, s.Conf.Path, read(t, s.Conf.Path)+"zone \"hand.test\" { type primary; file \"x\"; };\n")
+	err := s.CheckDelete(t.Context(), "hand.test")
+	wantError(t, "by hand", err, ConfigUnsupported, `named.conf has a statement for the zone "hand.test" outside of`)
 }

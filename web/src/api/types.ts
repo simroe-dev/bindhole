@@ -60,11 +60,13 @@ export interface ZoneVersion {
   added: DnsRecord[]; // by the change
   removed: DnsRecord[]; // by the change
   settings: boolean; // the change was to the zone settings, too
+  deletion: boolean; // the change deleted the zone
 }
 
 export interface ZoneHistory {
   deleted: boolean; // the zone is gone, but can be restored
   versions: ZoneVersion[]; // the newest first
+  more: boolean; // there are older versions
 }
 
 export type NamedStatus =

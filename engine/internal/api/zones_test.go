@@ -414,7 +414,7 @@ INFO record changed zone=example.test serial=9 client=127.0.0.1 record="a 60 A 1
 INFO record deleted zone=example.test serial=10 client=127.0.0.1 record="a 60 A 192.0.2.3"
 INFO zone settings changed zone=example.test serial=11 client=127.0.0.1
 INFO zone deleted zone=example.test serial=11 client=127.0.0.1
-INFO zone created zone=example.test serial=1 client=127.0.0.1
+INFO zone created zone=example.test serial=12 client=127.0.0.1
 ERROR request failed method=PUT path=/api/zones/example.test client=127.0.0.1 error="named-checkzone: fork/exec /nonexistent/x: no such file or directory"
 `
 	if got := out.String(); got != want {

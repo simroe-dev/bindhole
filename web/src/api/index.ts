@@ -47,8 +47,12 @@ export const api = {
 
   listDeletedZones: async () =>
     (await request<{ zones: string[] }>("GET", "/deleted-zones")).zones,
-  getHistory: (zone: string) =>
-    request<ZoneHistory>("GET", `${zonePath(zone)}/history`),
+  getHistory: (zone: string, before?: string) =>
+    request<ZoneHistory>(
+      "GET",
+      `${zonePath(zone)}/history` +
+        (before ? `?before=${encodeURIComponent(before)}` : ""),
+    ),
   restoreVersion: (zone: string, version: string) =>
     request<Zone>(
       "POST",

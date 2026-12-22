@@ -38,6 +38,7 @@ func main() {
 		return nil
 	})
 	remove := flag.Bool("remove-include", false, "remove that line if bindhole has no more zones, and exit")
+	check := flag.Bool("check-delete", false, "fail if bindhole cannot delete all zones, and exit")
 	flag.Parse()
 	if flag.NArg() > 0 {
 		fmt.Fprintf(os.Stderr, "bindholed: unexpected argument %q\n", flag.Arg(0))
@@ -53,6 +54,9 @@ func main() {
 	defer stop()
 	if *remove {
 		job = removeInclude
+	}
+	if *check {
+		job = checkDelete
 	}
 	if job != nil {
 		if err := job.do(ctx, *configPath, os.Stdout); err != nil {
@@ -144,14 +148,8 @@ func newHandler(cfg config.Config, configPath string) (http.Handler, error) {
 			bind.Rndc{Path: cfg.Bind.Rndc, Key: cfg.Bind.RndcKey},
 			bind.Service{Systemctl: "/usr/bin/systemctl", Unit: cfg.Bind.Service},
 		},
-		Conf: conf,
-		Zones: &bind.Zones{
-			Dir:       cfg.Bind.ZoneDir,
-			StateDir:  conf.StateDir,
-			Checkzone: bind.Checkzone{Path: cfg.Bind.Checkzone},
-			Conf:      conf,
-			Serial:    cfg.Bind.Serial,
-		},
+		Conf:     conf,
+		Zones:    newZones(cfg, conf),
 		Token:    token,
 		Password: cfg.Auth.PasswordHash,
 		SavePassword: func(hash auth.Hash) error {
@@ -168,6 +166,16 @@ func namedConf(cfg config.Config) *bind.NamedConf {
 		ZoneConf:  cfg.Bind.ZoneConf,
 		StateDir:  bind.StateDir{Dir: cfg.StateDir, Keep: cfg.KeepVersions},
 		Checkconf: bind.Checkconf{Path: cfg.Bind.Checkconf},
+	}
+}
+
+func newZones(cfg config.Config, conf *bind.NamedConf) *bind.Zones {
+	return &bind.Zones{
+		Dir:       cfg.Bind.ZoneDir,
+		StateDir:  conf.StateDir,
+		Checkzone: bind.Checkzone{Path: cfg.Bind.Checkzone},
+		Conf:      conf,
+		Serial:    cfg.Bind.Serial,
 	}
 }
 

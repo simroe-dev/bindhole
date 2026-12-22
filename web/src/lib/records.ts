@@ -180,7 +180,9 @@ export function formValues(type: string, data: string[]): string[] {
 /** Reads the texts of a form back into the data of a record. */
 export function recordData(type: string, values: string[]): string[] {
   const fields = recordTypes[type] ?? [];
-  return values.flatMap((value, i) =>
-    fields[i]?.list ? value.split(/\s+/).filter(Boolean) : [value.trim()],
-  );
+  return values.flatMap((value, i) => {
+    if (fields[i]?.list) return value.split(/\s+/).filter(Boolean);
+    // In a text, blanks at the ends count.
+    return [fields[i]?.quoted ? value : value.trim()];
+  });
 }
