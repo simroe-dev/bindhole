@@ -24,6 +24,7 @@ function serveZone(records: DnsRecord[], more: Record<string, unknown> = {}) {
   return serve({
     [`GET ${page}`]: zone,
     [`GET ${page}/records`]: () => ({ records }),
+    [`GET ${page}/locks`]: { locks: [] },
     ...more,
   });
 }
@@ -326,6 +327,7 @@ test("addresses in a reverse zone", async () => {
       records: [record("id1", "25", "PTR", "mail.example.com.")],
     },
     [`POST ${path}/records`]: record("id2", "80", "PTR", "www.example.com."),
+    [`GET ${path}/locks`]: { locks: [] },
   });
   await open(path);
   expect(texts("h1 + p")).toEqual(["192.0.2.0/24"]);
@@ -387,6 +389,7 @@ test("a zone that bindhole cannot edit", async () => {
   const { answers } = serve({
     [`GET ${page}`]: refusal,
     [`GET ${page}/records`]: refusal,
+    [`GET ${page}/locks`]: refusal,
   });
   await open(page);
   expect(texts("[role=alert]")).toEqual([
@@ -396,6 +399,7 @@ test("a zone that bindhole cannot edit", async () => {
   expect(() => button("Delete zone")).toThrow("there are 0");
   answers[`GET ${page}`] = zone;
   answers[`GET ${page}/records`] = { records: few() };
+  answers[`GET ${page}/locks`] = { locks: [] };
   await click("Try again");
   expect(texts("[role=alert]")).toEqual([]);
   expect(rows()).toHaveLength(3);

@@ -7,13 +7,13 @@ import (
 )
 
 func (s *server) listRecords(w http.ResponseWriter, r *http.Request) {
-	z, err := s.zones.Get(r.PathValue("zone"))
-	if err != nil {
-		bindError(w, r, err)
+	z, locks, ok := s.zoneAndLocks(w, r)
+	if !ok {
 		return
 	}
 	query := r.URL.Query()
-	writeJSON(w, http.StatusOK, map[string][]bind.Record{"records": z.Records(query.Get("name"), query.Get("type"))})
+	list := withLocks(z.Records(query.Get("name"), query.Get("type")), locks)
+	writeJSON(w, http.StatusOK, map[string][]listedRecord{"records": list})
 }
 
 func (s *server) createRecord(w http.ResponseWriter, r *http.Request) {

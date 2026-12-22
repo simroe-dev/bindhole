@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, reactive } from "vue";
+import { computed, reactive, ref } from "vue";
 import type { NewZone, RecordInput } from "../api/types";
 import { fullName, isReverse, nameFromMail, reverseZone } from "../lib/names";
 import { UserError } from "../lib/task";
@@ -17,10 +17,11 @@ const form = reactive({
   address: "",
   mail: "",
 });
+const file = ref<File>(); // the zone file to import
 
 /** The name of the zone, or why there is none. */
 const zone = computed((): { name: string; error?: string } => {
-  if (form.kind === "forward")
+  if (form.kind !== "reverse")
     return { name: form.name.trim().toLowerCase().replace(/\.$/, "") };
   try {
     return { name: reverseZone(form.network) };
@@ -48,9 +49,39 @@ const needsMail = computed(
   () => form.kind === "reverse" || isReverse(zone.value.name),
 );
 
+function pick(event: Event): void {
+  const input = event.target;
+  if (!(input instanceof HTMLInputElement)) return;
+  file.value = input.files?.[0];
+  // Zone files are often named after their zone.
+  const name = file.value?.name.match(/^(.+)\.zone$/)?.[1];
+  if (name && form.name === "") form.name = name;
+}
+
+const maxFileBytes = 1 << 20; // as bindholed takes
+
+/** The text of a zone file, or why bindhole cannot take it. */
+async function textOf(chosen: File): Promise<string> {
+  if (chosen.size > maxFileBytes) {
+    throw new UserError("The file is larger than 1 MiB.");
+  }
+  const bytes = await chosen.arrayBuffer();
+  try {
+    // Fatal, or a byte that is no UTF-8 would be changed without a word.
+    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  } catch {
+    throw new UserError("The file is not UTF-8 text.");
+  }
+}
+
 async function submit(): Promise<void> {
   const { name, error } = zone.value;
   if (error) throw new UserError(error);
+  if (form.kind === "file") {
+    if (!file.value) throw new UserError("Choose a zone file.");
+    await props.create({ name, file: await textOf(file.value) });
+    return;
+  }
   const records: RecordInput[] = [
     { name: "@", type: "NS", data: [server.value], ttl: null },
   ];
@@ -85,10 +116,22 @@ async function submit(): Promise<void> {
         <input v-model="form.kind" type="radio" value="reverse" />
         Addresses (reverse zone)
       </label>
+      <label class="flex items-center gap-2">
+        <input v-model="form.kind" type="radio" value="file" />
+        From a zone file
+      </label>
     </fieldset>
 
     <FormField
-      v-if="form.kind === 'forward'"
+      v-if="form.kind === 'file'"
+      v-slot="field"
+      label="Zone file"
+      hint="bindhole takes its records, not its comments. Up to 1 MiB."
+    >
+      <input v-bind="field" type="file" class="input" required @change="pick" />
+    </FormField>
+    <FormField
+      v-if="form.kind !== 'reverse'"
       v-slot="field"
       label="Name of the zone"
     >
@@ -118,6 +161,7 @@ async function submit(): Promise<void> {
     </FormField>
 
     <FormField
+      v-if="form.kind !== 'file'"
       v-slot="field"
       label="Name server"
       :hint="
@@ -138,7 +182,7 @@ async function submit(): Promise<void> {
       />
     </FormField>
     <FormField
-      v-if="needsAddress"
+      v-if="form.kind !== 'file' && needsAddress"
       v-slot="field"
       label="Address of the name server"
       hint="IPv4 or IPv6. You can add more of them later."
@@ -155,6 +199,7 @@ async function submit(): Promise<void> {
       />
     </FormField>
     <FormField
+      v-if="form.kind !== 'file'"
       v-slot="field"
       :label="
         needsMail

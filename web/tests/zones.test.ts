@@ -93,6 +93,7 @@ test("a new zone with its name server in it", async () => {
     "POST /zones": zone,
     "GET /zones/example.com": zone,
     "GET /zones/example.com/records": { records: [] },
+    "GET /zones/example.com/locks": { locks: [] },
   });
   const { currentRoute } = await open("/zones");
   expect(text()).toContain("There are no zones yet.");
@@ -125,6 +126,7 @@ test("a new zone with its name server elsewhere", async () => {
     "POST /zones": zone,
     "GET /zones/example.com": zone,
     "GET /zones/example.com/records": { records: [] },
+    "GET /zones/example.com/locks": { locks: [] },
   });
   await open("/zones");
   await click("New zone");
@@ -152,6 +154,7 @@ test("a new reverse zone", async () => {
     "POST /zones": reverse,
     [`GET ${path}`]: reverse,
     [`GET ${path}/records`]: { records: [] },
+    [`GET ${path}/locks`]: { locks: [] },
   });
   await open("/zones");
   await click("New zone");

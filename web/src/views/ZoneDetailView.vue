@@ -7,12 +7,14 @@ import type {
   DnsRecord,
   RecordChange,
   RecordInput,
+  RecordLock,
   ZoneInput,
 } from "../api/types";
 import AlertBox from "../components/AlertBox.vue";
 import AppDialog from "../components/AppDialog.vue";
 import BulkActions from "../components/BulkActions.vue";
 import LoadError from "../components/LoadError.vue";
+import LockDialog from "../components/LockDialog.vue";
 import RecordDialog from "../components/RecordDialog.vue";
 import ZoneSettingsDialog from "../components/ZoneSettingsDialog.vue";
 import { addressOf, fullName, mailFromName } from "../lib/names";
@@ -39,12 +41,17 @@ const {
   error: recordsError,
   load: loadRecords,
 } = useLoad(() => api.listRecords(props.zone));
+const {
+  data: locks,
+  error: locksError,
+  load: loadLocks,
+} = useLoad(() => api.listLocks(props.zone));
 
 // The settings come with the results of some checks, and those take a moment.
 // Nothing else has to wait for them.
 async function load(): Promise<void> {
   void loadSettings();
-  await loadRecords();
+  await Promise.all([loadRecords(), loadLocks()]);
 }
 onMounted(load);
 
@@ -91,14 +98,17 @@ watch(
 
 // --- several records at once ---
 
+const changeable = (r: DnsRecord): boolean => !r.read_only && !r.lock;
 const selected = ref(new Set<string>()); // the IDs
 // Nothing stays selected that a search or a filter hides.
 watch([search, type], () => selected.value.clear());
 const selectedRecords = computed(() =>
-  (records.value ?? []).filter((r) => selected.value.has(r.id)),
+  (records.value ?? []).filter(
+    (r) => changeable(r) && selected.value.has(r.id),
+  ),
 );
 const onPage = computed(() =>
-  shown.value.filter((r) => !r.record.read_only).map((r) => r.record.id),
+  shown.value.filter((r) => changeable(r.record)).map((r) => r.record.id),
 );
 const selectedOnPage = computed(
   () => onPage.value.filter((id) => selected.value.has(id)).length,
@@ -115,6 +125,35 @@ function toggle(ids: string[]): void {
   }
 }
 
+// --- locks ---
+
+// The records of one name and type that the lock dialog is about.
+const locking = ref<{ name: string; type: string; lock?: RecordLock }>();
+
+const lockVerb = (r: DnsRecord): string => (r.lock ? "Unlock" : "Lock");
+const lockLabel = (r: DnsRecord): string =>
+  `${lockVerb(r)} ${r.name} ${r.type}`;
+
+// Locks of names without records, which no row can show.
+const reserved = computed(() =>
+  (locks.value ?? []).filter(
+    ({ name, type }) =>
+      !records.value?.some(
+        (r) => r.lock?.name === name && r.lock.type === type,
+      ),
+  ),
+);
+
+async function addLock(lock: RecordLock): Promise<void> {
+  await reloadIfStale(api.lockRecords(props.zone, lock));
+  await load();
+}
+
+async function removeLock(lock: RecordLock): Promise<void> {
+  await reloadIfStale(api.unlockRecords(props.zone, lock));
+  await load();
+}
+
 // --- changes ---
 
 const dialog = ref<"settings" | "delete">();
@@ -122,16 +161,26 @@ const editing = ref<DnsRecord | null>(); // null for a new record
 const removing = ref<DnsRecord>();
 const changed = ref(""); // the ID of the last record that was added or changed
 
-/** All changes of this zone go through here, so that nothing stays stale. */
-async function change<T>(request: Promise<T>): Promise<T> {
-  let answer: T;
+// Errors that say someone else was faster, so the page is out of date.
+const staleErrors = new Set([
+  "record_not_found",
+  "record_locked",
+  "lock_exists",
+  "lock_not_found",
+]);
+
+async function reloadIfStale<T>(request: Promise<T>): Promise<T> {
   try {
-    answer = await request;
+    return await request;
   } catch (e) {
-    // Someone else was faster, so the list is out of date.
-    if (e instanceof ApiError && e.key === "record_not_found") void load();
+    if (e instanceof ApiError && staleErrors.has(e.key)) void load();
     throw e;
   }
+}
+
+/** All changes of this zone go through here, so that nothing stays stale. */
+async function change<T>(request: Promise<T>): Promise<T> {
+  const answer = await reloadIfStale(request);
   bind.changed("reload");
   await load();
   return answer;
@@ -178,13 +227,21 @@ async function removeZone(): Promise<void> {
       <h1>{{ zone }}</h1>
       <p v-if="addressOf(zone)" class="hint">{{ addressOf(zone) }}</p>
     </div>
-    <div class="flex gap-2">
+    <div class="flex flex-wrap gap-2">
       <RouterLink
         :to="{ name: 'history', params: { zone } }"
         class="button text-ink hover:no-underline"
       >
         History
       </RouterLink>
+      <a
+        v-if="settings"
+        :href="api.zoneFileUrl(zone)"
+        class="button text-ink hover:no-underline"
+        download
+      >
+        Export
+      </a>
       <button
         v-if="settings"
         type="button"
@@ -197,7 +254,10 @@ async function removeZone(): Promise<void> {
   </div>
 
   <div class="space-y-6">
-    <LoadError :error="recordsError || settingsError" @retry="load()" />
+    <LoadError
+      :error="recordsError || settingsError || locksError"
+      @retry="load()"
+    />
     <AlertBox v-if="settings && settings.warnings.length > 0" kind="warn">
       <p v-for="warning in settings.warnings" :key="warning">{{ warning }}</p>
     </AlertBox>
@@ -271,6 +331,28 @@ async function removeZone(): Promise<void> {
           New record
         </button>
       </div>
+      <ul v-if="reserved.length > 0" class="border-b border-line p-3 text-sm">
+        <li
+          v-for="lock in reserved"
+          :key="`${lock.name} ${lock.type}`"
+          class="flex flex-wrap items-center gap-2 py-0.5"
+        >
+          <span class="wrap-anywhere">
+            <span class="name">{{ lock.name }} {{ lock.type }}</span>
+            is locked and has no records{{
+              lock.comment ? `: ${lock.comment}` : ""
+            }}
+          </span>
+          <button
+            type="button"
+            class="button px-2 py-0.5"
+            :aria-label="`Unlock ${lock.name} ${lock.type}`"
+            @click="locking = { ...lock, lock }"
+          >
+            Unlock
+          </button>
+        </li>
+      </ul>
       <!-- Without "relative", the hidden header would make the whole page wide. -->
       <div class="relative overflow-x-auto">
         <table class="table">
@@ -306,7 +388,7 @@ async function removeZone(): Promise<void> {
             >
               <td class="w-0">
                 <input
-                  v-if="!record.read_only"
+                  v-if="changeable(record)"
                   type="checkbox"
                   class="scroll-mb-32"
                   :aria-label="`Select ${record.name} ${record.type} ${data}`"
@@ -318,6 +400,11 @@ async function removeZone(): Promise<void> {
                 {{ record.name }}
                 <span v-if="address" class="hint block font-sans">
                   {{ address }}
+                </span>
+                <span v-if="record.lock" class="hint block font-sans">
+                  Locked{{
+                    record.lock.comment ? `: ${record.lock.comment}` : ""
+                  }}
                 </span>
               </td>
               <td>{{ record.type }}</td>
@@ -332,7 +419,7 @@ async function removeZone(): Promise<void> {
                 <span v-if="record.read_only" class="text-muted">
                   read-only
                 </span>
-                <template v-else>
+                <template v-if="changeable(record)">
                   <button
                     type="button"
                     class="button px-2 py-0.5"
@@ -350,6 +437,15 @@ async function removeZone(): Promise<void> {
                     Delete
                   </button>
                 </template>
+                <button
+                  v-if="record.lock || !record.read_only"
+                  type="button"
+                  class="button ml-1 px-2 py-0.5"
+                  :aria-label="lockLabel(record)"
+                  @click="locking = record"
+                >
+                  {{ lockVerb(record) }}
+                </button>
               </td>
             </tr>
             <tr v-if="found.length === 0">
@@ -415,6 +511,15 @@ async function removeZone(): Promise<void> {
       {{ removing.name }} {{ removing.type }} {{ formatData(removing) }}
     </p>
   </AppDialog>
+  <LockDialog
+    v-if="locking"
+    :name="locking.name"
+    :type="locking.type"
+    :current="locking.lock"
+    :add="addLock"
+    :remove="removeLock"
+    @close="locking = undefined"
+  />
   <ZoneSettingsDialog
     v-if="dialog === 'settings' && settings"
     :zone="settings"

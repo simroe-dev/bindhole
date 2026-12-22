@@ -22,6 +22,9 @@ const (
 	RecordNotFound    = "record_not_found"   // it never existed, or it changed
 	RecordExists      = "record_exists"      // the zone has the same record already
 	RecordReadOnly    = "record_read_only"   // of a type that bindhole cannot edit
+	RecordLocked      = "record_locked"      // a lock keeps the records as they are
+	LockExists        = "lock_exists"        // the records are locked already
+	LockNotFound      = "lock_not_found"     // the records are not locked
 	OptionReadOnly    = "option_read_only"   // written in a way that bindhole cannot edit
 	ConfigUnsupported = "config_unsupported" // named.conf is not how bindhole needs it
 	ConfigRejected    = "config_rejected"    // named would not accept the result

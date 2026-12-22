@@ -30,9 +30,16 @@ export interface ZoneInput {
   soa?: Partial<SoaInput>;
 }
 
-export interface NewZone extends ZoneInput {
-  name: string;
-  records: RecordInput[];
+/** A new zone: with its settings and first records, or from a zone file. */
+export type NewZone = { name: string } & (
+  (ZoneInput & { records: RecordInput[] }) | { file: string }
+);
+
+/** Keeps the records of one name and type as they are. */
+export interface RecordLock {
+  name: string; // without the zone, "@" for the zone itself
+  type: string;
+  comment?: string;
 }
 
 export interface RecordInput {
@@ -50,6 +57,7 @@ export type RecordChange =
 export interface DnsRecord extends RecordInput {
   id: string; // depends on the content, so it changes with it
   read_only?: boolean;
+  lock?: RecordLock; // that keeps the record as it is
 }
 
 /** A change of a zone, and the zone as it was until then. */

@@ -90,6 +90,11 @@ delete_state() {
             rmdir --ignore-fail-on-non-empty "${dir}"
         fi
     done
+    # Locked zones stop --purge. What is left are locks of zones removed by hand.
+    if [[ -d "${state_dir}/locks" ]]; then
+        find "${state_dir}/locks" -maxdepth 1 -type f -name '*.json' -delete
+        rmdir --ignore-fail-on-non-empty "${state_dir}/locks"
+    fi
     rm -f "${state_dir}/lock" "${token_file}" /etc/bindhole/bindhole.conf
     rmdir --ignore-fail-on-non-empty "${state_dir}" /etc/bindhole
     ok "Deleted the backups and the configuration"

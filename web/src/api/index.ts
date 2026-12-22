@@ -8,6 +8,7 @@ import type {
   NewZone,
   RecordChange,
   RecordInput,
+  RecordLock,
   Zone,
   ZoneHistory,
   ZoneInput,
@@ -78,4 +79,17 @@ export const api = {
       `${zonePath(zone)}/records:batch`,
       { changes },
     ),
+
+  listLocks: async (zone: string) =>
+    (await request<{ locks: RecordLock[] }>("GET", `${zonePath(zone)}/locks`))
+      .locks,
+  lockRecords: (zone: string, lock: RecordLock) =>
+    request<RecordLock>("POST", `${zonePath(zone)}/locks`, lock),
+  unlockRecords: (zone: string, { name, type }: RecordLock) =>
+    request<void>(
+      "DELETE",
+      `${zonePath(zone)}/locks?${new URLSearchParams({ name, type })}`,
+    ),
+  // For a link: the browser then saves the file, with the session's cookie.
+  zoneFileUrl: (zone: string) => `/api${zonePath(zone)}/file`,
 };

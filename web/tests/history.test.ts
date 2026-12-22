@@ -23,6 +23,7 @@ function serveHistory(history: ZoneHistory) {
   const answers: Record<string, unknown> = {
     [`GET ${path}`]: zone,
     [`GET ${path}/records`]: { records: [] },
+    [`GET ${path}/locks`]: { locks: [] },
     [`GET ${path}/history`]: history,
   };
   for (const { id } of history.versions) {

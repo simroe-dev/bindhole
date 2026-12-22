@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"io"
 	"log/slog"
 	"net/http"
 
@@ -94,14 +95,28 @@ func set[T any](field, value *T) {
 	}
 }
 
+const maxZoneFile = 1 << 20
+
+// Room for the largest zone file, also with the escapes of JSON.
+const maxNewZoneSize = 2 * maxZoneFile
+
+// newZoneInput has either the settings and first records of a zone, or a file
+// that has both.
+type newZoneInput struct {
+	Name       string        `json:"name"`
+	DefaultTTL *uint32       `json:"default_ttl"`
+	SOA        soaInput      `json:"soa"`
+	Records    []bind.Record `json:"records"`
+	File       *string       `json:"file"`
+}
+
 func (s *server) createZone(w http.ResponseWriter, r *http.Request) {
-	var body struct {
-		Name       string        `json:"name"`
-		DefaultTTL *uint32       `json:"default_ttl"`
-		SOA        soaInput      `json:"soa"`
-		Records    []bind.Record `json:"records"`
+	var body newZoneInput
+	if !readJSONUpTo(w, r, &body, maxNewZoneSize) {
+		return
 	}
-	if !readJSON(w, r, &body) {
+	if body.File != nil {
+		s.importZone(w, r, body)
 		return
 	}
 	// The defaults follow the advice in RFC 1912 and, for the last one, RFC 2308.
@@ -117,6 +132,39 @@ func (s *server) createZone(w http.ResponseWriter, r *http.Request) {
 	}
 	logChange(r, "zone created", z)
 	s.writeZone(w, r, http.StatusCreated, z)
+}
+
+func (s *server) importZone(w http.ResponseWriter, r *http.Request, body newZoneInput) {
+	if body.DefaultTTL != nil || body.SOA != (soaInput{}) || body.Records != nil {
+		writeError(w, http.StatusBadRequest, bind.InvalidZone,
+			"With a file, a new zone has only a name besides it.")
+		return
+	}
+	if len(*body.File) > maxZoneFile {
+		writeError(w, http.StatusRequestEntityTooLarge, "too_large",
+			"The zone file is larger than 1 MiB.")
+		return
+	}
+	z, err := s.zones.Import(context.WithoutCancel(r.Context()), body.Name, *body.File)
+	if err != nil {
+		bindError(w, r, err)
+		return
+	}
+	logChange(r, "zone imported", z)
+	s.writeZone(w, r, http.StatusCreated, z)
+}
+
+// exportZone answers with the zone file as it is on the server.
+func (s *server) exportZone(w http.ResponseWriter, r *http.Request) {
+	zone, text, err := s.zones.Export(r.PathValue("zone"))
+	if err != nil {
+		bindError(w, r, err)
+		return
+	}
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	// A valid zone name needs no escapes here.
+	w.Header().Set("Content-Disposition", `attachment; filename="`+zone+`.zone"`)
+	_, _ = io.WriteString(w, text) // fails only if the client is gone
 }
 
 func (s *server) updateZone(w http.ResponseWriter, r *http.Request) {

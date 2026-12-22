@@ -70,7 +70,7 @@ host name of the server, names without a dot and names that end in .localhost, .
 password through your browser.
 .TP
 .BR state_dir " = \(dq/var/lib/bindhole\(dq"
-The directory with the backups of changed files.
+The directory with the backups of changed files, and the locks of records.
 .TP
 .BR keep_versions " = \(dq0\(dq"
 How many backups of each file to keep, the newest ones. With 0, bindhole keeps all of them.
@@ -137,10 +137,15 @@ The configuration of bindholed. Only root can read it.
 Every file of BIND that bindhole has changed, as it was before the change. bindhole never
 deletes these files.
 .TP
+.I /var/lib/bindhole/locks/
+The locks of records, which keep them as they are. There is one file for each zone that has
+some.
+.TP
 .I /usr/lib/bindhole/uninstall.sh
 Removes bindhole, and leaves BIND and its zones alone. With
 .BR \-\-purge ,
-it also deletes the zones, the backups and the configuration of bindhole.
+it also deletes the zones, the backups and the configuration of bindhole. It deletes
+nothing if a zone has locks.
 .SH EXIT STATUS
 0 if the command worked, 1 if it did not, and 2 if there is no such command.
 .SH EXAMPLES

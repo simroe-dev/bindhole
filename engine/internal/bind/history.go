@@ -152,7 +152,7 @@ func putBack(old *Zone) func(*Zone) error {
 
 // revive brings a deleted zone back.
 func (s *Zones) revive(ctx context.Context, zone string, old *Zone) (*Zone, error) {
-	serial, err := s.serialAfterBackups(zone)
+	serial, err := s.serialAfterBackups(zone, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -166,13 +166,13 @@ func (s *Zones) revive(ctx context.Context, zone string, old *Zone) (*Zone, erro
 }
 
 // serialAfterBackups returns a serial newer than any that the zone had before, as
-// a secondary may still have that one.
-func (s *Zones) serialAfterBackups(zone string) (uint32, error) {
+// a secondary may still have that one. highest is one known from elsewhere, or 0.
+func (s *Zones) serialAfterBackups(zone string, highest uint32) (uint32, error) {
 	all, err := s.StateDir.stamps()
 	if err != nil {
 		return 0, err
 	}
-	var highest uint32 // not always the last one: the zone may have been created anew
+	// Not only the last backup: the zone may have been created anew.
 	for _, stamp := range all[zone] {
 		z, ok, err := s.snapshot(zone, stamp)
 		if err != nil {

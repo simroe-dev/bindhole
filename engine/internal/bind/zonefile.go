@@ -133,7 +133,7 @@ func (s *Zones) Create(ctx context.Context, name string, soa SOA, defaultTTL uin
 	if err != nil {
 		return nil, err
 	}
-	serial, err := s.serialAfterBackups(zone)
+	serial, err := s.serialAfterBackups(zone, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -158,6 +158,10 @@ func (s *Zones) createZone(ctx context.Context, zone string, z *Zone) error {
 		return exists
 	}
 	if err := checkJournal(s.File(zone)); err != nil { // left over from an earlier zone
+		return err
+	}
+	// Locks of a zone that someone removed by hand do not bind a new one.
+	if err := s.StateDir.saveRecordLocks(zone, nil); err != nil {
 		return err
 	}
 	if err := os.MkdirAll(s.Dir, 0o755); err != nil {
@@ -193,9 +197,9 @@ func commitNewZone(commit func() error, file string) error {
 	return err
 }
 
-// newZone starts from the layout that most zone files use.
-func newZone(name string, soa SOA, defaultTTL uint32, records []Record) (*Zone, error) {
-	z, err := parseZone(name, "; Zone file of "+name+" Created by bindhole.\n"+
+// blankZone has only an SOA record, in the layout that most zone files use.
+func blankZone(name string) (*Zone, error) {
+	return parseZone(name, "; Zone file of "+name+" Created by bindhole.\n"+
 		"$TTL 0\n"+
 		"@\tIN\tSOA\t. . (\n"+
 		"\t\t0          ; serial\n"+
@@ -204,6 +208,10 @@ func newZone(name string, soa SOA, defaultTTL uint32, records []Record) (*Zone, 
 		"\t\t0          ; expire\n"+
 		"\t\t0          ; minimum\n"+
 		"\t\t)\n")
+}
+
+func newZone(name string, soa SOA, defaultTTL uint32, records []Record) (*Zone, error) {
+	z, err := blankZone(name)
 	if err != nil {
 		return nil, err
 	}
@@ -241,11 +249,20 @@ func (s *Zones) Update(ctx context.Context, name string, change func(*Zone) erro
 	if err != nil {
 		return nil, err
 	}
+	locks, err := s.StateDir.recordLocks(z.Name())
+	if err != nil {
+		return nil, err
+	}
+	before := z.lockedSets(locks)
 	if err := change(z); err != nil {
 		return nil, err
 	}
 	if join(z.entries) == old.text {
 		return z, nil
+	}
+	// Checked here, so that no kind of change can get around a lock.
+	if err := z.checkLocked(locks, before); err != nil {
+		return nil, err
 	}
 	if err := z.setSerial(s.nextSerial(z.SOA().Serial)); err != nil {
 		return nil, err
@@ -271,6 +288,9 @@ func (s *Zones) Delete(ctx context.Context, name string) (*Zone, error) {
 	defer unlock()
 	old, z, err := s.load(name)
 	if err != nil {
+		return nil, err
+	}
+	if err := s.refuseIfLocked(z.Name()); err != nil {
 		return nil, err
 	}
 	statement, err := s.Conf.removeZone(ctx, z.Name())
@@ -302,6 +322,9 @@ func (s *Zones) CheckDelete(ctx context.Context, name string) error {
 	defer unlock()
 	_, z, err := s.load(name)
 	if err != nil {
+		return err
+	}
+	if err := s.refuseIfLocked(z.Name()); err != nil {
 		return err
 	}
 	statement, err := s.Conf.removeZone(ctx, z.Name())

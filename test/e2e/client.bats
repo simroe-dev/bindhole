@@ -153,6 +153,39 @@ ZONE
     becomes "$(</tmp/zone)" transfer example.test
 }
 
+@test "BIND serves the same zone from an exported file" {
+    local file
+    file="$(api 200 GET zones/example.test/file)"
+    api 201 POST zones "$(jq -n --arg file "${file}" '{name: "copy.test", $file}')"
+    api 204 POST bind/reconfig
+    becomes "$(transfer example.test | sed 's/example\.test\./copy.test./g' | sort)" \
+        transfer copy.test
+    api 204 DELETE zones/copy.test
+    api 204 POST bind/reconfig
+}
+
+@test "BIND serves a zone from a file that someone wrote by hand" {
+    cat >/tmp/file <<'FILE'
+$ORIGIN imported.test.
+$TTL 5m
+@   IN SOA ns1.imported.test. admin.imported.test. (
+        7 ; serial
+        2h 15m 2w 5m )
+    IN NS ns1
+ns1 IN A 10.9.8.1
+mail 60 IN A 10.9.8.25 ; the mail server
+@   IN MX 10 mail.imported.test.
+FILE
+    api 201 POST zones "$(jq -n --rawfile file /tmp/file '{name: "imported.test", $file}')"
+    api 204 POST bind/reconfig
+    becomes "imported.test. 300 IN MX 10 mail.imported.test." ask imported.test MX
+    becomes "mail.imported.test. 60 IN A 10.9.8.25" ask mail.imported.test A
+    # Secondary servers go by the serial, so it goes on from the file's.
+    [[ "$(ask imported.test SOA +short | cut -d ' ' -f 3)" -gt 7 ]]
+    api 204 DELETE zones/imported.test
+    api 204 POST bind/reconfig
+}
+
 @test "BIND serves a reverse zone" {
     api 201 POST zones '{"name": "8.9.10.in-addr.arpa", "soa": {"rname": "hostmaster.example.test."}, "records": [
         {"name": "@", "type": "NS", "data": ["ns1.example.test."]},
@@ -187,6 +220,16 @@ record_id() { api 200 GET "zones/example.test/records?name=$1&type=$2" | jq -r '
     api 204 POST bind/reload
     becomes "host.example.test. 60 IN A 10.9.8.8" ask host.example.test A
     becomes "NXDOMAIN qr aa" verdict www.example.test A
+}
+
+@test "Locked records stay as they are" {
+    local id
+    id="$(record_id host A)"
+    api 201 POST zones/example.test/locks '{"name": "host", "type": "A", "comment": "the web server"}'
+    [[ "$(api 409 DELETE "zones/example.test/records/${id}")" == *"the web server"* ]]
+    api 409 DELETE zones/example.test
+    [[ "$(record_id host A)" == "${id}" ]]
+    api 204 DELETE 'zones/example.test/locks?name=host&type=A'
 }
 
 @test "BIND serves a batch of changes" {

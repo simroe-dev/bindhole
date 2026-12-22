@@ -93,6 +93,12 @@ nothing_left() {
     cp /root/named.conf.saved "${named_conf}"
     rm /root/named.conf.saved "${zone_dir}/zzz.example.zone"
 
+    # A zone with locked records.
+    api POST zones/example.org/locks '{"name": "ns1", "type": "A"}' >/dev/null
+    check 1 uninstall --purge --yes
+    has "example.org has locks: ns1 A" "cannot delete all zones"
+    api DELETE 'zones/example.org/locks?name=ns1&type=A' >/dev/null
+
     check 0 bindhole status
     has "2 zones with 4 records"
 }
@@ -104,11 +110,16 @@ nothing_left() {
     cp "${zone_dir}/example.com.zone" "${zone_dir}/by-hand"
     echo "zone \"by.hand\" { type primary; file \"${zone_dir}/by-hand\"; };" >>"${zone_conf}"
     touch /var/lib/bindhole/backups/notes
+    # Locks of a zone that someone has removed by hand.
+    mkdir -p /var/lib/bindhole/locks
+    echo "[]" >/var/lib/bindhole/locks/gone.example.json
+    touch /var/lib/bindhole/locks/notes
 
     check 0 uninstall --purge --yes
     has "named.conf goes on to include ${zone_conf}" "Deleted the zones" "Removed bindhole"
     [[ "$(ls "${zone_dir}")" == by-hand ]]
     [[ "$(ls /var/lib/bindhole/backups)" == notes ]]
+    [[ "$(ls /var/lib/bindhole/locks)" == notes ]]
     [[ ! -e /etc/bindhole ]]
     check 0 in_bind by.hand
     check 1 in_bind example.com
@@ -117,7 +128,7 @@ nothing_left() {
 
     # Without that, nothing is left.
     check 0 bash "${release}/installer/install.sh" --yes
-    rm "${zone_dir}/by-hand" /var/lib/bindhole/backups/notes
+    rm "${zone_dir}/by-hand" /var/lib/bindhole/{backups,locks}/notes
     sed -i '/by.hand/d' "${zone_conf}"
     check 0 uninstall --purge --yes
     nothing_left

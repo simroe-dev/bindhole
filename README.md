@@ -27,6 +27,10 @@ so you build bindhole yourself.
   Several changes can go together in one batch: all of them, or none.
 - **History** — lists the changes of a zone with the records that they added and
   removed, and restores the zone as it was before any of them, also a deleted zone.
+- **Locks** — keep the records of one name and type as they are, until someone
+  unlocks them.
+- **Zone files** — a new zone can come from an existing zone file, and each zone
+  that bindhole can edit can be downloaded as one.
 - **named.conf** — manages one dedicated include file for zone statements and
   edits a safe subset of `options` (`listen-on`, `allow-query`,
   `allow-transfer`, `recursion`, …), gated by `named-checkconf`.
@@ -91,8 +95,8 @@ $ sudo bash /usr/lib/bindhole/uninstall.sh
 
 BIND keeps serving all zones then. With `--purge`, the script also deletes the zones of
 bindhole, its backups, its configuration and the line in `named.conf`; for that,
-`bindholed` has to be running. It never removes BIND, nor zones that you have added to
-`named.conf` yourself.
+`bindholed` has to be running, and no zone may have a [lock](#locks). It never removes
+BIND, nor zones that you have added to `named.conf` yourself.
 
 ## The bindhole command
 
@@ -153,7 +157,7 @@ are the defaults:
 
 ```toml
 listen = "0.0.0.0:8087"             # web UI and REST API; "[::]:8087" adds IPv6
-state_dir = "/var/lib/bindhole"     # has the backups of changed files
+state_dir = "/var/lib/bindhole"     # has the backups of changed files, and the locks
 keep_versions = 0                   # backups of each file that stay; 0: all
 
 [auth]
@@ -209,6 +213,14 @@ be undone, together with all that came after it. Deleted zones are on the Zones 
 In a reverse zone you can enter addresses: bindhole turns the network `192.0.2.0/24`
 into the zone `2.0.192.in-addr.arpa`, and `192.0.2.25` into the name `25` in it.
 
+**Lock** on a record keeps all records of its name and type as they are, for example
+those that your mail depends on, until you **Unlock** them. A lock can say why, and
+whoever it stops sees that. See [Locks](#locks) for what it stops.
+
+**New zone** can make a zone **from a zone file**, such as one of another server.
+**Export** on the page of a zone downloads its file, with comments. See
+[Zone files](#zone-files) for what an import takes.
+
 ## REST API
 
 | Request                                            | Credentials      | What it does                             |
@@ -237,6 +249,10 @@ into the zone `2.0.192.in-addr.arpa`, and `192.0.2.25` into the name `25` in it.
 | `GET /api/zones/{zone}/history`                    | session or token | earlier versions of a zone, also deleted |
 | `POST /api/zones/{zone}/history/{version}/restore` | session or token | put a zone back as it was                |
 | `GET /api/deleted-zones`                           | session or token | list deleted zones that have a history   |
+| `GET /api/zones/{zone}/file`                       | session or token | download the zone file                   |
+| `GET /api/zones/{zone}/locks`                      | session or token | list the locks of a zone                 |
+| `POST /api/zones/{zone}/locks`                     | session or token | lock the records of a name and type      |
+| `DELETE /api/zones/{zone}/locks?name=www&type=A`   | session or token | unlock them                              |
 
 Scripts send the token from `token_file`, which only root can read:
 
@@ -412,6 +428,56 @@ the options that are set elsewhere can be edited, and not `listen-on` and
 
 `POST /api/bind/restart` first checks the configuration and all zones, and refuses
 the restart if `named` might not come back.
+
+### Locks
+
+A lock keeps the records of one name and type as they are, like record set protection
+in Route 53. It is there against mistakes, not against people: whoever can change a
+zone can also remove its locks.
+
+```console
+$ curl -H "Authorization: Bearer $token" -H "Content-Type: application/json" \
+    -d '{"name": "@", "type": "MX", "comment": "the mail of the company"}' \
+    http://localhost:8087/api/zones/example.com/locks
+```
+
+- A locked name and type does not need to have records. Then nobody can add some, so a
+  name can be kept free.
+- Whatever would change locked records fails with the error `record_locked`: a change,
+  also in a batch, a restore of a version that has them differently, and a change of the
+  default TTL if one of them has no TTL of its own.
+- A zone with locks cannot be deleted. The `SOA` record cannot be locked.
+- The `comment`, one line of up to 256 bytes, is optional. It is in the error message.
+- In the list of records, a locked one has a `lock`. `GET …/locks` answers with
+  `{"locks": [...]}`, also with those of names without records. To unlock, send the
+  `name` and `type` of a lock in a `DELETE` request.
+- Locks are in `locks/` in the `state_dir`, not in the zone file. So a restore does not
+  bring back or remove one, and bindhole cannot stop what you change in a file by hand.
+
+### Zone files
+
+`POST /api/zones` also takes the text of a zone file, as `file` next to the `name`, and
+nothing else:
+
+```console
+$ jq -n --rawfile file example.com.zone '{name: "example.com", $file}' |
+    curl -H "Authorization: Bearer $token" -H "Content-Type: application/json" \
+    -d @- http://localhost:8087/api/zones
+```
+
+bindhole reads the SOA record, the default TTL and the records, checks them like those
+that you add yourself, and writes the zone file anew. So comments and the layout of the
+upload are lost. The new serial is higher than the one in the file, for the sake of
+secondary servers. An import fails, and creates nothing, for a file
+
+- with a directive other than `$ORIGIN` and `$TTL`, such as `$INCLUDE` or `$GENERATE`,
+- with a record that bindhole cannot write, which includes other types than those above,
+- with two TTLs for the same name and type,
+- without an SOA record or an `NS` record for the zone itself,
+- with a name outside the zone,
+- or larger than 1 MiB.
+
+`GET /api/zones/{zone}/file` answers with the zone file as it is on the server.
 
 ### Backups
 
