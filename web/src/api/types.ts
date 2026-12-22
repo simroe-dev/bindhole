@@ -42,6 +42,11 @@ export interface RecordInput {
   data: string[]; // what follows the type in a zone file, word by word
 }
 
+/** One change of a batch, see README.md. The UI needs only these two. */
+export type RecordChange =
+  | { action: "delete"; id: string }
+  | { action: "replace"; id: string; record: RecordInput };
+
 export interface DnsRecord extends RecordInput {
   id: string; // depends on the content, so it changes with it
   read_only?: boolean;

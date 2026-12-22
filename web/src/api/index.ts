@@ -6,6 +6,7 @@ import type {
   NamedConfig,
   NamedOptions,
   NewZone,
+  RecordChange,
   RecordInput,
   Zone,
   ZoneHistory,
@@ -67,4 +68,10 @@ export const api = {
     request<DnsRecord>("PUT", recordPath(zone, id), record),
   deleteRecord: (zone: string, id: string) =>
     request<void>("DELETE", recordPath(zone, id)),
+  changeRecords: (zone: string, changes: RecordChange[]) =>
+    request<{ records: DnsRecord[] }>(
+      "POST",
+      `${zonePath(zone)}/records:batch`,
+      { changes },
+    ),
 };

@@ -31,6 +31,7 @@ layer with a CLI.
   serial, validates every change with `named-checkzone`, and writes atomically
   with timestamped backups. It edits `A`, `AAAA`, `CAA`, `CNAME`, `DS`, `HTTPS`,
   `MX`, `NAPTR`, `NS`, `PTR`, `SRV`, `SSHFP`, `SVCB`, `TLSA` and `TXT` records.
+  Several changes can go together in one batch: all of them, or none.
 - **History** — lists the changes of a zone with the records that they added and
   removed, and restores the zone as it was before any of them, also a deleted zone.
 - **named.conf** — manages one dedicated include file for zone statements and
@@ -205,6 +206,10 @@ The UI saves every change at once, but `named` serves it only after **Apply
 changes**. This button appears after a change that you made in the same browser. For
 other changes, for example those of a script, there is **Reload** on the dashboard.
 
+To delete several records at once, or to give them another TTL, select them with the
+boxes on the left, and use the buttons that then appear at the bottom. Either all of
+them change, or none.
+
 **History** on the page of a zone lists its changes, the newest first. Each of them can
 be undone, together with all that came after it. Deleted zones are on the Zones page.
 
@@ -235,6 +240,7 @@ into the zone `2.0.192.in-addr.arpa`, and `192.0.2.25` into the name `25` in it.
 | `POST /api/zones/{zone}/records`                   | session or token | add a record                             |
 | `PUT /api/zones/{zone}/records/{id}`               | session or token | replace a record, which changes its ID   |
 | `DELETE /api/zones/{zone}/records/{id}`            | session or token | delete a record                          |
+| `POST /api/zones/{zone}/records:batch`             | session or token | several record changes, all or none      |
 | `GET /api/zones/{zone}/history`                    | session or token | earlier versions of a zone, also deleted |
 | `POST /api/zones/{zone}/history/{version}/restore` | session or token | put a zone back as it was                |
 | `GET /api/deleted-zones`                           | session or token | list deleted zones that have a history   |
@@ -320,6 +326,40 @@ behind a record that you delete. If bindhole is not sure that it reads a file li
 BIND does, it refuses to edit it. This concerns files with `$INCLUDE` or
 `$GENERATE`, and zones for which `named` has a journal (`example.com.zone.jnl`)
 because it changes or signs them itself.
+
+### Several changes at once
+
+`POST /api/zones/{zone}/records:batch` makes a list of changes as one. If one of them
+fails, or `named` would not load the result, none is made. The zone gets one new serial,
+and one entry in its history.
+
+```console
+$ curl -H "Authorization: Bearer $token" -H "Content-Type: application/json" \
+    -d '{"changes": [
+          {"action": "upsert", "records": [
+            {"name": "www", "ttl": 300, "type": "A", "data": ["192.0.2.3"]},
+            {"name": "www", "ttl": 300, "type": "A", "data": ["192.0.2.4"]}]},
+          {"action": "create",
+           "record": {"name": "shop", "type": "CNAME", "data": ["www"]}}]}' \
+    http://localhost:8087/api/zones/example.com/records:batch
+```
+
+| `action`  | Other fields   | What it does                                          |
+|-----------|----------------|-------------------------------------------------------|
+| `create`  | `record`       | adds a record                                         |
+| `replace` | `id`, `record` | changes a record                                      |
+| `delete`  | `id`           | deletes a record                                      |
+| `upsert`  | `records`      | makes these the only records with their name and type |
+
+- The changes apply in the order of the list. An `id` is that of the record before the
+  batch, and a record can be in only one change.
+- The records of an `upsert` need the same name, type and TTL. Without a `ttl`, they
+  get the default of the zone. No other change can be about that name and type. An
+  upsert of what is there already changes nothing, so a script can safely repeat it.
+- The answer is `{"records": [...]}`, with the records that were added or changed.
+  An error message starts with the number of its change, like `Change 2: …`.
+- A batch can change 1000 records. It takes longer the larger the zone is: 100 changes
+  of a zone with 1000 records take about a second.
 
 ### Options of named
 

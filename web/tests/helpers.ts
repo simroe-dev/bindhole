@@ -118,12 +118,13 @@ export const text = () => textOf(document.body);
 export const texts = (selector: string) =>
   [...document.querySelectorAll(selector)].map(textOf);
 
-/** The rows of the table on the page, without the header and the buttons. */
+/** The rows of the table, without header, checkboxes and buttons. */
 export const rows = () =>
   [...document.querySelectorAll("tbody tr")].map((row) =>
     [...row.querySelectorAll("td")]
-      .filter((cell) => !cell.querySelector("button"))
+      .filter((cell) => !cell.querySelector("button, input"))
       .map(textOf)
+      .filter(Boolean) // such as the place for a checkbox, without one
       .join(" "),
   );
 

@@ -421,3 +421,108 @@ test("a dialog waits for the answer", async () => {
   expect(texts("dialog")).toEqual([]);
   expect(changes).toHaveLength(1);
 });
+
+const batch = `POST ${page}/records:batch`;
+
+async function tick(name: string): Promise<void> {
+  field(name).click();
+  await settle();
+}
+
+test("delete several records at once", async () => {
+  const records = few();
+  const { changes } = serveZone(records, {
+    [batch]: () => (records.splice(1), { records: [] }),
+  });
+  await open(page);
+  expect(text()).not.toContain("selected");
+  await tick("Select ns1 A 192.0.2.1");
+  await tick("Select www A 192.0.2.2");
+  expect(text()).toContain("2 records selected");
+
+  await click("Delete selected");
+  expect(texts("dialog li")).toEqual(["ns1 A 192.0.2.1", "www A 192.0.2.2"]);
+  await click("Delete");
+  expect(changes).toEqual([
+    {
+      request: batch,
+      body: {
+        changes: [
+          { action: "delete", id: "id2" },
+          { action: "delete", id: "id3" },
+        ],
+      },
+    },
+  ]);
+  expect(texts("dialog")).toEqual([]);
+  expect(rows()).toEqual(["@ NS ns1 default"]);
+  expect(text()).not.toContain("selected");
+  expect(text()).toContain(pending);
+});
+
+test("change the TTL of all records on the page", async () => {
+  const text60 = { ...record("id4", "old", "HINFO", "x"), read_only: true };
+  const { changes } = serveZone([...few(), text60], {
+    [batch]: { records: [] },
+  });
+  await open(page);
+  await tick("Select all records on this page");
+  expect(text()).toContain("3 records selected"); // not the read-only one
+  await click("Change TTL");
+  expect(field("TTL in seconds").value).toBe(""); // they differ
+  await fill({ "TTL in seconds": "60" });
+  await click("Save");
+
+  const replace = (id: string, name: string, type: string, value: string) => ({
+    action: "replace",
+    id,
+    record: { name, type, data: [value], ttl: 60 },
+  });
+  expect(changes).toEqual([
+    {
+      request: batch,
+      body: {
+        changes: [
+          replace("id1", "@", "NS", "ns1"),
+          replace("id2", "ns1", "A", "192.0.2.1"),
+          replace("id3", "www", "A", "192.0.2.2"),
+        ],
+      },
+    },
+  ]);
+  expect(texts("dialog")).toEqual([]);
+});
+
+test("the TTL dialog starts with the shared TTL", async () => {
+  const { changes } = serveZone(few(), { [batch]: { records: [] } });
+  await open(page);
+  await tick("Select www A 192.0.2.2");
+  expect(text()).toContain("1 record selected");
+  await click("Change TTL");
+  expect(field("TTL in seconds").value).toBe("300");
+  await fill({ "TTL in seconds": "" });
+  await click("Save");
+  const record = { name: "www", type: "A", data: ["192.0.2.2"], ttl: null };
+  expect(changes).toEqual([
+    {
+      request: batch,
+      body: { changes: [{ action: "replace", id: "id3", record }] },
+    },
+  ]);
+});
+
+test("a refused batch keeps the selection, a filter drops it", async () => {
+  const message = "Change 1: named would not load the zone.";
+  serveZone(few(), { [batch]: new Refusal(422, "zone_rejected", message) });
+  await open(page);
+  await tick("Select www A 192.0.2.2");
+  await click("Delete selected");
+  await click("Delete");
+  expect(texts("dialog [role=alert]")).toEqual([message]);
+  await click("Cancel");
+  expect(text()).toContain("1 record selected");
+  expect(text()).not.toContain(pending);
+
+  await fill({ "Search in names and data": "ns1" });
+  expect(text()).not.toContain("selected");
+});

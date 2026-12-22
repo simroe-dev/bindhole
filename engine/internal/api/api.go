@@ -90,6 +90,7 @@ func (s *server) routes() []route {
 		{"GET /api/deleted-zones", admin, s.listDeletedZones},
 		{"GET /api/zones/{zone}/records", admin, s.listRecords},
 		{"POST /api/zones/{zone}/records", admin, s.createRecord},
+		{"POST /api/zones/{zone}/records:batch", admin, s.changeRecords},
 		{"PUT /api/zones/{zone}/records/{id}", admin, s.replaceRecord},
 		{"DELETE /api/zones/{zone}/records/{id}", admin, s.deleteRecord},
 		{"GET /api/config/named", admin, s.getOptions},
@@ -202,13 +203,18 @@ const maxBodySize = 64 * 1024
 // readJSON reads the request body into dst. If that fails, it answers the
 // request and returns false.
 func readJSON(w http.ResponseWriter, r *http.Request, dst any) bool {
+	return readJSONUpTo(w, r, dst, maxBodySize)
+}
+
+// readJSONUpTo is readJSON for bodies with another limit.
+func readJSONUpTo(w http.ResponseWriter, r *http.Request, dst any, limit int64) bool {
 	// Other sites can make a browser post a form or plain text here, but not
 	// JSON. So they cannot use it to guess the password from the inside.
 	if t, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type")); t != "application/json" {
 		writeError(w, http.StatusUnsupportedMediaType, "not_json", "The request needs the header Content-Type: application/json.")
 		return false
 	}
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBodySize))
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, limit))
 	dec.DisallowUnknownFields()
 	err := dec.Decode(dst)
 	if err == nil {
@@ -247,6 +253,7 @@ func writeError(w http.ResponseWriter, status int, key, message string) {
 var errorStatus = map[string]int{
 	bind.InvalidZone:       http.StatusBadRequest,
 	bind.InvalidRecord:     http.StatusBadRequest,
+	bind.InvalidBatch:      http.StatusBadRequest,
 	bind.InvalidOption:     http.StatusBadRequest,
 	bind.ZoneNotFound:      http.StatusNotFound,
 	bind.VersionNotFound:   http.StatusNotFound,

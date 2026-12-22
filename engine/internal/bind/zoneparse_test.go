@@ -355,5 +355,37 @@ func FuzzZone(f *testing.F) {
 			z.Add(Record{Name: r.Name, TTL: new(uint32(7)), Type: "TXT", Data: []string{"x", "y"}})
 		}
 		z.SetSOA(SOA{MName: "ns"}, 5)
+
+		z, _ = parseZone("example.test.", text) // it parsed above
+		z.Apply(fuzzBatch(z.Records("", "")))
 	})
+}
+
+// fuzzBatch deletes and changes records, and upserts another type at the name of
+// the first one.
+func fuzzBatch(records []Record) []Change {
+	name := "new"
+	if len(records) > 0 {
+		name = records[0].Name
+	}
+	changes := []Change{{Action: "upsert", Records: []Record{
+		{Name: name, Type: "TXT", Data: []string{"x"}},
+		{Name: name, Type: "TXT", Data: []string{"y"}},
+	}}}
+	for i, r := range records {
+		if r.ReadOnly || r.Type == "TXT" {
+			continue
+		}
+		switch i % 3 {
+		case 0:
+			changes = append(changes, Change{Action: "delete", ID: r.ID})
+		case 1:
+			moved := Record{Name: "moved", Type: r.Type, Data: r.Data}
+			changes = append(changes, Change{Action: "replace", ID: r.ID, Record: &moved})
+		case 2:
+			copied := Record{Name: "copy", Type: r.Type, Data: r.Data}
+			changes = append(changes, Change{Action: "create", Record: &copied})
+		}
+	}
+	return changes
 }

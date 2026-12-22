@@ -50,6 +50,7 @@ type record struct {
 	// error, and what a record after this one would get.
 	ttlBefore int64
 	ttlAfter  uint32
+	key       int // tells records apart during a batch, across its edits
 }
 
 func unsupported(line int, format string, args ...any) error {

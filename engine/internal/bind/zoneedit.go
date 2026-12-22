@@ -20,10 +20,20 @@ func (z *Zone) Add(r Record) (Record, error) {
 		return Record{}, err
 	}
 	if z.has(rec) {
-		return Record{}, refuse(RecordExists, "The zone has this record already.")
+		return Record{}, errRecordExists()
 	}
+	i, err := z.insert(rec)
+	if err != nil {
+		return Record{}, err
+	}
+	return z.records[i].Record, nil
+}
+
+// insert writes a new record into the zone and returns its index. If it has no
+// TTL of its own, it takes that of the records with the same name and type.
+func (z *Zone) insert(rec record) (int, error) {
 	ed := z.begin()
-	if i := slices.IndexFunc(z.records, rec.shareTTL); i >= 0 && r.TTL == nil {
+	if i := slices.IndexFunc(z.records, rec.shareTTL); i >= 0 && rec.TTL == nil {
 		rec.TTL, rec.ttl = z.records[i].TTL, z.records[i].ttl
 	} else {
 		z.spreadTTL(ed, rec)
@@ -36,10 +46,7 @@ func (z *Zone) Add(r Record) (Record, error) {
 	}
 	ed.entries = slices.Insert(ed.entries, before.entry+1, z.newEntry(before, rec))
 	ed.records = slices.Insert(ed.records, i+1, rec)
-	if err := z.finish(ed); err != nil {
-		return Record{}, err
-	}
-	return z.records[i+1].Record, nil
+	return i + 1, z.finish(ed)
 }
 
 // Replace changes a record and returns it in its final form. The TTL goes to
@@ -55,8 +62,18 @@ func (z *Zone) Replace(id string, r Record) (Record, error) {
 		return Record{}, err
 	}
 	if rec.content() != old.content() && z.has(rec) {
-		return Record{}, refuse(RecordExists, "The zone has this record already.")
+		return Record{}, errRecordExists()
 	}
+	if err := z.put(i, rec); err != nil {
+		return Record{}, err
+	}
+	return z.records[i].Record, nil
+}
+
+// put writes rec in place of the record with the index i.
+func (z *Zone) put(i int, rec record) error {
+	old := z.records[i]
+	rec.key = old.key
 	ed := z.begin()
 	if rec.ttl != old.ttl || !rec.shareTTL(old) {
 		z.spreadTTL(ed, rec)
@@ -66,10 +83,7 @@ func (z *Zone) Replace(id string, r Record) (Record, error) {
 	if !strings.EqualFold(rec.name, old.name) {
 		z.passOwner(ed, i)
 	}
-	if err := z.finish(ed); err != nil {
-		return Record{}, err
-	}
-	return z.records[i].Record, nil
+	return z.finish(ed)
 }
 
 // Remove deletes a record and returns it.
@@ -78,6 +92,15 @@ func (z *Zone) Remove(id string) (Record, error) {
 	if err != nil {
 		return Record{}, err
 	}
+	old := z.records[i].Record
+	if err := z.removeAt(i); err != nil {
+		return Record{}, err
+	}
+	return old, nil
+}
+
+// removeAt deletes the record with the index i.
+func (z *Zone) removeAt(i int) error {
 	old := z.records[i]
 	ed := z.begin()
 	if i == 0 || !strings.EqualFold(z.records[i-1].name, old.name) {
@@ -85,10 +108,7 @@ func (z *Zone) Remove(id string) (Record, error) {
 	}
 	ed.entries = slices.Delete(ed.entries, old.entry, old.entry+1)
 	ed.records = slices.Delete(ed.records, i, i+1)
-	if err := z.finish(ed); err != nil {
-		return Record{}, err
-	}
-	return old.Record, nil
+	return z.finish(ed)
 }
 
 // SetSOA changes the SOA record and the default TTL.
@@ -159,8 +179,15 @@ func (z *Zone) finish(ed *edit) error {
 		return refuse(ZoneUnsupported, "The way this zone file is written, the change would affect other records, too. "+
 			"Make it by hand.")
 	}
+	for i := range next.records {
+		next.records[i].key = ed.records[i].key
+	}
 	*z = *next
 	return nil
+}
+
+func errRecordExists() *Error {
+	return refuse(RecordExists, "The zone has this record already.")
 }
 
 // check turns the input of a user into a record of this zone. It accepts all
@@ -232,9 +259,13 @@ func (z *Zone) find(id string) (int, error) {
 		return 0, refuse(RecordNotFound, "There is no such record. If there was one, it has changed in the meantime.")
 	}
 	if z.records[i].ReadOnly {
-		return 0, refuse(RecordReadOnly, "bindhole cannot edit this %s record. Change it by hand.", z.records[i].Type)
+		return 0, errRecordReadOnly(z.records[i].Type)
 	}
 	return i, nil
+}
+
+func errRecordReadOnly(rrtype string) *Error {
+	return refuse(RecordReadOnly, "bindhole cannot edit this %s record. Change it by hand.", rrtype)
 }
 
 // shareTTL tells whether BIND serves both records with the same TTL.

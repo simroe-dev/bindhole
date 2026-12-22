@@ -12,6 +12,7 @@ type Error struct {
 const (
 	InvalidZone       = "invalid_zone"       // not a name or setting that a zone can have
 	InvalidRecord     = "invalid_record"     // not a record that bindhole can write
+	InvalidBatch      = "invalid_batch"      // the changes of a batch do not fit together
 	InvalidOption     = "invalid_option"     // not a value that the option can have
 	ZoneNotFound      = "zone_not_found"     // there is no such file
 	ZoneExists        = "zone_exists"        // a new zone has the name of an old one

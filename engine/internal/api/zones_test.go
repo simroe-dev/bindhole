@@ -247,6 +247,86 @@ func TestRecords(t *testing.T) {
 	}
 }
 
+func TestRecordBatch(t *testing.T) {
+	c, zones := zoneClient(t)
+	const path = "/api/zones/example.test/records:batch"
+	www1, www2 := c.idOf("www 300 A 192.0.2.1"), c.idOf("www 300 A 192.0.2.2")
+	res := c.expect(200, "", "POST", path, `{"changes": [
+		{"action": "delete", "id": "`+www1+`"},
+		{"action": "replace", "id": "`+www2+`",
+			"record": {"name": "www", "ttl": 60, "type": "A", "data": ["192.0.2.3"]}},
+		{"action": "create", "record": {"name": "mail", "type": "A", "data": ["192.0.2.25"]}},
+		{"action": "upsert",
+			"records": [{"name": "mail", "type": "AAAA", "data": ["2001:db8::25"]}]}]}`)
+	var answer struct{ Records []bind.Record }
+	if err := json.Unmarshal([]byte(res.body), &answer); err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, r := range answer.Records {
+		got = append(got, r.String())
+	}
+	want := []string{"www 60 A 192.0.2.3", "mail A 192.0.2.25", "mail AAAA 2001:db8::25"}
+	if !slices.Equal(got, want) || answer.Records[0].ID != c.idOf("www 60 A 192.0.2.3") {
+		t.Errorf("the answer is %s", res.body)
+	}
+	c.expectRecords("", append([]string{"@ NS ns.example.net.", want[0], `www HINFO "PC" "none"`},
+		want[1:]...)...)
+
+	// The whole batch is one change of the zone.
+	z, err := zones.Get("example.test")
+	if err != nil || z.SOA().Serial != 8 {
+		t.Errorf("the serial is %d, %v", z.SOA().Serial, err)
+	}
+}
+
+// If one change of a batch fails, or named would not load the zone, the file
+// stays as it is.
+func TestRecordBatchRefused(t *testing.T) {
+	c, zones := zoneClient(t)
+	const path = "/api/zones/example.test/records:batch"
+	ok := `{"action": "create", "record": {"name": "a", "type": "A", "data": ["192.0.2.7"]}}`
+	txt := func(value string) string {
+		return `{"action": "create", "record": {"name": "t", "type": "TXT", "data": ["` + value + `"]}}`
+	}
+	for _, tc := range []struct {
+		status    int
+		key, body string
+	}{
+		{400, "invalid_batch", `{"changes": []}`},
+		{400, "bad_json", `[]`},
+		{404, "record_not_found", `{"changes": [` + ok + `, {"action": "delete", "id": "x"}]}`},
+		{409, "record_exists", `{"changes": [` + ok + `, ` + ok + `]}`},
+		{422, "zone_rejected", `{"changes": [` + ok + `, ` + txt("reject me") + `]}`},
+		{413, "too_large", `{"changes": [` + txt(strings.Repeat("x", 1<<20)) + `]}`},
+	} {
+		c.expect(tc.status, tc.key, "POST", path, tc.body)
+	}
+	c.expect(404, "zone_not_found", "POST", "/api/zones/other.test/records:batch", `{"changes": [`+ok+`]}`)
+	data, err := os.ReadFile(zones.File("example.test"))
+	if err != nil || string(data) != testZone {
+		t.Errorf("%v, the file is\n%s", err, data)
+	}
+}
+
+// A batch can be larger than the other requests.
+func TestLargeRecordBatch(t *testing.T) {
+	c, _ := zoneClient(t)
+	var changes []string
+	for i := range 500 {
+		changes = append(changes, fmt.Sprintf(
+			`{"action":"create","record":{"name":"t%d","type":"TXT","data":[%q]}}`, i, strings.Repeat("x", 100)))
+	}
+	body := `{"changes":[` + strings.Join(changes, ",") + `]}`
+	if len(body) <= maxBodySize {
+		t.Fatalf("the body has only %d bytes", len(body))
+	}
+	c.expect(200, "", "POST", "/api/zones/example.test/records:batch", body)
+	if got := len(c.records("?type=TXT")); got != 500 {
+		t.Errorf("the zone has %d of the records", got)
+	}
+}
+
 func TestZoneErrors(t *testing.T) {
 	c, zones := zoneClient(t)
 	const records = "/api/zones/example.test/records"

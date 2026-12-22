@@ -3,9 +3,15 @@ import { computed, onMounted, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 import { api } from "../api";
 import { ApiError } from "../api/client";
-import type { DnsRecord, RecordInput, ZoneInput } from "../api/types";
+import type {
+  DnsRecord,
+  RecordChange,
+  RecordInput,
+  ZoneInput,
+} from "../api/types";
 import AlertBox from "../components/AlertBox.vue";
 import AppDialog from "../components/AppDialog.vue";
+import BulkActions from "../components/BulkActions.vue";
 import LoadError from "../components/LoadError.vue";
 import RecordDialog from "../components/RecordDialog.vue";
 import ZoneSettingsDialog from "../components/ZoneSettingsDialog.vue";
@@ -83,6 +89,33 @@ watch(
   },
 );
 
+// --- several records at once ---
+
+const selected = ref(new Set<string>()); // the IDs
+// Nothing stays selected that a search or a filter hides.
+watch([search, type], () => selected.value.clear());
+const selectedRecords = computed(() =>
+  (records.value ?? []).filter((r) => selected.value.has(r.id)),
+);
+const onPage = computed(() =>
+  shown.value.filter((r) => !r.record.read_only).map((r) => r.record.id),
+);
+const selectedOnPage = computed(
+  () => onPage.value.filter((id) => selected.value.has(id)).length,
+);
+
+/** Selects the records, or none of them if all are selected already. */
+function toggle(ids: string[]): void {
+  const all = ids.every((id) => selected.value.has(id));
+  for (const id of ids) {
+    if (all) {
+      selected.value.delete(id);
+    } else {
+      selected.value.add(id);
+    }
+  }
+}
+
 // --- changes ---
 
 const dialog = ref<"settings" | "delete">();
@@ -121,6 +154,11 @@ async function saveRecord(input: RecordInput): Promise<void> {
 
 async function removeRecord(): Promise<void> {
   await change(api.deleteRecord(props.zone, removing.value!.id));
+}
+
+async function changeSelected(changes: RecordChange[]): Promise<void> {
+  await change(api.changeRecords(props.zone, changes));
+  selected.value.clear();
 }
 
 async function saveSettings(input: ZoneInput): Promise<void> {
@@ -239,6 +277,21 @@ async function removeZone(): Promise<void> {
         <table class="table">
           <thead>
             <tr>
+              <th class="w-0">
+                <input
+                  type="checkbox"
+                  class="scroll-mb-32"
+                  aria-label="Select all records on this page"
+                  :checked="
+                    onPage.length > 0 && selectedOnPage === onPage.length
+                  "
+                  :indeterminate="
+                    selectedOnPage > 0 && selectedOnPage < onPage.length
+                  "
+                  :disabled="onPage.length === 0"
+                  @change="toggle(onPage)"
+                />
+              </th>
               <th>Name</th>
               <th>Type</th>
               <th>Data</th>
@@ -252,6 +305,16 @@ async function removeZone(): Promise<void> {
               :key="record.id"
               :class="{ 'bg-raised': record.id === changed }"
             >
+              <td class="w-0">
+                <input
+                  v-if="!record.read_only"
+                  type="checkbox"
+                  class="scroll-mb-32"
+                  :aria-label="`Select ${record.name} ${record.type} ${data}`"
+                  :checked="selected.has(record.id)"
+                  @change="toggle([record.id])"
+                />
+              </td>
               <td class="name min-w-32 sm:min-w-44">
                 {{ record.name }}
                 <span v-if="address" class="hint block font-sans">
@@ -291,7 +354,7 @@ async function removeZone(): Promise<void> {
               </td>
             </tr>
             <tr v-if="found.length === 0">
-              <td colspan="5" class="text-muted">No record fits.</td>
+              <td colspan="6" class="text-muted">No record fits.</td>
             </tr>
           </tbody>
         </table>
@@ -306,7 +369,7 @@ async function removeZone(): Promise<void> {
         </span>
         <button
           type="button"
-          class="button"
+          class="button scroll-mb-32"
           :disabled="page === 0"
           @click="page--"
         >
@@ -314,13 +377,20 @@ async function removeZone(): Promise<void> {
         </button>
         <button
           type="button"
-          class="button"
+          class="button scroll-mb-32"
           :disabled="firstRow + pageSize >= found.length"
           @click="page++"
         >
           Next
         </button>
       </div>
+      <!-- At the end of the card, so that no row moves when it appears. -->
+      <BulkActions
+        :records="selectedRecords"
+        :default-ttl="settings?.default_ttl"
+        :apply="changeSelected"
+        @clear="selected.clear()"
+      />
     </section>
     <p v-else-if="!recordsError" class="text-muted">Loading…</p>
   </div>

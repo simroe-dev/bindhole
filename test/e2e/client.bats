@@ -194,6 +194,33 @@ record_id() { api 200 GET "zones/example.test/records?name=$1&type=$2" | jq -r '
     becomes "NXDOMAIN qr aa" verdict www.example.test A
 }
 
+@test "BIND serves a batch of changes" {
+    local before changes
+    api 200 POST zones/example.test/records:batch '{"changes": [
+        {"action": "create", "record": {"name": "shop", "type": "A", "data": ["10.9.8.21"]}},
+        {"action": "upsert", "records": [
+            {"name": "pool", "type": "A", "data": ["10.9.8.31"]},
+            {"name": "pool", "type": "A", "data": ["10.9.8.32"]}]}]}'
+    api 204 POST bind/reload
+    becomes $'10.9.8.31\n10.9.8.32' ask pool.example.test A +short
+    before="$(serial)"
+
+    # A CNAME takes the place of an A record. named does not load a zone that has both.
+    changes="$(jq -n --arg id "$(record_id shop A)" '{changes: [
+        {action: "create", record: {name: "shop", type: "CNAME", data: ["host"]}},
+        {action: "delete", id: $id}]}')"
+    api 200 POST zones/example.test/records:batch "${changes}"
+    api 204 POST bind/reload
+    becomes "shop.example.test. 3600 IN CNAME host.example.test." ask shop.example.test CNAME
+    [[ "$(serial)" -gt "${before}" ]]
+
+    # Without the delete, named-checkzone refuses the whole batch.
+    [[ "$(api 422 POST zones/example.test/records:batch '{"changes": [
+        {"action": "create", "record": {"name": "new", "type": "A", "data": ["10.9.8.22"]}},
+        {"action": "create", "record": {"name": "pool", "type": "CNAME", "data": ["host"]}}]}')" == *CNAME* ]]
+    [[ "$(api 200 GET "zones/example.test/records?name=new")" == '{"records":[]}' ]]
+}
+
 @test "A wrong record changes nothing" {
     local zone records
     zone="$(api 200 GET zones/example.test)"
