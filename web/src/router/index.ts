@@ -8,6 +8,7 @@ import AppLayout from "../components/AppLayout.vue";
 import { useAuthStore } from "../stores/auth";
 import DashboardView from "../views/DashboardView.vue";
 import LoginView from "../views/LoginView.vue";
+import QueriesView from "../views/QueriesView.vue";
 import SettingsView from "../views/SettingsView.vue";
 import ZoneDetailView from "../views/ZoneDetailView.vue";
 import ZoneHistoryView from "../views/ZoneHistoryView.vue";
@@ -33,6 +34,14 @@ const routes: RouteRecordRaw[] = [
         component: ZoneHistoryView,
         props: true,
       },
+      {
+        path: "queries",
+        name: "queries",
+        component: QueriesView,
+        props: ({ query }) => ({
+          zone: typeof query.zone === "string" ? query.zone : "",
+        }),
+      },
       { path: "settings", name: "settings", component: SettingsView },
     ],
   },
@@ -42,6 +51,7 @@ const routes: RouteRecordRaw[] = [
 const titles: Record<string, string> = {
   login: "Log in",
   zones: "Zones",
+  queries: "Queries",
   settings: "Settings",
 };
 

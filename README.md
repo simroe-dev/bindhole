@@ -36,13 +36,17 @@ so you build bindhole yourself.
   `allow-transfer`, `recursion`, …), gated by `named-checkconf`.
 - **BIND control** — status / reload / reconfig through `rndc`, restart
   through `systemctl`.
+- **Statistics** — how many queries `named` answers, for which zones, record
+  types and response codes, and per hour for the last day.
+- **Query log** — turns the query log of `named` on and off, and shows the newest
+  queries, also those of one zone.
 - **Web UI + REST API** — session-cookie auth with CSRF protection for the
   browser; bearer-token auth for the CLI (`bindhole status`, `zones list`, …).
 - **Installer** — installs BIND if it is missing, sets up everything, and upgrades
   bindhole later. For Debian 12+, Ubuntu 22.04+, Fedora and openSUSE.
 
 Explicitly **not** in v1: TSIG keys, ACL management, BIND views, DNSSEC,
-query-log viewer, dynamic updates (nsupdate).
+dynamic updates (nsupdate).
 
 ## Installation
 
@@ -93,7 +97,8 @@ To **remove** bindhole:
 $ sudo bash /usr/lib/bindhole/uninstall.sh
 ```
 
-BIND keeps serving all zones then. With `--purge`, the script also deletes the zones of
+BIND keeps serving all zones then, and [statistics](#statistics) and the
+[query log](#query-log) stay on if they are. With `--purge`, the script also deletes the zones of
 bindhole, its backups, its configuration and the line in `named.conf`; for that,
 `bindholed` has to be running, and no zone may have a [lock](#locks). It never removes
 BIND, nor zones that you have added to `named.conf` yourself.
@@ -175,6 +180,7 @@ named_conf = "/etc/bind/named.conf"
 zone_conf = "/etc/bind/named.conf.bindhole"  # gets a statement for each new zone
 zone_dir = "/etc/bind/zones"        # has a file example.com.zone for example.com
 serial = "date"                     # like 2026121500; or "increment": 1, 2, 3, ...
+statistics_port = 58053             # where named serves statistics, on 127.0.0.1
 ```
 
 A misspelled key is an error, so that a typo cannot leave the API open by
@@ -221,6 +227,11 @@ whoever it stops sees that. See [Locks](#locks) for what it stops.
 **Export** on the page of a zone downloads its file, with comments. See
 [Zone files](#zone-files) for what an import takes.
 
+**Count queries** on the dashboard turns on the [statistics](#statistics): totals since
+`named` started, the busiest zones, record types and answers, and a chart of the last 24
+hours. The list of zones and the page of a zone then show their counts. **Queries** shows
+the [query log](#query-log), of all zones or of one.
+
 ## REST API
 
 | Request                                            | Credentials      | What it does                             |
@@ -253,6 +264,10 @@ whoever it stops sees that. See [Locks](#locks) for what it stops.
 | `GET /api/zones/{zone}/locks`                      | session or token | list the locks of a zone                 |
 | `POST /api/zones/{zone}/locks`                     | session or token | lock the records of a name and type      |
 | `DELETE /api/zones/{zone}/locks?name=www&type=A`   | session or token | unlock them                              |
+| `GET /api/statistics`                              | session or token | query counts, also `?zone=example.com`   |
+| `PUT /api/statistics`                              | session or token | turn counting on or off                  |
+| `GET /api/querylog`                                | session or token | newest queries, also `?zone=&limit=`     |
+| `PUT /api/querylog`                                | session or token | turn the query log on or off             |
 
 Scripts send the token from `token_file`, which only root can read:
 
@@ -384,6 +399,7 @@ they are in. An option that is not set is `null`:
     "allow-transfer": ["192.0.2.53", "!any"],
     "listen-on": {"port": null, "addresses": ["any"]},
     "listen-on-v6": {"port": null, "addresses": ["any"]},
+    "querylog": null,
     "recursion": false,
     "version": "none"
   },
@@ -402,7 +418,8 @@ $ curl -X PUT -H "Authorization: Bearer $token" -H "Content-Type: application/js
 ```
 
 `named` uses the new values after the next `POST /api/bind/reconfig`. None of these
-options needs a restart.
+options needs a restart. `querylog` is the exception: `named` reads it only when it
+starts, so switch the log with [`PUT /api/querylog`](#query-log).
 
 | Option                      | Meaning                                                   | If it is not set                              |
 |-----------------------------|-----------------------------------------------------------|-----------------------------------------------|
@@ -411,6 +428,7 @@ options needs a restart.
 | `allow-transfer`            | who may copy whole zones                                  | **everyone** in BIND 9.18, nobody in 9.20     |
 | `recursion`                 | look up names of other zones for clients?                 | yes, for the networks of the server           |
 | `version`                   | answer to a query for the version; `"none"` for no answer | the real version                              |
+| `querylog`                  | log each query, see [Query log](#query-log)               | off, unless `logging` has `category queries`  |
 
 - A list can have addresses, networks like `192.0.2.0/24`, the words `any`, `none`,
   `localhost` and `localnets`, and names of `acl` statements. A `!` in front means
@@ -479,6 +497,72 @@ secondary servers. An import fails, and creates nothing, for a file
 
 `GET /api/zones/{zone}/file` answers with the zone file as it is on the server.
 
+### Statistics
+
+`PUT /api/statistics` with `{"enabled": true}` lets `named` count queries. bindhole adds
+`zone-statistics yes` to each of its `zone` statements, also of new zones, and a
+`statistics-channels` statement that answers only on the server itself, at
+`statistics_port`. All of that goes into `zone_conf`, not into `named.conf`, and `false`
+removes it again, with every `zone-statistics yes` in that file. Other values, like
+`full`, stay.
+
+```console
+$ curl -X PUT -H "Authorization: Bearer $token" -H "Content-Type: application/json" \
+    -d '{"enabled": true}' http://localhost:8087/api/statistics
+$ curl -H "Authorization: Bearer $token" http://localhost:8087/api/statistics
+```
+
+```json
+{
+  "enabled": true,
+  "since": "2026-12-22T14:05:12Z",
+  "queries": 1520,
+  "types": {"A": 1210, "AAAA": 310},
+  "responses": {"NOERROR": 1400, "NXDOMAIN": 120},
+  "zones": {"example.com": {"queries": 900, "nxdomain": 12, "types": {"A": 900}}},
+  "history": [{"time": "2026-12-22T15:00:00Z", "queries": 41}]
+}
+```
+
+- The counts are those since `named` started, at `since`.
+- `history` has the queries of each five minutes of the last 24 hours, of all zones, or
+  with `?zone=` of one. bindhole keeps it in memory, so it starts anew when `bindholed`
+  restarts.
+- bindhole counts the zones that it manages. Others show up once you set
+  `zone-statistics` for them.
+- If `named` gives no counts, the answer says why in `error`, and has only `enabled` and
+  `history`.
+- Other programs on the server can read the channel as well. BIND serves XML and JSON
+  there, so Prometheus' `bind_exporter` should work with
+  `--bind.stats-url http://127.0.0.1:58053/`; that is not tested.
+
+### Query log
+
+`PUT /api/querylog` with `{"enabled": true}` sets `querylog yes` in the options of
+`named.conf`, so that the log stays on after a restart, and tells the running `named`
+with `rndc querylog on`. `false` turns it off.
+
+`GET /api/querylog` answers with the newest queries of the last 24 hours, from the
+journal of the system:
+
+```json
+{
+  "enabled": true,
+  "queries": [{"time": "2026-12-22T15:04:05Z", "client": "192.0.2.7",
+               "name": "www.example.com", "type": "A", "flags": "-E(0)K"}]
+}
+```
+
+`?zone=example.com` keeps those for names in that zone, and `?limit=` takes 1 to 1000
+queries; without it, there are 200.
+
+- The log has the address of each client and what it asked for. Treat it like other
+  personal data.
+- Logging every query costs time on a busy server, and journald drops messages of a
+  service that writes very many, by default after some ten thousand in 30 seconds.
+- If a `logging` statement of your own sends the category `queries` elsewhere, like to a
+  file, bindhole shows no queries.
+
 ### Backups
 
 Before each change of a zone file or of `named.conf`, the old file goes to
@@ -515,6 +599,9 @@ Browsers may only log in under the server's IP address, its host name, or a loca
 `ns1.local`. This keeps other websites from guessing the password through your browser. For
 another name, such as one of a reverse proxy, add `allowed_hosts = ["dns.example.com"]` at
 the top of `bindhole.conf`, before `[auth]`, and restart `bindholed`.
+
+With [statistics](#statistics) on, every user of the server can read the counts, which
+include the names of your zones, on `127.0.0.1`.
 
 `bindholed` speaks plain HTTP. Outside a trusted network, use an SSH tunnel or
 a reverse proxy with TLS, and keep port 8087 closed for others. A tunnel is

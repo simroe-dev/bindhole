@@ -341,7 +341,8 @@ func (c *NamedConf) RemoveInclude(ctx context.Context) (path string, err error) 
 		}
 		return "", nil
 	}
-	if len(own.statements) > 0 {
+	// The statistics channel is bindhole's own, and goes with its file.
+	if slices.ContainsFunc(own.statements, func(st statement) bool { return !isChannel(st) }) {
 		return "", refuse(ConfigUnsupported, "There are still statements in %s, which named would not see any more.", c.ZoneConf)
 	}
 	text, ok := f.without(func(st statement) bool {
@@ -370,7 +371,11 @@ func (c *NamedConf) addZone(ctx context.Context, zone, file string) (*confChange
 		if text != "" && !strings.HasSuffix(text, "\n") {
 			text += "\n"
 		}
-		text += zoneStatement(zone, file, "\n\t", "\n") + "\n"
+		var more []string
+		if slices.ContainsFunc(own.statements, isChannel) { // statistics are on
+			more = []string{countZone}
+		}
+		text += zoneStatement(zone, file, "\n\t", "\n", more...) + "\n"
 	}
 	return c.prepare(ctx, root, own.file, text)
 }
@@ -419,8 +424,11 @@ func isListed(lines []string, zone string) bool {
 
 func includeStatement(path string) string { return fmt.Sprintf(`include "%s";`, path) }
 
-func zoneStatement(zone, file, before, end string) string {
-	return fmt.Sprintf(`zone "%s" {%stype primary;%sfile "%s";%s};`, zone, before, before, file, end)
+// zoneStatement puts before ahead of each line of the block, and end behind the
+// last one; more are further lines.
+func zoneStatement(zone, file, before, end string, more ...string) string {
+	lines := append([]string{"type primary", fmt.Sprintf(`file "%s"`, file)}, more...)
+	return fmt.Sprintf(`zone "%s" {%s%s;%s};`, zone, before, strings.Join(lines, ";"+before), end)
 }
 
 func (st statement) zone() string {

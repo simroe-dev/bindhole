@@ -27,6 +27,7 @@ type Named interface {
 	Reload(context.Context) error
 	Reconfig(context.Context) error
 	Restart(context.Context) error
+	SetQueryLog(context.Context, bind.QueryLog) error
 }
 
 // Options is what the API needs from the rest of bindholed.
@@ -35,6 +36,9 @@ type Options struct {
 	Named          Named
 	Conf           *bind.NamedConf
 	Zones          *bind.Zones
+	Journal        bind.Journal          // has the query log
+	Traffic        *bind.Traffic         // the query counts of the last day
+	StatisticsPort uint16                // for the statistics channel that bindhole adds
 	Token          string                // the API token of the CLI
 	Password       auth.Hash             // the web password, if one is set
 	SavePassword   func(auth.Hash) error // makes a new password permanent
@@ -47,11 +51,15 @@ type server struct {
 	named    Named
 	conf     *bind.NamedConf
 	zones    *bind.Zones
+	journal  bind.Journal
+	traffic  *bind.Traffic
 	token    string
 	hosts    []string
 	sessions *auth.Sessions
 	logins   auth.LoginLimiter
 	mux      http.ServeMux
+
+	statisticsPort uint16
 
 	// A login holds passwordMu for reading until it has its session, and a
 	// password change holds it for writing. So a login with the old password
@@ -99,6 +107,10 @@ func (s *server) routes() []route {
 		{"POST /api/zones/{zone}/records:batch", admin, s.changeRecords},
 		{"PUT /api/zones/{zone}/records/{id}", admin, s.replaceRecord},
 		{"DELETE /api/zones/{zone}/records/{id}", admin, s.deleteRecord},
+		{"GET /api/statistics", admin, s.getStatistics},
+		{"PUT /api/statistics", admin, s.setStatistics},
+		{"GET /api/querylog", admin, s.getQueryLog},
+		{"PUT /api/querylog", admin, s.setQueryLog},
 		{"GET /api/config/named", admin, s.getOptions},
 		{"PUT /api/config/named", admin, s.setOptions},
 		{"GET /api/bind/status", admin, s.bindStatus},
@@ -115,15 +127,18 @@ func New(o Options) http.Handler {
 
 func newServer(o Options) *server {
 	s := &server{
-		version:      o.Version,
-		named:        o.Named,
-		conf:         o.Conf,
-		zones:        o.Zones,
-		token:        o.Token,
-		hosts:        o.Hosts,
-		sessions:     auth.NewSessions(o.SessionTimeout),
-		password:     o.Password,
-		savePassword: o.SavePassword,
+		version:        o.Version,
+		named:          o.Named,
+		conf:           o.Conf,
+		zones:          o.Zones,
+		journal:        o.Journal,
+		traffic:        o.Traffic,
+		statisticsPort: o.StatisticsPort,
+		token:          o.Token,
+		hosts:          o.Hosts,
+		sessions:       auth.NewSessions(o.SessionTimeout),
+		password:       o.Password,
+		savePassword:   o.SavePassword,
 	}
 	for _, rt := range s.routes() {
 		s.mux.HandleFunc(rt.pattern, func(w http.ResponseWriter, r *http.Request) {

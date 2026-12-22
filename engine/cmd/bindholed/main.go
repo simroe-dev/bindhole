@@ -2,6 +2,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"flag"
@@ -13,6 +14,7 @@ import (
 	"os"
 	"os/signal"
 	"slices"
+	"sync"
 	"syscall"
 	"time"
 
@@ -84,7 +86,8 @@ func run(ctx context.Context, configPath string) error {
 	} else {
 		slog.Warn("no web password is set, so only the API token works")
 	}
-	handler, err := newHandler(cfg, configPath)
+	traffic := &bind.Traffic{}
+	handler, err := newHandler(cfg, configPath, traffic)
 	if err != nil {
 		return err
 	}
@@ -105,6 +108,7 @@ func run(ctx context.Context, configPath string) error {
 	}
 	failed := make(chan error, 1)
 	go func() { failed <- server.Serve(listener) }()
+	defer startSampler(ctx, traffic, namedConf(cfg))()
 	slog.Info("bindholed started", "version", version, "listen", listener.Addr())
 
 	select {
@@ -135,7 +139,30 @@ type named struct {
 	bind.Service
 }
 
-func newHandler(cfg config.Config, configPath string) (http.Handler, error) {
+// startSampler keeps the history of the statistics until the returned function
+// is called.
+func startSampler(ctx context.Context, traffic *bind.Traffic, conf *bind.NamedConf) (stop func()) {
+	ctx, cancel := context.WithCancel(ctx)
+	var sampling sync.WaitGroup
+	sampling.Go(func() { traffic.Run(ctx, readStatistics(conf)) })
+	return func() {
+		cancel()
+		sampling.Wait()
+	}
+}
+
+// readStatistics gives the sampler the counts, while statistics are on.
+func readStatistics(conf *bind.NamedConf) func(context.Context) (bind.Statistics, error) {
+	return func(ctx context.Context) (bind.Statistics, error) {
+		port, _, err := conf.StatisticsChannel()
+		if err != nil || port == 0 {
+			return bind.Statistics{}, cmp.Or(err, errors.New("statistics are off"))
+		}
+		return bind.ReadStatistics(ctx, port)
+	}
+}
+
+func newHandler(cfg config.Config, configPath string, traffic *bind.Traffic) (http.Handler, error) {
 	token, err := auth.LoadToken(cfg.Auth.TokenFile)
 	if err != nil {
 		return nil, err
@@ -155,6 +182,8 @@ func newHandler(cfg config.Config, configPath string) (http.Handler, error) {
 		},
 		Conf:     conf,
 		Zones:    newZones(cfg, conf),
+		Journal:  bind.Journal{Path: "/usr/bin/journalctl", Unit: cfg.Bind.Service},
+		Traffic:  traffic,
 		Token:    token,
 		Password: cfg.Auth.PasswordHash,
 		SavePassword: func(hash auth.Hash) error {
@@ -162,6 +191,7 @@ func newHandler(cfg config.Config, configPath string) (http.Handler, error) {
 		},
 		SessionTimeout: cfg.Auth.SessionTimeout,
 		Hosts:          hosts,
+		StatisticsPort: cfg.Bind.StatisticsPort,
 	}))
 	return mux, nil
 }

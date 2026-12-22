@@ -147,6 +147,10 @@ nothing_left() {
 
     check 0 bash "${release}/installer/install.sh" --yes
     create_zone example.com
+    # Statistics add to bindhole's file, which has to go all the same.
+    api PUT statistics '{"enabled": true}' >/dev/null
+    check 0 api GET statistics
+    has '"enabled": true' '"example.com": {'
     check 0 bindhole reload
     check 0 on_terminal "bash /usr/lib/bindhole/uninstall.sh --purge" "Delete all of that?" "yes"
     has "1 zones:" "example.com" "Deleted the backups and the configuration"

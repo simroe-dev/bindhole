@@ -51,6 +51,9 @@ type Bind struct {
 	ZoneConf  string `toml:"zone_conf"` // has the zone statements of bindhole
 	ZoneDir   string `toml:"zone_dir"`
 	Serial    string `toml:"serial"` // bind.SerialDate or bind.SerialIncrement
+	// StatisticsPort is where named serves statistics to bindholed, once they
+	// are turned on.
+	StatisticsPort uint16 `toml:"statistics_port"`
 }
 
 func defaults() Config {
@@ -70,6 +73,9 @@ func defaults() Config {
 			ZoneConf:  "/etc/bind/named.conf.bindhole",
 			ZoneDir:   "/etc/bind/zones",
 			Serial:    bind.SerialDate,
+			// SELinux lets named listen in the range for temporary ports, but
+			// not on the usual 8053.
+			StatisticsPort: 58053,
 		},
 	}
 }
@@ -159,6 +165,9 @@ func (c Config) validate() error {
 	}
 	if s := c.Bind.Serial; s != bind.SerialDate && s != bind.SerialIncrement {
 		return fmt.Errorf("bind.serial: must be %q or %q", bind.SerialDate, bind.SerialIncrement)
+	}
+	if c.Bind.StatisticsPort == 0 {
+		return errors.New("bind.statistics_port: 0 is not a port number")
 	}
 	if !unitName.MatchString(c.Bind.Service) {
 		return fmt.Errorf("bind.service: %q is not the name of a systemd unit", c.Bind.Service)

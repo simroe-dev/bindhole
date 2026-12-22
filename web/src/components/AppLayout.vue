@@ -14,6 +14,7 @@ const bind = useBindStore();
 const links = [
   { to: "/", label: "Dashboard" },
   { to: "/zones", label: "Zones" },
+  { to: "/queries", label: "Queries" },
   { to: "/settings", label: "Settings" },
 ];
 const isCurrent = (to: string) =>
@@ -52,7 +53,7 @@ const { error, run: logout } = useTask(async () => {
           v-for="link in links"
           :key="link.to"
           :to="link.to"
-          class="rounded-md px-3 py-1.5 text-sm font-medium hover:bg-raised hover:no-underline"
+          class="rounded-md px-2 py-1.5 text-sm font-medium hover:bg-raised hover:no-underline sm:px-3"
           :class="isCurrent(link.to) ? 'bg-raised text-ink' : 'text-muted'"
         >
           {{ link.label }}

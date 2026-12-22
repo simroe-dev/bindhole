@@ -88,6 +88,7 @@ export type NamedStatus =
       zones: number; // with the automatic ones
       automatic_zones: number;
       last_reload: string; // "done", "in progress" or "failed"
+      query_logging: boolean;
     };
 
 export interface Info {
@@ -117,4 +118,51 @@ export interface NamedConfig {
   options: Partial<NamedOptions>;
   read_only: Partial<Record<keyof NamedOptions, string>>; // the others, as text
   warnings: string[];
+}
+
+/** The queries that BIND has answered for a zone since it started. */
+export interface ZoneCounts {
+  queries: number;
+  nxdomain: number; // for names that do not exist
+  types: Record<string, number>; // by record type
+}
+
+/** The queries that came in the five minutes before a time. */
+export interface TrafficPoint {
+  time: string;
+  queries: number;
+}
+
+/**
+ * What bindholed knows of the queries. The counts are missing if statistics are
+ * off, or if BIND gives none.
+ */
+export type Statistics = {
+  enabled: boolean;
+  error?: string; // why there are no counts
+  history: TrafficPoint[]; // of the last day, of all zones or the one asked for
+} & (
+  | {
+      since: string; // when BIND started
+      queries: number;
+      types: Record<string, number>; // by record type
+      responses: Record<string, number>; // by response code
+      zones: Record<string, ZoneCounts>; // the counted ones
+    }
+  | { zones?: undefined }
+);
+
+/** A line of the query log. */
+export interface LoggedQuery {
+  time: string;
+  client: string; // its address
+  name: string;
+  type: string;
+  flags: string; // like +E(0)K
+}
+
+export interface QueryLog {
+  enabled: boolean;
+  error?: string;
+  queries: LoggedQuery[]; // the newest first
 }

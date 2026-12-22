@@ -326,6 +326,52 @@ record_id() { api 200 GET "zones/example.test/records?name=$1&type=$2" | jq -r '
     becomes "NXDOMAIN qr aa" verdict gone.example.test A
 }
 
+# count FILTER: what jq finds in the statistics.
+count() { api 200 GET statistics | jq -r "$1"; }
+
+# logged ZONE: the newest query of the zone in the log, like "a.test A".
+logged() {
+    api 200 GET "querylog?zone=$1" | jq -r '.queries[0] | "\(.name) \(.type)"'
+}
+
+@test "BIND counts the queries of each zone" {
+    api 204 PUT statistics '{"enabled": true}'
+    becomes "10.9.8.8" ask host.example.test A +short
+    becomes "NXDOMAIN qr aa" verdict nothing.example.test A
+    becomes true count '.zones["example.test"] |
+        .queries >= 2 and .nxdomain >= 1'
+
+    api 201 POST zones '{"name": "new.test", "records": [
+        {"name": "@", "type": "NS", "data": ["ns1"]},
+        {"name": "ns1", "type": "A", "data": ["10.9.8.1"]}]}'
+    api 204 POST bind/reconfig
+    becomes "NOERROR qr aa" verdict new.test SOA
+    becomes true count '.zones["new.test"].queries >= 1'
+    api 204 DELETE zones/new.test
+    api 204 POST bind/reconfig
+
+    api 204 PUT statistics '{"enabled": false}'
+    [[ "$(count .enabled)" == false ]]
+}
+
+@test "BIND logs queries once the query log is on" {
+    [[ "$(api 200 GET querylog | jq .enabled)" == false ]]
+    api 204 PUT querylog '{"enabled": true}'
+    # Some resolvers mix the case of the names that they ask for.
+    becomes "10.9.8.8" ask HOST.Example.test A +short
+    becomes "HOST.Example.test A" logged example.test
+
+    # named reads the option only when it starts, so this shows that it is kept.
+    api 204 POST bind/restart
+    [[ "$(api 200 GET querylog | jq .enabled)" == true ]]
+    becomes "10.9.8.8" ask host.example.test A +short
+    ask host.example.test AAAA +short
+    becomes "host.example.test AAAA" logged example.test
+
+    api 204 PUT querylog '{"enabled": false}'
+    [[ "$(api 200 GET querylog | jq .enabled)" == false ]]
+}
+
 @test "The session ends" {
     api 204 DELETE auth
     api 401 GET zones

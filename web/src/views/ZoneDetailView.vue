@@ -47,10 +47,15 @@ const {
   load: loadLocks,
 } = useLoad(() => api.listLocks(props.zone));
 
+// Only for a line at the top, so a failure here needs no message.
+const { data: statistics, load: loadStatistics } = useLoad(api.getStatistics);
+const queries = computed(() => statistics.value?.zones?.[props.zone]);
+
 // The settings come with the results of some checks, and those take a moment.
 // Nothing else has to wait for them.
 async function load(): Promise<void> {
   void loadSettings();
+  void loadStatistics();
   await Promise.all([loadRecords(), loadLocks()]);
 }
 onMounted(load);
@@ -226,6 +231,10 @@ async function removeZone(): Promise<void> {
       <p class="text-sm"><RouterLink to="/zones">Zones</RouterLink></p>
       <h1>{{ zone }}</h1>
       <p v-if="addressOf(zone)" class="hint">{{ addressOf(zone) }}</p>
+      <p v-if="queries" class="hint">
+        {{ queries.queries }} queries since BIND started,
+        {{ queries.nxdomain }} of them for names that do not exist
+      </p>
     </div>
     <div class="flex flex-wrap gap-2">
       <RouterLink
@@ -233,6 +242,12 @@ async function removeZone(): Promise<void> {
         class="button text-ink hover:no-underline"
       >
         History
+      </RouterLink>
+      <RouterLink
+        :to="{ name: 'queries', query: { zone } }"
+        class="button text-ink hover:no-underline"
+      >
+        Queries
       </RouterLink>
       <a
         v-if="settings"

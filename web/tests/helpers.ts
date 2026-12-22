@@ -35,6 +35,7 @@ export const info: Info = {
     zones: 102,
     automatic_zones: 100,
     last_reload: "done",
+    query_logging: false,
   },
 };
 
@@ -50,6 +51,7 @@ export function serve(more: Record<string, unknown> = {}) {
     "GET /auth/session": session,
     "GET /info": info,
     "GET /deleted-zones": { zones: [] },
+    "GET /statistics": { enabled: false, history: [] },
     ...more,
   };
   const changes: Call[] = [];

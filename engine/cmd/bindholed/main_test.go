@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"bindhole/engine/internal/bind"
 	"bindhole/engine/internal/config"
 )
 
@@ -106,7 +107,7 @@ func TestFirstStartAndRestart(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		handler, err := newHandler(cfg, path)
+		handler, err := newHandler(cfg, path, &bind.Traffic{})
 		if err != nil {
 			t.Fatal(err)
 		}

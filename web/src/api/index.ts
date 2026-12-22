@@ -6,9 +6,11 @@ import type {
   NamedConfig,
   NamedOptions,
   NewZone,
+  QueryLog,
   RecordChange,
   RecordInput,
   RecordLock,
+  Statistics,
   Zone,
   ZoneHistory,
   ZoneInput,
@@ -18,6 +20,9 @@ import type {
 const zonePath = (zone: string) => `/zones/${encodeURIComponent(zone)}`;
 const recordPath = (zone: string, id: string) =>
   `${zonePath(zone)}/records/${encodeURIComponent(id)}`;
+// For all zones without a name.
+const ofZone = (zone: string) =>
+  zone ? `?${new URLSearchParams({ zone })}` : "";
 
 /** The REST API of bindholed, as in README.md. */
 export const api = {
@@ -37,6 +42,15 @@ export const api = {
   getConfig: () => request<NamedConfig>("GET", "/config/named"),
   setOptions: (options: Partial<NamedOptions>) =>
     request<NamedConfig>("PUT", "/config/named", { options }),
+
+  getStatistics: (zone = "") =>
+    request<Statistics>("GET", `/statistics${ofZone(zone)}`),
+  setStatistics: (enabled: boolean) =>
+    request<void>("PUT", "/statistics", { enabled }),
+  getQueryLog: (zone = "") =>
+    request<QueryLog>("GET", `/querylog${ofZone(zone)}`),
+  setQueryLog: (enabled: boolean) =>
+    request<void>("PUT", "/querylog", { enabled }),
 
   listZones: async () =>
     (await request<{ zones: ZoneItem[] }>("GET", "/zones")).zones,

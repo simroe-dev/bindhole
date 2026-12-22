@@ -56,6 +56,7 @@ var knownOptions = []option{
 	{"allow-transfer", addressKind, 0},
 	{"recursion", boolKind, 0},
 	{"version", textKind, 0},
+	{"querylog", boolKind, 0},
 }
 
 // Options returns the options as they are in the file. named may still work with

@@ -39,6 +39,8 @@ type Status struct {
 	// "in progress" or "failed". After a failure named goes on with the
 	// configuration it had before.
 	LastReload string `json:"last_reload"`
+	// QueryLogging says whether named logs each query.
+	QueryLogging bool `json:"query_logging"`
 }
 
 // Status asks named for its status.
@@ -63,12 +65,27 @@ func (r Rndc) Reconfig(ctx context.Context) error {
 	return err
 }
 
-func (r Rndc) run(ctx context.Context, timeout time.Duration, command string) (string, error) {
-	args := []string{command}
-	if r.Key != "" {
-		args = []string{"-k", r.Key, command}
+// QueryLog is the setting of the query log.
+type QueryLog struct {
+	Enabled bool `json:"enabled"`
+}
+
+// SetQueryLog turns the query log on or off until named restarts.
+func (r Rndc) SetQueryLog(ctx context.Context, want QueryLog) error {
+	state := "off"
+	if want.Enabled {
+		state = "on"
 	}
-	return run(ctx, timeout, "rndc "+command, r.Path, args...)
+	_, err := r.run(ctx, reloadTimeout, "querylog", state)
+	return err
+}
+
+func (r Rndc) run(ctx context.Context, timeout time.Duration, command ...string) (string, error) {
+	var args []string
+	if r.Key != "" {
+		args = []string{"-k", r.Key}
+	}
+	return run(ctx, timeout, "rndc "+command[0], r.Path, append(args, command...)...)
 }
 
 // Service is the unit of systemd that runs named.
@@ -125,6 +142,10 @@ func parseStatus(output string) Status {
 		// There is only such a line while a reload runs or after it failed.
 		if state, ok := strings.CutPrefix(line, "reload/reconfig "); ok {
 			st.LastReload = state
+			continue
+		}
+		if state, ok := strings.CutPrefix(line, "query logging is "); ok {
+			st.QueryLogging = state == "ON"
 			continue
 		}
 		key, value, _ := strings.Cut(line, ": ")

@@ -20,7 +20,12 @@ const {
   load: loadDeleted,
 } = useLoad(api.listDeletedZones);
 
+// Only for a column, so a failure here needs no message.
+const { data: statistics, load: loadStatistics } = useLoad(api.getStatistics);
+const counts = computed(() => statistics.value?.zones);
+
 async function load(): Promise<void> {
+  void loadStatistics();
   await Promise.all([store.load(), loadDeleted()]);
 }
 onMounted(load);
@@ -85,6 +90,7 @@ async function create(input: NewZone): Promise<void> {
             <th>Zone</th>
             <th>Records</th>
             <th>Serial</th>
+            <th v-if="counts">Queries</th>
           </tr>
         </thead>
         <tbody>
@@ -105,13 +111,18 @@ async function create(input: NewZone): Promise<void> {
             <template v-if="zone.error === undefined">
               <td>{{ zone.records }}</td>
               <td>{{ zone.serial }}</td>
+              <td v-if="counts">{{ counts[zone.name]?.queries ?? "–" }}</td>
             </template>
-            <td v-else colspan="2" class="wrap-anywhere text-warn">
+            <td
+              v-else
+              :colspan="counts ? 3 : 2"
+              class="wrap-anywhere text-warn"
+            >
               {{ zone.error }}
             </td>
           </tr>
           <tr v-if="found?.length === 0">
-            <td colspan="3" class="text-muted">
+            <td :colspan="counts ? 4 : 3" class="text-muted">
               No zone has this in its name.
             </td>
           </tr>

@@ -44,6 +44,8 @@ func TestLoadDefaults(t *testing.T) {
 			ZoneConf:  "/etc/bind/named.conf.bindhole",
 			ZoneDir:   "/etc/bind/zones",
 			Serial:    "date",
+
+			StatisticsPort: 58053,
 		},
 	}
 	if !reflect.DeepEqual(got, want) {
@@ -71,6 +73,7 @@ named_conf = "/opt/bind/named.conf"
 zone_conf = "/opt/bind/my zones.conf"
 zone_dir = "/srv/zones"
 serial = "increment"
+statistics_port = 8053
 `))
 	if err != nil {
 		t.Fatal(err)
@@ -95,6 +98,8 @@ serial = "increment"
 			ZoneConf:  "/opt/bind/my zones.conf",
 			ZoneDir:   "/srv/zones",
 			Serial:    "increment",
+
+			StatisticsPort: 8053,
 		},
 	}
 	if !reflect.DeepEqual(got, want) {

@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -66,6 +67,7 @@ func TestStatus(t *testing.T) {
 			Zones:          101,
 			AutomaticZones: 100,
 			LastReload:     "failed",
+			QueryLogging:   true,
 		}},
 	} {
 		// rndc prints warnings to stderr even if all is well.
@@ -114,6 +116,19 @@ func TestReloadAndReconfig(t *testing.T) {
 	}
 	if got, want := args(), []string{"-k", rndc.Key, "reconfig"}; strings.Join(got, "|") != strings.Join(want, "|") {
 		t.Errorf("rndc ran with %q, want %q", got, want)
+	}
+}
+
+func TestSetQueryLog(t *testing.T) {
+	rndc, args := fakeRndc(t, nil)
+	for _, enabled := range []bool{true, false} {
+		if err := rndc.SetQueryLog(t.Context(), QueryLog{Enabled: enabled}); err != nil {
+			t.Error(err)
+		}
+		want := []string{"querylog", map[bool]string{true: "on", false: "off"}[enabled]}
+		if got := args(); !slices.Equal(got, want) {
+			t.Errorf("rndc ran with %q, want %q", got, want)
+		}
 	}
 }
 

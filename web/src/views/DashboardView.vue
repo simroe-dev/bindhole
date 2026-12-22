@@ -3,7 +3,9 @@ import { computed, onMounted, onUnmounted } from "vue";
 import AlertBox from "../components/AlertBox.vue";
 import LoadError from "../components/LoadError.vue";
 import StatBox from "../components/StatBox.vue";
-import { useTask } from "../lib/task";
+import StatisticsSection from "../components/StatisticsSection.vue";
+import { api } from "../api";
+import { useLoad, useTask } from "../lib/task";
 import { dateTime, duration } from "../lib/time";
 import { useBindStore } from "../stores/bind";
 import { useNoticesStore } from "../stores/notices";
@@ -12,6 +14,11 @@ import { useZonesStore } from "../stores/zones";
 const bind = useBindStore();
 const zones = useZonesStore();
 const notices = useNoticesStore();
+const {
+  data: statistics,
+  error: statisticsError,
+  load: loadStatistics,
+} = useLoad(api.getStatistics);
 
 // The layout loads BIND's state once per page; this one also refreshes it, but
 // not in the background, which would keep the session alive.
@@ -19,8 +26,12 @@ const refreshTime = 30_000; // ms
 let timer: ReturnType<typeof setInterval>;
 onMounted(() => {
   void zones.load();
+  void loadStatistics();
   timer = setInterval(() => {
-    if (!document.hidden) void bind.load();
+    if (!document.hidden) {
+      void bind.load();
+      void loadStatistics();
+    }
   }, refreshTime);
 });
 onUnmounted(() => clearInterval(timer));
@@ -47,6 +58,7 @@ const reload = useTask(async () => {
   <div class="space-y-6">
     <LoadError :error="bind.error" @retry="bind.load()" />
     <LoadError :error="zones.error" @retry="zones.load()" />
+    <LoadError :error="statisticsError" @retry="loadStatistics()" />
     <AlertBox v-if="named && !named.reachable">
       bindhole cannot reach BIND: {{ named.error }}
     </AlertBox>
@@ -109,6 +121,11 @@ const reload = useTask(async () => {
         </template>
         <dt class="text-muted">Last reload</dt>
         <dd>{{ status.last_reload }}</dd>
+        <dt class="text-muted">Query log</dt>
+        <dd>
+          {{ status.query_logging ? "on" : "off" }},
+          <RouterLink to="/queries">see the queries</RouterLink>
+        </dd>
         <dt class="text-muted">Zones in use</dt>
         <dd>
           {{ status.zones - status.automatic_zones }}, and
@@ -116,5 +133,7 @@ const reload = useTask(async () => {
         </dd>
       </dl>
     </section>
+
+    <StatisticsSection :statistics="statistics" :reload="loadStatistics" />
   </div>
 </template>

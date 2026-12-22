@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/cookiejar"
@@ -25,15 +26,17 @@ const (
 )
 
 type fakeNamed struct {
-	calls []string
-	err   error
+	calls        []string
+	err          error
+	queryLogging bool
 }
 
 func (f *fakeNamed) Status(context.Context) (bind.Status, error) {
 	if f.err != nil {
 		return bind.Status{}, f.err
 	}
-	return bind.Status{Version: "BIND 9.18.49", Zones: 103, AutomaticZones: 98, LastReload: "done"}, nil
+	return bind.Status{Version: "BIND 9.18.49", Zones: 103, AutomaticZones: 98, LastReload: "done",
+		QueryLogging: f.queryLogging}, nil
 }
 
 func (f *fakeNamed) Reload(context.Context) error {
@@ -51,6 +54,12 @@ func (f *fakeNamed) Restart(context.Context) error {
 	return f.err
 }
 
+func (f *fakeNamed) SetQueryLog(_ context.Context, want bind.QueryLog) error {
+	f.calls = append(f.calls, fmt.Sprint("querylog ", want.Enabled))
+	f.queryLogging = want.Enabled
+	return f.err
+}
+
 // options returns a working setup. Tests change what they are about.
 func options(t *testing.T) Options {
 	t.Helper()
@@ -64,6 +73,7 @@ func options(t *testing.T) Options {
 		Named:          &fakeNamed{},
 		Conf:           zones.Conf,
 		Zones:          zones,
+		Traffic:        &bind.Traffic{},
 		Token:          testToken,
 		Password:       hash,
 		SavePassword:   func(auth.Hash) error { return nil },
@@ -285,7 +295,7 @@ func TestInfo(t *testing.T) {
 	c := newClient(t, serve(t, o))
 	c.mustLogin(testPassword)
 
-	status := `{"reachable":true,"version":"BIND 9.18.49","config_file":"","zones":103,"automatic_zones":98,"last_reload":"done"}`
+	status := `{"reachable":true,"version":"BIND 9.18.49","config_file":"","zones":103,"automatic_zones":98,"last_reload":"done","query_logging":false}`
 	if res := c.expect(200, "", "GET", "/api/info", ""); res.body != `{"version":"v1.2.3","named":`+status+"}\n" {
 		t.Errorf("info is %s", res.body)
 	}

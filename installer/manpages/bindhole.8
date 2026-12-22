@@ -16,7 +16,9 @@ check every change before BIND can see it. The command
 controls it and BIND from the command line.
 .PP
 The web interface listens on port 8087. Zones and records can only be changed there, or
-with the API that it uses.
+with the API that it uses. It can also let BIND count queries and log them, and shows the
+counts and the newest queries. The query log is in the journal of
+.BR named .
 .SH COMMANDS
 Most of these need the rights of root. If another user starts them, they use
 .BR sudo (8).
@@ -104,6 +106,10 @@ has to include it.
 The directory with the zone files that bindhole manages. Their names are like
 .IR example.com.zone .
 .TP
+.BR statistics_port " = \(dq58053\(dq"
+The port on this server where BIND serves statistics to bindholed, once they are turned on
+in the web interface. The default is one that SELinux lets BIND listen on.
+.TP
 .BR serial " = \(dqdate\(dq"
 The serial that a zone gets with a change: \(dqdate\(dq for one like 2026121500, or
 \(dqincrement\(dq for one more than before.
@@ -128,6 +134,10 @@ The web interface and the API use plain HTTP, so who can read the network traffi
 the password. Outside a trusted network, set
 .B listen
 to 127.0.0.1:8087, and then use an SSH tunnel, or a reverse proxy with TLS on this server.
+.PP
+While the statistics are on, every user of this server can read them on
+.BR statistics_port ,
+with the names of the zones.
 .SH FILES
 .TP
 .I /etc/bindhole/bindhole.conf
