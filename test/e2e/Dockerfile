@@ -1,5 +1,5 @@
-# Another machine in the network of the server, for `make e2e`: it uses the web server of
-# bindhole like a browser does, and asks BIND for records.
+# The client of `make e2e`: another machine, which uses the web UI like a browser does
+# and asks BIND for records.
 FROM docker.io/library/debian:bookworm-slim
 RUN apt-get update \
 	&& apt-get install -y --no-install-recommends bats bind9-dnsutils curl jq \

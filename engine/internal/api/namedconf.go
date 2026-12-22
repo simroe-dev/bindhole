@@ -17,8 +17,7 @@ func (s *server) getOptions(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, options)
 }
 
-// setOptions changes the options that are in the request, and leaves the others
-// alone.
+// setOptions keeps the options that are not in the request.
 func (s *server) setOptions(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Options map[string]json.RawMessage `json:"options"`

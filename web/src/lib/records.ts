@@ -11,7 +11,6 @@ export interface DataField {
   list?: boolean; // any number of values with spaces between them, at the end
 }
 
-// The rules for the dot at the end of a name.
 const nameHint = "A name in this zone, or a full name with a dot at the end.";
 
 // HTTPS records are SVCB records for the web.
@@ -38,8 +37,8 @@ const serviceFields = (target: string): DataField[] => [
 ];
 
 /**
- * The types that bindhole can edit, with what their data mean. The same list, with
- * the rules for the values, is in engine/internal/bind/record.go.
+ * The types that bindhole can edit. engine/internal/bind/record.go has the same
+ * list, with the rules for the values.
  */
 export const recordTypes: Record<string, DataField[]> = {
   A: [{ label: "IPv4 address", example: "192.0.2.1" }],

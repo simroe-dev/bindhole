@@ -1,7 +1,7 @@
 # Unlike .gitignore, a pattern here only matches at the top level unless it
 # starts with **/.
 
-# VCS and local artifacts — never needed in the build context.
+# Never needed in the build context.
 .git
 bin
 **/*.test
@@ -17,8 +17,7 @@ dev
 test
 installer
 
-# Rebuilt inside the image (web stage / go build) — never copy host-built
-# artifacts in, and keep host node_modules out of the context.
+# Built inside the image: what the host has built, and its node_modules, must not get in.
 web/dist
 web/node_modules
 engine/internal/webui/dist

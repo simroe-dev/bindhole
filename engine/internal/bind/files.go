@@ -13,8 +13,8 @@ import (
 	"time"
 )
 
-// StateDir is the directory with the lock file and the backups. Everything that
-// changes a file of BIND goes through it.
+// StateDir holds the lock and the backups; every change to a file of BIND goes
+// through it.
 type StateDir struct {
 	Dir  string
 	Keep int // the newest backups of each file that stay; 0: all
@@ -22,10 +22,11 @@ type StateDir struct {
 
 const lockTimeout = 20 * time.Second
 
-// stampLayout is how the name of a backup says when it was made, in UTC.
+// stampLayout dates backup names, in UTC; the history and uninstall.sh --purge
+// rely on it.
 const stampLayout = "20060102T150405.000000Z"
 
-// lock makes sure that nobody else changes a file, not even another process.
+// lock keeps others, even other processes, from changing a file meanwhile.
 func (d StateDir) lock(ctx context.Context) (unlock func(), err error) {
 	if err := os.MkdirAll(d.Dir, 0o755); err != nil {
 		return nil, err
@@ -54,7 +55,7 @@ func (d StateDir) lock(ctx context.Context) (unlock func(), err error) {
 	}
 }
 
-// file is a file as it was when bindhole read it.
+// file keeps what bindhole read, to keep owner and mode and to notice changes.
 type file struct {
 	path string // without symlinks
 	info fs.FileInfo
@@ -80,8 +81,7 @@ func readFile(path string) (file, error) {
 	return file{path, info, string(data)}, err
 }
 
-// writeTemp puts a text into a temporary file, which the caller has to rename or
-// remove.
+// writeTemp leaves renaming or removing the file to the caller.
 func writeTemp(dir, text string) (path string, err error) {
 	tmp, err := os.CreateTemp(dir, ".bindhole-*")
 	if err != nil {
@@ -95,8 +95,7 @@ func writeTemp(dir, text string) (path string, err error) {
 	return tmp.Name(), nil
 }
 
-// SyncDir makes sure that a new name in a directory is still there after a power
-// cut.
+// SyncDir makes a new name in a directory survive a power cut.
 func SyncDir(dir string) error {
 	f, err := os.Open(dir)
 	if err != nil {
@@ -105,8 +104,8 @@ func SyncDir(dir string) error {
 	return errors.Join(f.Sync(), f.Close())
 }
 
-// create gives a temporary file its final name. Unlike a rename, this fails if
-// someone has just made a file with that name.
+// create links tmp to path: unlike a rename, that fails if the name was just
+// taken.
 func create(tmp, path string) error {
 	if err := os.Chmod(tmp, 0o644); err != nil { // named is another user
 		return err
@@ -120,7 +119,7 @@ func create(tmp, path string) error {
 	return nil
 }
 
-// replace renames a temporary file over an old one, after a backup of that.
+// replace backs up the old file first, and gives the new one its access.
 func (d StateDir) replace(name string, old file, tmp string) error {
 	// named is another user. It must not lose its access to the file, and nobody
 	// must gain any.
@@ -144,8 +143,8 @@ func (d StateDir) replace(name string, old file, tmp string) error {
 	return SyncDir(filepath.Dir(old.path))
 }
 
-// copyAttributes copies what the owner and the mode of a file do not say: its
-// access control list, and the label that SELinux has for it.
+// copyAttributes keeps the access that owner and mode do not cover: ACL and
+// SELinux label.
 func copyAttributes(from, to string) error {
 	const acl, label = "system.posix_acl_access", "security.selinux"
 	value := make([]byte, 64<<10) // the most that Linux allows
@@ -165,8 +164,8 @@ func copyAttributes(from, to string) error {
 	return nil
 }
 
-// backup saves the content of a file that is about to change. It also notices if
-// someone else has changed the file in the meantime.
+// backup saves a file before a change, and refuses if it changed since it was
+// read.
 func (d StateDir) backup(name string, old file) error {
 	if err := os.MkdirAll(filepath.Join(d.Dir, "backups"), 0o700); err != nil {
 		return err
@@ -190,14 +189,13 @@ func (d StateDir) backup(name string, old file) error {
 	return d.prune(name, stamp)
 }
 
-// backupPath returns the path of the backup of a file from that time.
 func (d StateDir) backupPath(name, stamp string) string {
 	return filepath.Join(d.Dir, "backups", name+"-"+stamp)
 }
 
-// stamps returns when the backups of each file were made, the oldest first.
+// stamps returns each file's backup times, oldest first.
 func (d StateDir) stamps() (map[string][]string, error) {
-	entries, err := os.ReadDir(filepath.Join(d.Dir, "backups")) // sorted by name
+	entries, err := os.ReadDir(filepath.Join(d.Dir, "backups")) // sorted by name, so by time
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return nil, fmt.Errorf("look for backups: %w", err)
 	}
@@ -216,14 +214,14 @@ func (d StateDir) stamps() (map[string][]string, error) {
 	return stamps, nil
 }
 
-// parseStamp returns when a backup was made, and whether the text is a stamp.
+// parseStamp accepts only stamps exactly as backup writes them.
 func parseStamp(stamp string) (time.Time, bool) {
 	t, err := time.Parse(stampLayout, stamp)
 	return t, err == nil && t.Format(stampLayout) == stamp
 }
 
-// prune removes the oldest backups of a file, so that at most Keep stay. The one
-// that was just made stays even if the clock has been set back, and it looks old.
+// prune never removes the backup just made, even if a set-back clock makes it
+// look old.
 func (d StateDir) prune(name, made string) error {
 	if d.Keep <= 0 {
 		return nil

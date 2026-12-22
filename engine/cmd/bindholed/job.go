@@ -8,12 +8,11 @@ import (
 	"bindhole/engine/internal/config"
 )
 
-// job is something that bindholed does for the installer or the bindhole command,
-// instead of being the daemon. All that the daemon can do is in the API, but these
-// also have to work before it runs.
+// job does work for the installer and the bindhole command without the daemon,
+// as it also has to work before that runs.
 type job func(ctx context.Context, cfg config.Config, out io.Writer) error
 
-// getSetting prints a setting, so that scripts do not have to read the config file.
+// getSetting spares the scripts from parsing the config file.
 func getSetting(key string) job {
 	return func(_ context.Context, cfg config.Config, out io.Writer) error {
 		value, err := cfg.Get(key)
@@ -42,7 +41,6 @@ func addInclude(path string) job {
 	}
 }
 
-// removeInclude removes the line again.
 func removeInclude(ctx context.Context, cfg config.Config, out io.Writer) error {
 	conf := namedConf(cfg)
 	path, err := conf.RemoveInclude(ctx)
@@ -57,7 +55,6 @@ func removeInclude(ctx context.Context, cfg config.Config, out io.Writer) error 
 	return nil
 }
 
-// do runs a job with the settings from the config file.
 func (j job) do(ctx context.Context, configPath string, out io.Writer) error {
 	cfg, err := config.Load(configPath)
 	if err != nil {

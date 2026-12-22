@@ -151,8 +151,7 @@ func (m muxError) WriteHeader(status int) {
 
 func (m muxError) Write(text []byte) (int, error) { return len(text), nil }
 
-// authorize checks the credentials of a request. If they are not enough, it
-// answers the request and returns false.
+// authorize answers the request itself when it returns false.
 func (s *server) authorize(w http.ResponseWriter, r *http.Request, need access) bool {
 	if need == anyone {
 		return true
@@ -179,20 +178,18 @@ func (s *server) authorize(w http.ResponseWriter, r *http.Request, need access) 
 	return true
 }
 
-// bearerToken returns the API token in a request, or false if it has none.
 func bearerToken(r *http.Request) (token string, ok bool) {
 	scheme, token, _ := strings.Cut(r.Header.Get("Authorization"), " ")
 	return token, strings.EqualFold(scheme, "Bearer")
 }
 
-// sameSecret compares without revealing through its duration how much of the
-// secret was right. Nothing matches an empty secret.
+// sameSecret's timing does not reveal how much of a guess was right. Nothing
+// matches an empty secret.
 func sameSecret(got, secret string) bool {
 	return secret != "" && subtle.ConstantTimeCompare([]byte(got), []byte(secret)) == 1
 }
 
-// clientAddr returns where a request comes from. It ignores headers such as
-// X-Forwarded-For, as any client can send them.
+// clientAddr ignores headers like X-Forwarded-For, as any client can send them.
 func clientAddr(r *http.Request) netip.Addr {
 	addr, _ := netip.ParseAddrPort(r.RemoteAddr)
 	return addr.Addr().Unmap()
@@ -200,13 +197,11 @@ func clientAddr(r *http.Request) netip.Addr {
 
 const maxBodySize = 64 * 1024
 
-// readJSON reads the request body into dst. If that fails, it answers the
-// request and returns false.
+// readJSON answers the request itself when it returns false.
 func readJSON(w http.ResponseWriter, r *http.Request, dst any) bool {
 	return readJSONUpTo(w, r, dst, maxBodySize)
 }
 
-// readJSONUpTo is readJSON for bodies with another limit.
 func readJSONUpTo(w http.ResponseWriter, r *http.Request, dst any, limit int64) bool {
 	// Other sites can make a browser post a form or plain text here, but not
 	// JSON. So they cannot use it to guess the password from the inside.
@@ -269,7 +264,6 @@ var errorStatus = map[string]int{
 	bind.ConfigRejected:    http.StatusUnprocessableEntity,
 }
 
-// bindError answers a request that failed because of an error from package bind.
 func bindError(w http.ResponseWriter, r *http.Request, err error) {
 	if refused, ok := errors.AsType[*bind.Error](err); ok {
 		writeError(w, errorStatus[refused.Key], refused.Key, refused.Message)

@@ -1,5 +1,5 @@
-// Package webui serves the web UI, which is embedded in the binary. The build
-// puts it into the dist directory; see `make assets` and the Dockerfile.
+// Package webui serves the web UI from the binary. `make assets` and the
+// Dockerfile put it into dist.
 package webui
 
 import (
@@ -37,10 +37,9 @@ func handler(dist fs.FS) http.Handler {
 
 		name := strings.TrimPrefix(path.Clean(r.URL.Path), "/")
 		if !isFile(dist, name) {
-			// The UI has addresses such as /zones/example.com that exist only
-			// in its router, so a page request gets index.html. For a missing
-			// script or image that would be wrong, but browsers do not ask for
-			// those as text/html.
+			// Addresses like /zones/example.com exist only in the UI's router,
+			// so page requests get index.html. Browsers do not ask for a
+			// missing script or image as text/html.
 			if name != "" && !strings.Contains(r.Header.Get("Accept"), "text/html") {
 				http.NotFound(w, r)
 				return
@@ -51,9 +50,9 @@ func handler(dist fs.FS) http.Handler {
 			http.Error(w, "This build of bindholed has no web UI. `make build` includes it; for `make dev-engine` run `make assets` first.", http.StatusNotFound)
 			return
 		}
-		// Vite puts a hash of the content into the names of the files in assets, so
-		// a browser can keep them. All others may be different in the next version.
-		// An old index.html would ask for scripts that are gone.
+		// Vite puts a content hash into the names in assets, so browsers can
+		// keep those. Others change between versions, and an old index.html
+		// asks for scripts that are gone.
 		if strings.HasPrefix(name, "assets/") {
 			w.Header().Set("Cache-Control", "max-age=31536000, immutable")
 		} else {

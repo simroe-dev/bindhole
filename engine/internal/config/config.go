@@ -23,8 +23,7 @@ import (
 // DefaultPath is where the installer puts the config file.
 const DefaultPath = "/etc/bindhole/bindhole.conf"
 
-// Config is the content of bindhole.conf. A key that the file leaves out has
-// the value from defaults.
+// Config is bindhole.conf; keys that it leaves out keep their defaults.
 type Config struct {
 	Listen       string `toml:"listen"`        // host:port of the web UI and the API
 	StateDir     string `toml:"state_dir"`     // has the backups of changed files
@@ -42,15 +41,15 @@ type Auth struct {
 
 // Bind is the [bind] table.
 type Bind struct {
-	Rndc      string `toml:"rndc"`       // the rndc binary
-	RndcKey   string `toml:"rndc_key"`   // for rndc -k, empty: rndc's own default
-	Checkzone string `toml:"checkzone"`  // the named-checkzone binary
-	Checkconf string `toml:"checkconf"`  // the named-checkconf binary
-	Service   string `toml:"service"`    // the systemd unit of named
-	NamedConf string `toml:"named_conf"` // the configuration of named
-	ZoneConf  string `toml:"zone_conf"`  // has the zone statements of bindhole
-	ZoneDir   string `toml:"zone_dir"`   // has the zone files
-	Serial    string `toml:"serial"`     // bind.SerialDate or bind.SerialIncrement
+	Rndc      string `toml:"rndc"`
+	RndcKey   string `toml:"rndc_key"` // for rndc -k, empty: rndc's own default
+	Checkzone string `toml:"checkzone"`
+	Checkconf string `toml:"checkconf"`
+	Service   string `toml:"service"` // the systemd unit of named
+	NamedConf string `toml:"named_conf"`
+	ZoneConf  string `toml:"zone_conf"` // has the zone statements of bindhole
+	ZoneDir   string `toml:"zone_dir"`
+	Serial    string `toml:"serial"` // bind.SerialDate or bind.SerialIncrement
 }
 
 func defaults() Config {
@@ -74,9 +73,8 @@ func defaults() Config {
 	}
 }
 
-// Load reads and checks the config file. A missing file is an error: falling
-// back to the defaults could open the API to a network that the lost file kept
-// out.
+// Load requires the file: the defaults could open the API to a network that the
+// lost file kept out.
 func Load(path string) (Config, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -95,12 +93,12 @@ func parse(data []byte) (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
-	// The decoder skips keys it does not know. That must not happen silently,
-	// as a misspelled "listen" would leave the API open on every interface.
+	// The decoder skips unknown keys, and a misspelled "listen" would then
+	// leave the API open on every interface.
 	if unknown := meta.Undecoded(); len(unknown) > 0 {
 		return Config{}, fmt.Errorf("unknown key %q", unknown[0])
 	}
-	// It also ignores case, so that one file could set the same key twice.
+	// The decoder ignores case, so one file could set the same key twice.
 	for _, key := range meta.Keys() {
 		if name := key.String(); name != strings.ToLower(name) {
 			return Config{}, fmt.Errorf("unknown key %q, keys are lower case", name)
@@ -109,8 +107,7 @@ func parse(data []byte) (Config, error) {
 	return cfg, cfg.validate()
 }
 
-// Get returns a setting as text, for scripts. The key is one like "listen" or
-// "bind.zone_dir".
+// Get returns a setting as text to scripts, by a key like "bind.zone_dir".
 func (c Config) Get(key string) (string, error) {
 	value, ok := c.settings()[key]
 	if !ok {
@@ -119,7 +116,6 @@ func (c Config) Get(key string) (string, error) {
 	return value, nil
 }
 
-// settings returns the text of all settings by their keys.
 func (c Config) settings() map[string]string {
 	all := map[string]string{}
 	var add func(prefix string, table reflect.Value)

@@ -8,7 +8,7 @@ const notices = useNoticesStore();
 <template>
   <RouterView />
 
-  <!-- In the middle, as the buttons of the tables are on the right. -->
+  <!-- Centred, so it does not cover the buttons on the right of the tables. -->
   <div role="status" class="fixed inset-x-4 bottom-4 z-10 mx-auto w-fit">
     <p
       v-for="notice in notices.notices"

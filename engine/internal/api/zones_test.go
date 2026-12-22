@@ -29,9 +29,8 @@ func write(t *testing.T, path, text string) {
 	}
 }
 
-// testZones returns a directory of zones with example.test in it, and a named.conf
-// that has this zone. The stand-ins for named-checkzone and named-checkconf reject
-// files that contain "reject me", and have a warning for those with "warn me".
+// testZones has example.test, in named.conf too. The stand-ins for named-check*
+// reject "reject me" and warn about "warn me".
 func testZones(t *testing.T) *bind.Zones {
 	t.Helper()
 	testdata, err := filepath.Abs("../bind/testdata")
@@ -59,7 +58,6 @@ func testZones(t *testing.T) *bind.Zones {
 	return zones
 }
 
-// zoneClient returns a client that is logged in, and the zones behind it.
 func zoneClient(t *testing.T) (*client, *bind.Zones) {
 	t.Helper()
 	o := options(t)
@@ -68,7 +66,7 @@ func zoneClient(t *testing.T) (*client, *bind.Zones) {
 	return c, o.Zones
 }
 
-// get returns the answer to a request that has to work.
+// get fails the test unless the request works.
 func get[T any](c *client, path string) T {
 	c.t.Helper()
 	var body T
@@ -79,7 +77,6 @@ func get[T any](c *client, path string) T {
 	return body
 }
 
-// records returns the records of example.test, one line for each.
 func (c *client) records(query string) []string {
 	c.t.Helper()
 	var list []string
@@ -385,7 +382,7 @@ func TestZoneErrors(t *testing.T) {
 	if !strings.Contains(res.body, "/nonexistent/named-checkzone: no such file") {
 		t.Errorf("the answer does not give the reason: %s", res.body)
 	}
-	c.expect(200, "", "GET", "/api/zones/example.test", "") // with a warning
+	c.expect(200, "", "GET", "/api/zones/example.test", "") // the missing checker is only a warning here
 	zones.Dir = "/dev/null"
 	c.expect(500, "internal_error", "GET", "/api/zones", "")
 }
@@ -406,7 +403,7 @@ func TestZoneLog(t *testing.T) {
 	c.expect(200, "", "PUT", records+"/"+c.idOf(`a TXT x" y`), `{"name": "a", "ttl": 60, "type": "A", "data": ["192.0.2.3"]}`)
 	c.expect(204, "", "DELETE", records+"/"+c.idOf("a 60 A 192.0.2.3"), "")
 	c.expect(200, "", "PUT", zone, `{"default_ttl": 60}`)
-	c.expect(400, "invalid_record", "POST", records, `{}`) // is not worth a line
+	c.expect(400, "invalid_record", "POST", records, `{}`) // refused, so not worth a log line
 	c.expect(204, "", "DELETE", zone, "")
 	c.expect(201, "", "POST", "/api/zones", `{"name": "example.test", "records": [{"name": "@", "type": "NS", "data": ["ns.example.net."]}]}`)
 	zones.Checkzone.Path = "/nonexistent/x"

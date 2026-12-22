@@ -10,17 +10,15 @@ import (
 	"strings"
 )
 
-// Zone is the content of a zone file. It keeps the whole text, so that an edit
-// changes nothing but what it is about.
-//
-// The parser must never read a file differently than BIND does, as edits would
-// then hit the wrong text. It rejects what it is not sure about.
+// Zone keeps the whole text of a zone file, so an edit changes only what it is
+// about. The parser must never read a file differently than BIND, or edits hit
+// the wrong text: it rejects what it is not sure about.
 type Zone struct {
 	name       string // in full, with the dot at the end
 	entries    []entry
 	records    []record // in the order of the file
-	defaultTTL uint32   // for records without a TTL
-	hasTTL     bool     // there is a $TTL
+	defaultTTL uint32
+	hasTTL     bool // there is a $TTL
 	lineEnd    string
 }
 
@@ -32,8 +30,8 @@ type entry struct {
 	words []word
 }
 
-// word is a word of the file, as written there, and everything up to the next
-// one: blanks, comments, parentheses and line ends.
+// word is a word as written, and the gap to the next: blanks, comments,
+// parentheses and line ends.
 type word struct{ text, gap string }
 
 // record is a Record together with its place in the file.
@@ -65,7 +63,7 @@ type scanner struct {
 	depth int // of parentheses
 }
 
-// split returns the entries of a zone file. Joined, they give the same text.
+// split loses nothing: joined, the entries give the text again.
 func split(text string) ([]entry, error) {
 	if i := strings.IndexByte(text, 0); i >= 0 {
 		return nil, unsupported(1+strings.Count(text[:i], "\n"), "this is not a text file")
@@ -91,7 +89,6 @@ func split(text string) ([]entry, error) {
 	return entries, nil
 }
 
-// word moves to the end of a word.
 func (s *scanner) word() error {
 	quoted := s.text[s.pos] == '"'
 	if quoted {
@@ -119,7 +116,7 @@ func (s *scanner) word() error {
 	return nil
 }
 
-// gap moves to the next word. It returns true if the entry ends before one.
+// gap moves to the next word, and returns true if the entry ends first.
 func (s *scanner) gap() (end bool, err error) {
 	for ; s.pos < len(s.text); s.pos++ {
 		switch s.text[s.pos] {
@@ -170,22 +167,21 @@ var (
 	typeForm = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9-]*$`)
 )
 
-// parser goes through the entries and keeps what one hands on to the next.
+// parser keeps what one entry hands on to the next.
 type parser struct {
 	origin     string
 	owner      string // of the last record, empty before the first one
 	lastTTL    int64  // the last one that a record had for itself, or -1
 	defaultTTL int64  // what $TTL says, or -1
 	firstTTL   int64  // what the first $TTL says, or -1
-	// As long as there is no default, a record without a TTL gets the last one.
-	// But BIND changes that as well when it gives one TTL to all records with the
-	// same name and type. So mixed is true as soon as such records have different
-	// TTLs, and then bindhole does not know what the last one is.
+	// Without $TTL, a record without a TTL gets the last one. But BIND changes
+	// that one too when it gives records with the same name and type one TTL.
+	// If they differ, mixed is set: bindhole cannot know what the last one is.
 	ttls  map[string]uint32 // by name and type
 	mixed bool
 }
 
-// parseZone reads a zone file. The name ends with a dot.
+// parseZone wants the name with the dot at the end.
 func parseZone(name, text string) (*Zone, error) {
 	entries, err := split(text)
 	if err != nil {
@@ -283,7 +279,7 @@ func (p *parser) record(e entry) (record, error) {
 	return rec, nil
 }
 
-// readOwner gives a record the name of its entry, or that of the record before.
+// readOwner gives an entry without a name that of the record before.
 func (p *parser) readOwner(rec *record, owner string) error {
 	if owner != "" {
 		if owner[0] == '"' {
@@ -302,8 +298,7 @@ func (p *parser) readOwner(rec *record, owner string) error {
 	return nil
 }
 
-// readFields reads what follows the name: class, TTL, type and data. It returns
-// the TTL that the record has for itself, or -1.
+// readFields returns the record's own TTL, or -1.
 func (rec *record) readFields(words []word) (int64, error) {
 	// The TTL can stand before or after the class, and both can be missing.
 	at := 1
@@ -340,8 +335,6 @@ func (rec *record) readFields(words []word) (int64, error) {
 	return own, nil
 }
 
-// setTTL sets the TTL that is in effect for a record, from its own one or from
-// what is before it.
 func (p *parser) setTTL(rec *record, own int64) error {
 	rec.ttlBefore = p.lastTTL
 	if p.defaultTTL >= 0 {
@@ -366,7 +359,6 @@ func (p *parser) setTTL(rec *record, own int64) error {
 	return nil
 }
 
-// noteTTL sets what a record after this one would get without a TTL.
 func (p *parser) noteTTL(rec *record) {
 	rec.ttlAfter = rec.ttl
 	if p.defaultTTL >= 0 {
@@ -389,8 +381,8 @@ func parseTTL(word string) (uint32, error) {
 	return ttl, err
 }
 
-// readData returns false if the data are not what bindhole can write for the
-// type of the record.
+// readData fails for data that bindhole cannot write, which makes the record
+// read-only.
 func (rec *record) readData(words []word) bool {
 	// For every type, BIND reads data that start with \# as bytes in hex (RFC 3597).
 	if len(words) > 0 && words[0].text == `\#` {
@@ -408,7 +400,7 @@ func (rec *record) readData(words []word) bool {
 	return list != nil
 }
 
-// dataWords returns the data of a record as words of its values, one for each.
+// dataWords returns one word for each value of a record.
 func dataWords(rrtype string, words []word) []string {
 	list := fields[rrtype]
 	last := len(list) - 1
@@ -426,8 +418,8 @@ func dataWords(rrtype string, words []word) []string {
 	return texts
 }
 
-// rawData returns words as they are in the file. BIND takes key="value" for one
-// word, and the scanner for two without a gap.
+// rawData glues words without a gap: BIND takes key="value" for one word, the
+// scanner for two.
 func rawData(words []word) []string {
 	data := []string{}
 	glue := false
@@ -442,8 +434,7 @@ func rawData(words []word) []string {
 	return data
 }
 
-// identify sets what the records show to the outside: the ID, and the TTL if it
-// is not the default one.
+// identify fills in what clients see: the ID, and a TTL other than the default.
 func (z *Zone) identify() {
 	seen := map[string]int{}
 	for i := range z.records {
@@ -458,8 +449,7 @@ func (z *Zone) identify() {
 	}
 }
 
-// content returns the same for two records if they say the same, no matter
-// which TTL they have.
+// content is equal for records that say the same, whatever their TTL.
 func (rec *record) content() string {
 	data := slices.Clone(rec.Data)
 	if !rec.ReadOnly {
@@ -483,8 +473,8 @@ func (z *Zone) Name() string { return strings.TrimSuffix(z.name, ".") }
 // DefaultTTL returns the TTL of records that have none of their own.
 func (z *Zone) DefaultTTL() uint32 { return z.defaultTTL }
 
-// Records returns the records with that name and type. Empty strings stand for
-// all names and all types. The SOA record is not among them.
+// Records returns the records with name and rrtype, where "" means any, but
+// never the SOA.
 func (z *Zone) Records(name, rrtype string) []Record {
 	list := []Record{}
 	for _, rec := range z.records {

@@ -13,8 +13,8 @@ const bind = useBindStore();
 const zones = useZonesStore();
 const notices = useNoticesStore();
 
-// The layout loads the state of BIND for every page. This one keeps it up to
-// date, but not in the background: that would keep the session alive.
+// The layout loads BIND's state once per page; this one also refreshes it, but
+// not in the background, which would keep the session alive.
 const refreshTime = 30_000; // ms
 let timer: ReturnType<typeof setInterval>;
 onMounted(() => {

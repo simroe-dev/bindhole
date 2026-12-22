@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# What the tests have in common.
+# Shared by the tests.
 
 if [[ -z "${BINDHOLE_TEST:-}" ]]; then
     echo "The tests change the system that they run on. Start them with: make test-installer" >&2
@@ -19,7 +19,7 @@ copy_release() {
     cp "${BATS_TEST_DIRNAME}/../../bin/test/bindholed" "${release}/bin/"
 }
 
-# reinstall makes a server with bindhole, but without any zones or a password.
+# reinstall: a fresh bindhole, without zones or a password.
 reinstall() {
     copy_release
     if [[ -e /usr/lib/bindhole/uninstall.sh ]]; then
@@ -28,7 +28,7 @@ reinstall() {
     bash "${release}/installer/install.sh" --yes
 }
 
-# check CODE COMMAND...: runs a command, like run of bats, and checks its exit code.
+# check CODE COMMAND...: like run of bats, but fails, with the output, unless it exits CODE.
 check() {
     local code="$1"
     shift
@@ -39,7 +39,7 @@ check() {
     fi
 }
 
-# has TEXT...: checks that the last output has all of these texts.
+# has TEXT..., has_no TEXT...: a failure shows the output.
 has() {
     local text
     for text in "$@"; do
@@ -50,7 +50,6 @@ has() {
     done
 }
 
-# has_no TEXT...: checks that the last output has none of these texts.
 has_no() {
     local text
     for text in "$@"; do
@@ -61,8 +60,8 @@ has_no() {
     done
 }
 
-# on_terminal COMMAND [TEXT ANSWER]...: see terminal.exp. The answers go to expect on
-# stdin, because all users can see the arguments of a process.
+# on_terminal COMMAND [TEXT ANSWER]...: see terminal.exp. Answers go through stdin, as
+# all users see the arguments of processes.
 on_terminal() {
     if (( $# % 2 == 0 )); then
         echo "on_terminal needs a command, then pairs of a text and an answer" >&2
@@ -80,8 +79,8 @@ on_terminal() {
         expect "${BATS_TEST_DIRNAME}/terminal.exp" "${command}" "${texts[@]}"
 }
 
-# with_scripts CODE [ARGUMENT]...: runs bash code that can use the functions of the
-# bindhole command, and replace some of them.
+# with_scripts CODE [ARGUMENT]...: lets a test call the bindhole command's functions,
+# or replace them with fakes.
 with_scripts() {
     local code="$1"
     shift
@@ -98,12 +97,11 @@ create_zone() {
         {"name": "ns1", "type": "A", "data": ["192.0.2.1"]}]}' >/dev/null
 }
 
-# login PASSWORD: prints the HTTP status of a login to the web UI.
+# login PASSWORD: prints the HTTP status.
 login() {
     jq -n --arg password "$1" '$ARGS.named' | curl --silent --output /dev/null --write-out '%{http_code}' \
         --header 'Content-Type: application/json' --data-binary @- "$(with_scripts api_url)/api/auth"
 }
 
-# save FILE: keeps a file for restore.
 save() { cp -p "$1" "/tmp/${1//\//_}"; }
 restore() { cp -p "/tmp/${1//\//_}" "$1"; }

@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# Completes the commands of bindhole with the TAB key.
+# Tab completion for the bindhole command.
 
 _bindhole() {
     local words=""

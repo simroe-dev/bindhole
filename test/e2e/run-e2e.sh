@@ -1,7 +1,6 @@
 #!/bin/bash
-# Uses bindhole as a whole: it installs what `make build` has built on one machine, with the
-# BIND of a distribution, and uses that from another machine. Both are containers on a
-# network of their own, and the first one runs systemd. Start this with: make e2e
+# Tests bindhole as a whole: installs the build of `make build` with a distribution's
+# BIND, and uses it from another container. Start this with: make e2e
 set -euo pipefail
 
 if [[ -z "${CONTAINER:-}" ]]; then
@@ -26,7 +25,7 @@ on_server() { "${container[@]}" exec "${server}" "$@"; }
 "${container[@]}" build --build-arg BASE="${TEST_IMAGE}" -t "${server}" "${src}/test/installer"
 "${container[@]}" build -t "${client}" "${src}/test/e2e"
 
-clean_up # what is left if somebody has killed this script
+clean_up # leftovers of a killed run
 trap clean_up EXIT
 "${container[@]}" network create "${network}" >/dev/null
 "${container[@]}" run -d --name "${server}" --network "${network}" "${options[@]}" \
@@ -52,7 +51,7 @@ if ! "${container[@]}" run --rm --name "${client}" --network "${network}" -v "${
     exit 1
 fi
 
-# The last change brought this address, so only the backup from the deletion can have it.
+# The zone had this address when it was deleted.
 echo "==> looking for the backup of the deleted zone"
 if ! on_server grep --recursive --fixed-strings "10.9.8.8" /var/lib/bindhole/backups; then
     echo "There is none."

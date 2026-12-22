@@ -7,8 +7,8 @@ import { useLoad } from "../lib/task";
 type Pending = "reload" | "reconfig" | null;
 
 const storageKey = "bindhole.pending";
-// Gets a new value with each change, in whatever tab it was made. The other key
-// does not tell that, as a second change can leave its value as it is.
+// A new value for each change, in any tab. The other key cannot tell, as a
+// second change may leave it as it is.
 const lastChangeKey = "bindhole.change";
 
 function stored(): Pending {
@@ -20,9 +20,8 @@ function stored(): Pending {
 export const useBindStore = defineStore("bind", () => {
   const { data: info, error, load } = useLoad(api.getInfo);
 
-  // What named has to do before it uses all changes that were made in this
-  // browser. A reload covers everything. A reconfig is faster, but does not read
-  // the records of known zones again.
+  // What named must still do for the changes made here. A reconfig is faster
+  // than a reload, but does not read the records of known zones again.
   const pending = ref(stored());
   watch(pending, (value) => localStorage.setItem(storageKey, value ?? ""));
   window.addEventListener("storage", () => (pending.value = stored())); // other tabs

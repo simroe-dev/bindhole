@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# Tests the command bindhole on a server with BIND and bindholed.
+# Tests the bindhole command.
 #
 # shellcheck disable=SC2016 # what is in single quotes is meant for with_scripts
 

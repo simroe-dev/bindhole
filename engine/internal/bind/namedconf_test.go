@@ -11,9 +11,8 @@ import (
 	"testing"
 )
 
-// fakeCheckconf runs testdata/fake-checkconf.sh, which finds every configuration
-// good unless the text "reject me" is in it, a file is missing, or a zone is there
-// twice.
+// fakeCheckconf runs testdata/fake-checkconf.sh, which rejects "reject me",
+// missing files and duplicate zones.
 func fakeCheckconf(t *testing.T) Checkconf {
 	t.Helper()
 	path, err := filepath.Abs("testdata/fake-checkconf.sh")
@@ -23,8 +22,8 @@ func fakeCheckconf(t *testing.T) Checkconf {
 	return Checkconf{Path: path}
 }
 
-// testConf returns a named.conf that only includes bindhole's own file, which is
-// empty. Both are in a directory with nothing else.
+// testConf returns a named.conf that only includes bindhole's empty file, in a
+// directory with nothing else.
 func testConf(t *testing.T) *NamedConf {
 	t.Helper()
 	dir := t.TempDir()
@@ -41,7 +40,7 @@ func testConf(t *testing.T) *NamedConf {
 
 var backupStamp = regexp.MustCompile(`-20\d{6}T\d{6}\.\d{6}Z$`)
 
-// wantBackups checks the backups: the name of each file, and what was in it.
+// wantBackups wants the content of each backup by its file's name.
 func wantBackups(t *testing.T, dir StateDir, want map[string]string) {
 	t.Helper()
 	got := map[string]string{}
@@ -53,7 +52,6 @@ func wantBackups(t *testing.T, dir StateDir, want map[string]string) {
 	}
 }
 
-// apply commits a change, unless it failed.
 func apply(ch *confChange, err error) error {
 	if err != nil {
 		return err
@@ -71,7 +69,7 @@ func TestAddZone(t *testing.T) {
 		// The statement can be there already if the zone file was lost.
 		statement: statement,
 		"ZONE b.Test. IN { file \"/zones/b.test.zone\"; type master; }; // x": "ZONE b.Test. IN { file \"/zones/b.test.zone\"; type master; }; // x",
-		// But not this one.
+		// another zone, though it has the same file
 		"zone \"a.test\" { file \"/zones/b.test.zone\"; };\n": "zone \"a.test\" { file \"/zones/b.test.zone\"; };\n" + statement,
 	} {
 		c := testConf(t)

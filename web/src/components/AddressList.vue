@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { ref } from "vue";
 
-// A list of addresses, with one on each line. Without any, it is null, which means
-// the default of BIND. An empty list in named.conf is not that, it fits nobody.
+// One address per line; none is null, the default of BIND. An empty list in
+// named.conf is something else: it fits nobody.
 const model = defineModel<string[] | null>({ required: true });
 const text = ref(
   model.value?.length === 0 ? "none" : (model.value?.join("\n") ?? ""),

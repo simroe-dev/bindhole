@@ -7,8 +7,7 @@ import { duration } from "../lib/time";
 import AppDialog from "./AppDialog.vue";
 import FormField from "./FormField.vue";
 
-// The form for a record. It leaves the checks to bindholed, which knows the rules
-// and explains what is wrong.
+// Leaves the checks to bindholed, which knows the rules and says what is wrong.
 const props = defineProps<{
   zone: string;
   defaultTtl: number | undefined;

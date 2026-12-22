@@ -8,12 +8,9 @@ import (
 	"strings"
 )
 
-// Add puts a new record into the zone and returns it in its final form.
-//
-// BIND serves all records with the same name and type with one TTL. If they
-// differ, it depends on their order in the file which one that is. So a TTL
-// given here goes to the others as well. Without one, the new record takes
-// theirs.
+// Add puts a new record into the zone. BIND serves records with the same name
+// and type with one TTL, and which one depends on their order. So a given TTL
+// goes to the others too; without one, the record takes theirs.
 func (z *Zone) Add(r Record) (Record, error) {
 	rec, err := z.check(r, record{})
 	if err != nil {
@@ -29,8 +26,6 @@ func (z *Zone) Add(r Record) (Record, error) {
 	return z.records[i].Record, nil
 }
 
-// insert writes a new record into the zone and returns its index. If it has no
-// TTL of its own, it takes that of the records with the same name and type.
 func (z *Zone) insert(rec record) (int, error) {
 	ed := z.begin()
 	if i := slices.IndexFunc(z.records, rec.shareTTL); i >= 0 && rec.TTL == nil {
@@ -42,15 +37,15 @@ func (z *Zone) insert(rec record) (int, error) {
 	before := z.records[i]
 	words := ed.open(before.entry)
 	if last := &words[len(words)-1]; !strings.HasSuffix(last.gap, "\n") {
-		last.gap += z.lineEnd // the last line of the file
+		last.gap += z.lineEnd // the file's last line had no newline
 	}
 	ed.entries = slices.Insert(ed.entries, before.entry+1, z.newEntry(before, rec))
 	ed.records = slices.Insert(ed.records, i+1, rec)
 	return i + 1, z.finish(ed)
 }
 
-// Replace changes a record and returns it in its final form. The TTL goes to
-// the records with the same name and type, too.
+// Replace changes a record. Like Add, it gives its TTL to those with the same
+// name and type.
 func (z *Zone) Replace(id string, r Record) (Record, error) {
 	i, err := z.find(id)
 	if err != nil {
@@ -70,7 +65,6 @@ func (z *Zone) Replace(id string, r Record) (Record, error) {
 	return z.records[i].Record, nil
 }
 
-// put writes rec in place of the record with the index i.
 func (z *Zone) put(i int, rec record) error {
 	old := z.records[i]
 	rec.key = old.key
@@ -99,7 +93,6 @@ func (z *Zone) Remove(id string) (Record, error) {
 	return old, nil
 }
 
-// removeAt deletes the record with the index i.
 func (z *Zone) removeAt(i int) error {
 	old := z.records[i]
 	ed := z.begin()
@@ -136,8 +129,8 @@ func (z *Zone) SetSOA(soa SOA, defaultTTL uint32) error {
 			ed.records[j].ttl = defaultTTL
 		}
 	}
-	// In a file without $TTL, the default is the TTL of the SOA record, or its
-	// last field if it has none. Then a new value there would change them all.
+	// Without $TTL or an SOA TTL, the SOA minimum is the default TTL: a new
+	// minimum would change every record that has none of its own.
 	without := z.defaultTTL
 	if old.ttlAt == 0 && old.ttlBefore < 0 && !z.hasTTL {
 		without = soa.Minimum
@@ -160,16 +153,15 @@ func (z *Zone) begin() *edit {
 	return &edit{slices.Clone(z.entries), slices.Clone(z.records), z.defaultTTL}
 }
 
-// open returns the words of an entry for changes. They are a copy, because the
-// zone must stay as it is if the edit fails.
+// open copies the words of an entry: the zone must not change if the edit
+// fails.
 func (ed *edit) open(i int) []word {
 	ed.entries[i].words = slices.Clone(ed.entries[i].words)
 	return ed.entries[i].words
 }
 
-// finish makes the edit the new content of the zone. A record can depend on the
-// lines before it. So finish reads the new text and only takes it if exactly
-// the expected records come out.
+// finish takes the edit only if reading the new text gives exactly the expected
+// records, as a record can depend on the lines before it.
 func (z *Zone) finish(ed *edit) error {
 	next, err := parseZone(z.name, join(ed.entries))
 	same := func(a, b record) bool {
@@ -190,8 +182,8 @@ func errRecordExists() *Error {
 	return refuse(RecordExists, "The zone has this record already.")
 }
 
-// check turns the input of a user into a record of this zone. It accepts all
-// that old has already: BIND did so, too, even if it is unusual.
+// check turns user input into a record. What old already has is accepted, as
+// BIND accepts it, however unusual.
 func (z *Zone) check(r Record, old record) (record, error) {
 	rec := record{name: old.name, ttl: z.defaultTTL}
 	rec.Type, rec.TTL, rec.Data = strings.ToUpper(r.Type), r.TTL, slices.Clone(r.Data)
@@ -252,7 +244,6 @@ func (z *Zone) has(rec record) bool {
 	return slices.ContainsFunc(z.records, func(r record) bool { return r.content() == content })
 }
 
-// find returns the index of a record that can be edited.
 func (z *Zone) find(id string) (int, error) {
 	i := slices.IndexFunc(z.records, func(rec record) bool { return rec.ID == id && rec.Type != "SOA" })
 	if i < 0 {
@@ -273,7 +264,6 @@ func (rec record) shareTTL(other record) bool {
 	return strings.EqualFold(rec.name, other.name) && rec.Type == other.Type
 }
 
-// spreadTTL gives the TTL of a record to all that share it.
 func (z *Zone) spreadTTL(ed *edit, rec record) {
 	for i, old := range z.records {
 		if rec.shareTTL(old) && rec.ttl != old.ttl {
@@ -283,8 +273,8 @@ func (z *Zone) spreadTTL(ed *edit, rec record) {
 	}
 }
 
-// passOwner gives the name of a record to the next one if that has none of its
-// own. It is for when the record goes away or gets another name.
+// passOwner keeps a nameless next record's name when this one goes or is
+// renamed.
 func (z *Zone) passOwner(ed *edit, i int) {
 	if i+1 < len(z.records) && z.inheritsOwner(i+1) {
 		next := z.records[i+1]
@@ -296,9 +286,8 @@ func (z *Zone) inheritsOwner(i int) bool {
 	return z.entries[z.records[i].entry].words[0].text == ""
 }
 
-// placeFor returns the index of the record that a new one goes after. The best
-// one is the last with the same name and type, then the last with the same
-// name, and then the last where $ORIGIN fits best.
+// placeFor returns the record that a new one goes after: preferably the last
+// with its name and type, then with its name, then where $ORIGIN fits best.
 func (z *Zone) placeFor(rec record) int {
 	best, place := 0, 0
 	for i, r := range z.records {
@@ -320,7 +309,7 @@ func (z *Zone) placeFor(rec record) int {
 	return place
 }
 
-// newEntry writes a record in the layout of the one that it goes after.
+// newEntry lays rec out like the record before it.
 func (z *Zone) newEntry(before, rec record) entry {
 	model := z.entries[before.entry].words
 	like := func(i int) word { return word{model[i].text, blanks(model[i].gap)} }
@@ -346,12 +335,11 @@ func (z *Zone) newEntry(before, rec record) entry {
 	return entry{words: words}
 }
 
-// rewrite returns the words of a record after a change. Those that stay the
-// same keep their spelling.
+// rewrite keeps the spelling of the words that stay.
 func (z *Zone) rewrite(old, rec record) []word {
 	words := slices.Clone(z.entries[old.entry].words)
 
-	// This goes from the back to the front, as it can change the number of words.
+	// Back to front, as a step can change the number of words.
 	if rec.Type != old.Type || !slices.Equal(rec.Data, old.Data) {
 		words = rewriteData(words, old, rec)
 	}
@@ -374,8 +362,8 @@ func (z *Zone) rewrite(old, rec record) []word {
 	return words
 }
 
-// rewriteData puts the new data of a record into its words. With another number
-// of words, or if a value was in more than one, the record goes on one line.
+// rewriteData flattens the record to one line if the number of words changes,
+// or a value took several.
 func rewriteData(words []word, old, rec record) []word {
 	texts := rec.write(old.origin)
 	data := words[old.typeAt+1:]
@@ -397,7 +385,6 @@ func rewriteData(words []word, old, rec record) []word {
 	return words
 }
 
-// write returns the data as words of a zone file.
 func (rec *record) write(origin string) []string {
 	var words []string
 	for i, f := range fieldsOf(rec.Type, len(rec.Data)) {
@@ -406,8 +393,7 @@ func (rec *record) write(origin string) []string {
 	return words
 }
 
-// put replaces the text of a word. If it stands in a column made with spaces,
-// what follows stays in place.
+// put keeps columns made with spaces aligned.
 func (w *word) put(text string) {
 	rest := strings.TrimLeft(w.gap, " ")
 	if spaces := len(w.gap) - len(rest); spaces > 1 && !strings.HasPrefix(rest, "\t") {
@@ -416,7 +402,7 @@ func (w *word) put(text string) {
 	w.text = text
 }
 
-// blanks returns a gap if there is nothing else in it, or else a space.
+// blanks keeps a gap that only aligns; others become one space.
 func blanks(gap string) string {
 	if gap == "" || strings.Trim(gap, " \t") != "" {
 		return " "
@@ -438,13 +424,12 @@ func insertTTL(words []word, ttl uint32) []word {
 
 func removeTTL(words []word, i int) []word {
 	if gap := words[i].gap; strings.Trim(gap, " \t") != "" {
-		words[i-1].gap += gap // a comment or a parenthesis
+		words[i-1].gap += gap // keep its comment or parenthesis
 	}
 	return slices.Delete(words, i, i+1)
 }
 
-// flatten puts a record on one line. It removes the parentheses and the line
-// ends between the words, and moves the comments from there behind the record.
+// flatten puts a record on one line and moves its comments behind it.
 func flatten(words []word) {
 	last := len(words) - 1
 	var comments strings.Builder
@@ -455,7 +440,6 @@ func flatten(words []word) {
 	words[last].gap = comments.String() + withoutParentheses(words[last].gap)
 }
 
-// commentsIn returns the comments of a gap, each with a blank in front.
 func commentsIn(gap string) string {
 	var comments strings.Builder
 	for line := range strings.Lines(gap) {
@@ -466,9 +450,8 @@ func commentsIn(gap string) string {
 	return comments.String()
 }
 
-// withoutParentheses removes the parentheses of a gap that are not in a comment.
 func withoutParentheses(gap string) string {
-	var end []byte // and not runes, as comments may not be UTF-8
+	var end []byte // bytes, not runes: comments may not be UTF-8
 	comment := false
 	for _, c := range []byte(gap) {
 		switch {

@@ -1,6 +1,6 @@
 #!/bin/bash
-# Removes bindhole from this server. BIND stays, and goes on with all zones, unless
-# --purge is given. The installer puts this file into /usr/lib/bindhole.
+# Removes bindhole. BIND stays and keeps all zones, unless --purge deletes bindhole's.
+# The installer puts this file into /usr/lib/bindhole.
 set -euo pipefail
 
 PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
@@ -25,8 +25,7 @@ zones. The backups and the configuration of bindhole stay, too.
 TEXT
 }
 
-# find_files finds out where bindhole keeps its files. That does not work if bindholed
-# cannot read its config file.
+# find_files fails if bindholed cannot read its config file.
 find_files() {
     zone_conf="$(setting bind.zone_conf)" &&
         zone_dir="$(setting bind.zone_dir)" &&
@@ -34,8 +33,8 @@ find_files() {
         token_file="$(setting auth.token_file)"
 }
 
-# find_zones finds out which zones there are. It stops if bindhole cannot delete one, so
-# that nobody ends up with half of them.
+# find_zones stops before any deletion if bindhole cannot delete every zone, so that
+# nobody ends up with half of them.
 find_zones() {
     local answer errors
     answer="$(api GET zones)" || die "Only bindholed can delete its zones, so it has to run."
@@ -47,8 +46,8 @@ find_zones() {
     mapfile -t zones < <(jq -r '.zones[].name' <<<"${answer}")
 }
 
-# delete_zones lets bindholed delete its zones, and the line in named.conf. It knows how
-# to do that safely, and it refuses to delete what someone has added by hand.
+# delete_zones leaves this to bindholed, which deletes safely and refuses what someone
+# has added by hand.
 delete_zones() {
     local zone
     for zone in "${zones[@]}"; do
@@ -75,8 +74,8 @@ remove_program() {
     ok "Removed bindhole"
 }
 
-# delete_state deletes the backups and the configuration. It only touches files that are
-# bindhole's own, as the paths are settings: someone may keep other things there.
+# delete_state only deletes bindhole's own files: the paths are settings, so someone may
+# keep other things there.
 delete_state() {
     if [[ -d "${state_dir}/backups" ]]; then
         find "${state_dir}/backups" -maxdepth 1 -type f -regextype posix-extended \

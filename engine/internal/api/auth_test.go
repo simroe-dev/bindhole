@@ -99,7 +99,7 @@ func TestLoginLimit(t *testing.T) {
 	if after, err := strconv.Atoi(res.header.Get("Retry-After")); err != nil || after < 1 || after > 10 {
 		t.Errorf("Retry-After is %q", res.header.Get("Retry-After"))
 	}
-	c.expect(200, "", "GET", "/api/info", "") // the session from before still works
+	c.expect(200, "", "GET", "/api/info", "") // the limit does not touch sessions
 }
 
 func TestLoginWithoutPassword(t *testing.T) {
@@ -157,7 +157,7 @@ func TestSetPassword(t *testing.T) {
 	token := []string{"Authorization", "Bearer " + testToken}
 
 	cli.expect(400, "password_too_short", "PUT", "/api/auth/password", `{"password":"1234567"}`, token...)
-	cli.expect(400, "password_too_short", "PUT", "/api/auth/password", `{"password":"ééééééé"}`, token...) // 14 bytes
+	cli.expect(400, "password_too_short", "PUT", "/api/auth/password", `{"password":"ééééééé"}`, token...) // 14 bytes, but 7 characters
 	cli.expect(400, "password_too_short", "PUT", "/api/auth/password", `{}`, token...)
 	if saved != nil {
 		t.Fatal("a refused password was saved")
@@ -237,7 +237,7 @@ func TestSetPasswordLimit(t *testing.T) {
 	if res := newClient(t, &httptest.Server{URL: c.url}).login(testPassword); res.status != 429 {
 		t.Errorf("a login from the same address: got %d %s", res.status, res.body)
 	}
-	c.expect(200, "", "GET", "/api/info", "") // the session still works
+	c.expect(200, "", "GET", "/api/info", "") // only guessing is limited
 }
 
 // The right password gives a client its attempts back, as after a login.

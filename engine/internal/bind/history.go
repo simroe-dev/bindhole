@@ -87,8 +87,8 @@ func (s *Zones) Deleted() ([]string, error) {
 	return names, nil
 }
 
-// Restore puts a zone back the way it was in an earlier version, with a new
-// serial. This also brings back a deleted zone.
+// Restore brings back an earlier version of a zone, even of a deleted one, with
+// a new serial.
 func (s *Zones) Restore(ctx context.Context, name, id string) (*Zone, error) {
 	zone, err := zoneName(name)
 	if err != nil {
@@ -105,8 +105,7 @@ func (s *Zones) Restore(ctx context.Context, name, id string) (*Zone, error) {
 	return z, err
 }
 
-// putBack returns a change for Update that makes a zone like an earlier version.
-// The serial stays, as Update counts on from it.
+// putBack keeps the current serial, so that Update counts on from it.
 func putBack(old *Zone) func(*Zone) error {
 	return func(z *Zone) error {
 		serial := z.SOA().Serial
@@ -115,8 +114,7 @@ func putBack(old *Zone) func(*Zone) error {
 	}
 }
 
-// revive writes a deleted zone again. Its serial has to be newer than any that
-// other name servers may still have.
+// revive gives a deleted zone a serial newer than any a secondary may have.
 func (s *Zones) revive(ctx context.Context, zone string, old *Zone) (*Zone, error) {
 	all, err := s.snapshots(zone)
 	if err != nil {
@@ -135,7 +133,6 @@ func (s *Zones) revive(ctx context.Context, zone string, old *Zone) (*Zone, erro
 	return old, nil
 }
 
-// current returns a zone as its file has it, and whether there is one.
 func (s *Zones) current(zone string) (*Zone, bool, error) {
 	_, z, err := s.load(zone)
 	if refused, ok := errors.AsType[*Error](err); ok && refused.Key == ZoneNotFound {
@@ -147,7 +144,7 @@ func (s *Zones) current(zone string) (*Zone, bool, error) {
 	return z, true, nil
 }
 
-// snapshots returns a zone as each of its backups has it, the oldest first.
+// snapshots returns a zone's backups, oldest first.
 func (s *Zones) snapshots(zone string) ([]snapshot, error) {
 	all, err := s.StateDir.stamps()
 	if err != nil {
@@ -166,8 +163,8 @@ func (s *Zones) snapshots(zone string) ([]snapshot, error) {
 	return list, nil
 }
 
-// snapshot reads one backup of a zone. It returns false if there is none, or if
-// it is not a zone file: a file of named.conf can have the name of a zone.
+// snapshot skips backups that are no zone file: a file of named.conf can have
+// the name of a zone.
 func (s *Zones) snapshot(zone, stamp string) (*Zone, bool, error) {
 	text, err := os.ReadFile(s.StateDir.backupPath(zone, stamp))
 	if errors.Is(err, fs.ErrNotExist) {
@@ -180,10 +177,9 @@ func (s *Zones) snapshot(zone, stamp string) (*Zone, bool, error) {
 	return z, err == nil, nil // the error only says that it is no zone file
 }
 
-// version returns a zone as its backup from that time has it.
 func (s *Zones) version(zone, id string) (*Zone, error) {
 	missing := refuse(VersionNotFound, "There is no such version of the zone %q.", zone)
-	if _, ok := parseStamp(id); !ok { // and so the ID cannot name another file
+	if _, ok := parseStamp(id); !ok { // or the ID could name another file
 		return nil, missing
 	}
 	z, ok, err := s.snapshot(zone, id)
@@ -196,8 +192,7 @@ func (s *Zones) version(zone, id string) (*Zone, error) {
 	return z, nil
 }
 
-// versionOf describes a snapshot, given the state that came after it. next is
-// nil after the last state of a deleted zone.
+// versionOf compares a snapshot with the state after it, nil after a deletion.
 func versionOf(snap snapshot, next *Zone) Version {
 	replaced, _ := parseStamp(snap.stamp) // stamps has checked it
 	v := Version{ID: snap.stamp, Replaced: replaced, Serial: snap.zone.SOA().Serial}
@@ -213,8 +208,8 @@ func versionOf(snap snapshot, next *Zone) Version {
 	return v
 }
 
-// without returns the records of a zone that another one does not have. A record
-// that is there twice needs two in the other zone. The SOA is left out.
+// without returns z's records that other lacks, counting duplicates, but never
+// the SOA.
 func without(z, other *Zone) []Record {
 	have := map[string]int{}
 	for _, rec := range other.records {
@@ -234,8 +229,7 @@ func without(z, other *Zone) []Record {
 	return list
 }
 
-// identity returns the same for two records that say the same and have the same
-// TTL of their own.
+// identity is content plus the record's own TTL.
 func (rec *record) identity() string {
 	if rec.TTL == nil {
 		return rec.content()

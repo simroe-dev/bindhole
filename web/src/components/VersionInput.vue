@@ -2,9 +2,8 @@
 import { ref, watch } from "vue";
 import FormField from "./FormField.vue";
 
-// What named says if someone asks for its version: the truth (null), nothing
-// ("none") or a text. The kind is not derived from the text, as that could begin
-// with the word none.
+// named's answer about its version: the truth (null), nothing ("none") or a text.
+// The kind is not derived from the text, which could begin with the word none.
 defineProps<{ label: string; hint: string }>();
 const model = defineModel<string | null>({ required: true });
 

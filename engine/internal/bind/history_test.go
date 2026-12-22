@@ -10,7 +10,7 @@ import (
 
 const www, mail = "www 300 A 192.0.2.1", "mail A 192.0.2.5"
 
-// newHistory creates a zone and adds a record to it, which makes one version.
+// newHistory creates a zone with one version, by adding a record.
 func newHistory(t *testing.T, s *Zones, zone, line string) {
 	t.Helper()
 	if _, err := s.Create(t.Context(), zone, testSOA, 3600, testRecords); err != nil {
@@ -52,7 +52,6 @@ func removeRecord(t *testing.T, s *Zones, zone, name string) {
 	}
 }
 
-// restored restores a version, and returns the addresses and the serial.
 func restored(t *testing.T, s *Zones, zone, id string) ([]string, uint32) {
 	t.Helper()
 	z, err := s.Restore(t.Context(), zone, id)

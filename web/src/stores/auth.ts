@@ -13,10 +13,7 @@ export const useAuthStore = defineStore("auth", () => {
     setCsrfToken(session.csrf ?? "");
   }
 
-  /**
-   * Tells whether this browser is logged in. After a page load only bindholed
-   * knows, as scripts cannot read the session cookie.
-   */
+  /** After a page load only bindholed knows: scripts cannot read the cookie. */
   async function check(): Promise<boolean> {
     if (!asked) use(await api.getSession());
     return loggedIn.value;

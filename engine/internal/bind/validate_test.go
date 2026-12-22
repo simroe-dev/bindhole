@@ -120,7 +120,7 @@ func killed(sig syscall.Signal) func(error) bool {
 	}
 }
 
-// Then the server has a problem, and not the zone.
+// A broken checker is the server's problem, not the zone's.
 func TestCheckzoneBroken(t *testing.T) {
 	crash := script(t, "echo 'zone example.test/IN: hm'; kill -SEGV $$")
 	for name, tc := range map[string]struct {
@@ -210,7 +210,7 @@ func TestCheckconfDirectory(t *testing.T) {
 	wantLines(t, "directory", lines, []string{"/"})
 }
 
-// Then the server has a problem, and not the configuration.
+// A broken checker is the server's problem, not the configuration's.
 func TestCheckconfBroken(t *testing.T) {
 	for name, tc := range map[string]struct {
 		path string

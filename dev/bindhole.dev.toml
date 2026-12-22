@@ -14,9 +14,8 @@ password_hash = "$argon2id$v=19$m=65536,t=3,p=4$bE8wYmVPWi9CZmxXVDcwUA$FFGE7EZtq
 token_file = "/tmp/bindhole-token"
 
 [bind]
-# The dev container has no BIND, so the status says that named is unreachable.
-# The stand-ins for its checkers find everything good, unless the text "reject me"
-# is in it.
+# No BIND here, so named is unreachable. Stand-ins check the files: to see a rejection,
+# put "reject me" into one.
 checkzone = "/src/engine/internal/bind/testdata/fake-checkzone.sh"
 checkconf = "/src/engine/internal/bind/testdata/fake-checkconf.sh"
 # The Makefile makes both files, the first one from dev/named.conf.

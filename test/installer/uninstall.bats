@@ -14,10 +14,9 @@ setup_file() {
 
 uninstall() { bash /usr/lib/bindhole/uninstall.sh "$@"; }
 
-# in_bind ZONE: whether BIND knows a zone.
 in_bind() { rndc zonestatus "$1"; }
 
-# nothing_left checks that there is nothing on this system that has to do with bindhole.
+# --purge must leave no trace of bindhole.
 nothing_left() {
     local found
     found="$(
@@ -77,7 +76,7 @@ nothing_left() {
     has "bindholed does not run" "it has to run"
     systemctl start bindholed
 
-    echo "\$INCLUDE other" >"${zone_dir}/zzz.example.zone" # the last one
+    echo "\$INCLUDE other" >"${zone_dir}/zzz.example.zone" # sorts last, after zones that must survive
     check 1 uninstall --purge --yes
     has "zzz.example.zone: line 1" "cannot delete all zones"
     rm "${zone_dir}/zzz.example.zone"

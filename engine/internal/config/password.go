@@ -12,8 +12,8 @@ import (
 	"bindhole/engine/internal/bind"
 )
 
-// SavePasswordHash writes a new auth.password_hash to the config file. It
-// changes that one line, so the comments and the layout stay as they are.
+// SavePasswordHash changes only the hash line, so that the admin's comments and
+// layout stay.
 func SavePasswordHash(path string, hash auth.Hash) error {
 	// Renaming a file over a symlink would replace the link, not its target.
 	path, err := filepath.EvalSymlinks(path)
@@ -30,8 +30,8 @@ func SavePasswordHash(path string, hash auth.Hash) error {
 	}
 	want.Auth.PasswordHash = hash
 
-	// The edit knows lines, not TOML. So load the result, and only keep it if
-	// the new hash is the one thing that changed.
+	// The edit knows lines, not TOML: keep it only if a reload shows no other
+	// change.
 	edited := setPasswordHash(string(data), hash.String())
 	if got, err := parse([]byte(edited)); err != nil || !reflect.DeepEqual(got, want) {
 		return fmt.Errorf("%s: cannot change the password hash in this layout: put password_hash on a line of its own under [auth]", path)
@@ -46,8 +46,8 @@ var (
 	dottedKey = regexp.MustCompile(`(?m)^\s*auth\s*\.`)
 )
 
-// setPasswordHash returns text with the new hash, or text as it is if it does
-// not know how to edit it.
+// setPasswordHash may return text unchanged: SavePasswordHash checks the
+// result.
 func setPasswordHash(text, hash string) string {
 	value := `"` + hash + `"`
 	lines := strings.SplitAfter(text, "\n")
@@ -67,8 +67,8 @@ func setPasswordHash(text, hash string) string {
 	}
 	entry := "password_hash = " + value + "\n"
 	if header < 0 {
-		// TOML forbids an [auth] table next to keys like auth.token_file. The
-		// parser lets it pass today, but that is nothing to rely on.
+		// TOML forbids [auth] next to keys like auth.token_file, though the
+		// parser allows it today.
 		if dottedKey.MatchString(text) {
 			return text
 		}
@@ -84,9 +84,8 @@ func setPasswordHash(text, hash string) string {
 	return strings.Join(lines, "")
 }
 
-// replaceFile puts new content in place in one step, so that a crash leaves
-// either the old file or the new one. The new file has mode 0600, as it holds
-// the password hash.
+// replaceFile swaps the content in one step, so a crash cannot leave half a
+// file. The mode is 0600, as the file holds the password hash.
 func replaceFile(path, content string) (err error) {
 	tmp, err := os.CreateTemp(filepath.Dir(path), ".bindhole-*")
 	if err != nil {

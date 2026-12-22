@@ -22,7 +22,6 @@ func parseValues(t *testing.T, text string) map[string]json.RawMessage {
 	return values
 }
 
-// change changes options in the text of a file.
 func change(t *testing.T, text, values string) (next string, changes []string, err error) {
 	t.Helper()
 	c := &confFile{file: file{path: "/etc/named.conf", text: text}, statements: mustParseConf(t, text)}
@@ -33,7 +32,6 @@ func change(t *testing.T, text, values string) (next string, changes []string, e
 	return c.changeOptions(block, parseValues(t, values))
 }
 
-// jsonOf returns a value as the API shows it.
 func jsonOf(t *testing.T, value any) string {
 	t.Helper()
 	data, err := json.Marshal(value)

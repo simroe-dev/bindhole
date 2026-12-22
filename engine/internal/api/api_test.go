@@ -78,8 +78,8 @@ func serve(t *testing.T, o Options) *httptest.Server {
 	return srv
 }
 
-// client sends requests like a browser: it keeps cookies, and adds the CSRF
-// token once it has one. The header of a test wins over its own.
+// client acts like a browser: it keeps cookies and adds the CSRF token. Headers
+// that a test sets win.
 type client struct {
 	t    *testing.T
 	url  string
@@ -102,7 +102,6 @@ type response struct {
 	body   string
 }
 
-// errorKey returns the key of an error answer.
 func (r response) errorKey() string {
 	var body struct {
 		Error struct{ Key, Message string }

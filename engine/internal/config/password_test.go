@@ -95,7 +95,7 @@ func TestSavePasswordHash(t *testing.T) {
 	}
 }
 
-// If the edit does not work out, the file must stay exactly as it was.
+// A failed edit must leave the file as it was.
 func TestSavePasswordHashRefuses(t *testing.T) {
 	for name, text := range map[string]string{
 		"dotted key":        "auth.password_hash = \"\"\n",

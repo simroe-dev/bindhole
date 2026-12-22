@@ -12,8 +12,8 @@ import (
 	"time"
 )
 
-// Zones is the directory with the zone files that bindhole manages. The file of
-// the zone example.com is example.com.zone. All other files are left alone.
+// Zones manages the directory of zone files. example.com is in
+// example.com.zone; other files are left alone.
 type Zones struct {
 	Dir       string
 	StateDir  StateDir
@@ -34,8 +34,7 @@ const zoneSuffix = ".zone"
 
 var zoneForm = regexp.MustCompile(`^[a-z0-9_]([a-z0-9_-]{0,61}[a-z0-9_])?(\.[a-z0-9_]([a-z0-9_-]{0,61}[a-z0-9_])?)*$`)
 
-// zoneName checks the name of a zone and returns it in lower case and without a
-// dot at the end. The result is safe as part of a file name.
+// zoneName normalizes a zone name and makes sure it is safe in a file name.
 func zoneName(name string) (string, error) {
 	zone := strings.ToLower(strings.TrimSuffix(name, "."))
 	if !zoneForm.MatchString(zone) {
@@ -72,8 +71,8 @@ func (s *Zones) Get(name string) (*Zone, error) {
 	return z, err
 }
 
-// Notes returns what is wrong with a zone: what named-checkzone has to say about
-// its file, and whether named.conf has a statement for it.
+// Notes returns what is wrong with a zone: named-checkzone's remarks, and a
+// missing statement in named.conf.
 func (s *Zones) Notes(ctx context.Context, z *Zone) []string {
 	path := s.File(z.Name())
 	notes, err := s.Checkzone.Check(ctx, z.Name(), path)
@@ -106,10 +105,9 @@ func (s *Zones) load(name string) (file, *Zone, error) {
 	return f, z, err
 }
 
-// checkJournal refuses zone files for which named has a journal. That is the case
-// if named changes the zone itself, signs it, or compares its versions. When such
-// a file changes and named restarts before a reload, it does not load the zone
-// any more.
+// checkJournal refuses a zone with a journal, which named keeps if it changes,
+// signs or diffs the zone. Change such a file, and a restart before a reload
+// leaves the zone unloaded.
 func checkJournal(paths ...string) error {
 	for _, path := range paths {
 		_, err := os.Lstat(path + ".jnl")
@@ -124,9 +122,8 @@ func checkJournal(paths ...string) error {
 	return nil
 }
 
-// Create makes a new zone, with a statement in named.conf. Its records have to
-// include an NS record for the zone itself, and the address of a name server that
-// is in the zone. If the SOA has no names, they get a default.
+// Create makes a new zone. Its records need an NS record for the zone, and an
+// address for a name server inside it. Missing SOA names get defaults.
 func (s *Zones) Create(ctx context.Context, name string, soa SOA, defaultTTL uint32, records []Record) (*Zone, error) {
 	zone, err := zoneName(name)
 	if err != nil {
@@ -145,7 +142,7 @@ func (s *Zones) Create(ctx context.Context, name string, soa SOA, defaultTTL uin
 	return z, nil
 }
 
-// createZone writes the file of a zone that has none, and its statement in named.conf.
+// createZone serves Create and the revival of a deleted zone.
 func (s *Zones) createZone(ctx context.Context, zone string, z *Zone) error {
 	unlock, err := s.StateDir.lock(ctx)
 	if err != nil {
@@ -156,7 +153,7 @@ func (s *Zones) createZone(ctx context.Context, zone string, z *Zone) error {
 	if _, err := os.Lstat(s.File(zone)); err == nil {
 		return exists
 	}
-	if err := checkJournal(s.File(zone)); err != nil { // of an earlier zone
+	if err := checkJournal(s.File(zone)); err != nil { // left over from an earlier zone
 		return err
 	}
 	if err := os.MkdirAll(s.Dir, 0o755); err != nil {
@@ -180,8 +177,6 @@ func (s *Zones) createZone(ctx context.Context, zone string, z *Zone) error {
 	return commitNewZone(statement.commit, s.File(zone))
 }
 
-// commitNewZone adds the statement of a new zone, and removes the file of the
-// zone again if that fails.
 func commitNewZone(commit func() error, file string) error {
 	err := commit()
 	if err == nil {
@@ -194,7 +189,7 @@ func commitNewZone(commit func() error, file string) error {
 	return err
 }
 
-// newZone returns a zone in the layout that most people use for a zone file.
+// newZone starts from the layout that most zone files use.
 func newZone(name string, soa SOA, defaultTTL uint32, records []Record) (*Zone, error) {
 	z, err := parseZone(name, "; Zone file of "+name+" Created by bindhole.\n"+
 		"$TTL 0\n"+
@@ -220,7 +215,7 @@ func newZone(name string, soa SOA, defaultTTL uint32, records []Record) (*Zone, 
 	if soa.MName == "" {
 		soa.MName = ns[0].Data[0]
 	}
-	// But nobody reads mail for hostmaster.2.0.192.in-addr.arpa.
+	// Not for reverse zones: nobody reads hostmaster.2.0.192.in-addr.arpa.
 	if soa.RName == "" && !strings.HasSuffix(name, ".arpa.") {
 		soa.RName = "hostmaster"
 	}
@@ -230,8 +225,8 @@ func newZone(name string, soa SOA, defaultTTL uint32, records []Record) (*Zone, 
 	return z, nil
 }
 
-// Update changes a zone. If the change does not fail, the zone gets a new
-// serial, and its file is replaced after named-checkzone has accepted it.
+// Update applies change to a zone. A changed text gets a new serial and
+// replaces the file, once named-checkzone accepts it.
 func (s *Zones) Update(ctx context.Context, name string, change func(*Zone) error) (*Zone, error) {
 	unlock, err := s.StateDir.lock(ctx)
 	if err != nil {
@@ -262,8 +257,8 @@ func (s *Zones) Update(ctx context.Context, name string, change func(*Zone) erro
 	return z, nil
 }
 
-// Delete removes a zone from named.conf, and then its file. It returns what was in
-// the file, which also stays in the backups.
+// Delete removes a zone from named.conf, then its file, which stays in the
+// backups. It returns the zone as it was.
 func (s *Zones) Delete(ctx context.Context, name string) (*Zone, error) {
 	unlock, err := s.StateDir.lock(ctx)
 	if err != nil {
@@ -291,9 +286,8 @@ func (s *Zones) Delete(ctx context.Context, name string) (*Zone, error) {
 	return z, nil
 }
 
-// writeChecked puts the content of a zone into a temporary file, next to where
-// it has to go, and lets named-checkzone check it. The caller has to rename or
-// remove the file.
+// writeChecked writes the zone to a temporary file in dir, ready to rename, if
+// named-checkzone accepts it. The caller renames or removes it.
 func (s *Zones) writeChecked(ctx context.Context, zone, dir string, z *Zone) (path string, err error) {
 	tmp, err := writeTemp(dir, join(z.entries))
 	if err != nil {
@@ -313,9 +307,8 @@ func (s *Zones) time() time.Time {
 	return time.Now()
 }
 
-// nextSerial returns a serial that other name servers take for newer than the
-// old one. Serials go round in a circle, so "newer" is at most half of it ahead
-// (RFC 1982).
+// nextSerial returns a serial that secondaries take for newer: serials wrap, so
+// newer means less than half the circle ahead (RFC 1982).
 func (s *Zones) nextSerial(old uint32) uint32 {
 	if s.Serial == SerialDate {
 		y, m, d := s.time().Date()

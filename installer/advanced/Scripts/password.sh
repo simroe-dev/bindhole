@@ -8,9 +8,8 @@ read_password() {
     echo >&2
 }
 
-# change_password sets the password of the web UI. It asks for it, or takes it from a
-# pipe. It is no argument of the command, as all users can see those. The exit code is 2
-# if someone only presses ENTER.
+# change_password takes the password from a prompt or a pipe, never an argument, which all
+# users could see. It returns 2 if someone only presses ENTER.
 change_password() {
     local password="" repeated=""
     if [[ -t 0 ]]; then

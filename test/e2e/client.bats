@@ -1,19 +1,18 @@
 #!/usr/bin/env bats
-# Uses bindhole from another machine: it changes zones and options like the web UI does, and
-# asks BIND for the result. Each test goes on with the server as the one before has left it.
-# run-e2e.sh prepares the server, and says in SERVER and PASSWORD how to get in.
+# Changes zones and options from another machine, like the web UI does, and asks BIND for
+# the result. Each test goes on with the server as the one before has left it. run-e2e.sh
+# prepares the server and passes SERVER and PASSWORD.
 
-# Each test is like a page of the web UI after it has been loaded again.
+# bats runs each test on its own, like a reloaded page: the CSRF token has to be fetched.
 setup() { csrf="$(api 200 GET auth/session | jq -r '.session.csrf // empty')"; }
 
-# load PATH [OPTION]...: loads a file of the web UI.
 load() {
     local path="$1"
     shift
     curl --silent --show-error --max-time 30 "$@" "http://${SERVER}:8087${path}"
 }
 
-# api STATUS METHOD PATH [JSON]: sends a request, prints the answer, and checks the status.
+# api STATUS METHOD PATH [JSON]: prints the answer, and fails on another status.
 api() {
     local answer status body=()
     if [[ "$#" -gt 3 ]]; then
@@ -31,10 +30,10 @@ api() {
     printf '%s' "${answer}"
 }
 
-# ask NAME [TYPE] [OPTION]...: prints the records in the answer of BIND.
+# ask NAME [TYPE] [OPTION]...: the records of BIND's answer, in a fixed order.
 ask() { query +answer "$@" | tr -s '\t ' ' ' | sort; }
 
-# verdict NAME [TYPE] [OPTION]...: prints the status and the flags of the answer.
+# verdict NAME [TYPE] [OPTION]...: the status and flags, like "NOERROR qr aa".
 verdict() {
     query +comments "$@" |
         sed -nE 's/.* status: ([A-Z]+),.*/\1/p; s/^;; flags: ([a-z ]*);.*/\1/p' | paste -sd ' '
@@ -42,8 +41,7 @@ verdict() {
 
 query() { dig "@${SERVER}" +time=2 +tries=1 +norecurse +noall "$@"; }
 
-# becomes TEXT COMMAND...: checks what a command prints. It tries for some seconds, as BIND
-# loads zones in the background.
+# becomes TEXT COMMAND...: waits for that output, as BIND loads zones in the background.
 becomes() {
     local text="$1" output
     shift
@@ -111,7 +109,7 @@ becomes() {
     becomes "10.9.8.7" ask host.example.test A +short
 }
 
-# transfer ZONE: prints all records that BIND has in a zone, without the SOA record.
+# transfer ZONE: all records but the SOA, whose serial differs from run to run.
 transfer() { ask "$1" AXFR | grep -v ' SOA '; }
 
 @test "BIND serves records of all types" {
@@ -163,10 +161,8 @@ ZONE
     becomes "7.8.9.10.in-addr.arpa. 3600 IN PTR host.example.test." ask -x 10.9.8.7
 }
 
-# serial: prints the serial that BIND has for example.test.
 serial() { ask example.test SOA +short | cut -d ' ' -f 3; }
 
-# newest_version: prints the ID of the newest version of example.test.
 newest_version() { api 200 GET zones/example.test/history | jq -r '.versions[0].id'; }
 
 @test "BIND serves a zone as it was after a restore" {
@@ -176,14 +172,13 @@ newest_version() { api 200 GET zones/example.test/history | jq -r '.versions[0].
     becomes "10.9.8.9" ask gone.example.test A +short
     before="$(serial)"
 
-    # The newest version is the zone until the change that has added the record.
+    # The newest version is the zone from before the record was added.
     api 200 POST "zones/example.test/history/$(newest_version)/restore"
     api 204 POST bind/reload
     becomes "NXDOMAIN qr aa" verdict gone.example.test A
     [[ "$(serial)" -gt "${before}" ]]
 }
 
-# record_id NAME TYPE: prints the ID of a record.
 record_id() { api 200 GET "zones/example.test/records?name=$1&type=$2" | jq -r '.records[0].id'; }
 
 @test "BIND serves changes of records" {
@@ -261,7 +256,7 @@ record_id() { api 200 GET "zones/example.test/records?name=$1&type=$2" | jq -r '
     local before after
     before="$(api 200 GET bind/status | jq .boot_time)"
     api 204 POST bind/restart
-    # The web UI also asks at once, and would say that BIND is not reachable.
+    # The web UI asks right after a restart, so BIND has to be reachable by then.
     after="$(api 200 GET bind/status)"
     [[ "$(jq .reachable <<<"${after}")" == true ]]
     [[ "$(jq .boot_time <<<"${after}")" != "${before}" ]]

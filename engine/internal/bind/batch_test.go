@@ -206,8 +206,7 @@ func TestApplyEffects(t *testing.T) {
 	}
 }
 
-// checkEffects compares the effects of a batch with the wanted ones. A record that
-// is still in the zone must have the ID that it has there.
+// checkEffects also checks that records still in the zone have their ID there.
 func checkEffects(t *testing.T, z *Zone, effects []Effect, want []string) {
 	t.Helper()
 	var got []string

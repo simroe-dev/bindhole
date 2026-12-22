@@ -12,16 +12,16 @@ import (
 	"time"
 )
 
-// named answers a status request at once, but reads its whole configuration
-// before it answers the other commands. rndc itself gives up after 60 seconds,
-// and systemd after 90 when a service does not start.
+// named answers status at once, but other commands only after reading its whole
+// configuration. By default rndc gives up after 60s, and systemd after at most
+// 90s if a service does not start.
 const (
 	statusTimeout  = 5 * time.Second
 	reloadTimeout  = 65 * time.Second
 	restartTimeout = 100 * time.Second
 )
 
-// Rndc runs the rndc command.
+// Rndc controls named through the rndc command.
 type Rndc struct {
 	Path string // the rndc binary
 	Key  string // key file, empty for rndc's own default
@@ -73,12 +73,12 @@ func (r Rndc) run(ctx context.Context, timeout time.Duration, command string) (s
 
 // Service is the unit of systemd that runs named.
 type Service struct {
-	Systemctl string // the systemctl binary
+	Systemctl string
 	Unit      string // like named
 }
 
-// Restart stops named and starts it again, which rndc cannot do. If named does
-// not accept its configuration, it does not come back.
+// Restart does what rndc cannot. A named that rejects its configuration does
+// not come back.
 func (s Service) Restart(ctx context.Context) error {
 	_, err := run(ctx, restartTimeout, "systemctl restart", s.Systemctl, "restart", s.Unit)
 	return err
@@ -86,8 +86,7 @@ func (s Service) Restart(ctx context.Context) error {
 
 var errNoAnswer = errors.New("no answer from named")
 
-// run returns what a command prints to stdout. Stderr stays apart because rndc
-// also uses it for warnings when all is well.
+// run keeps stderr apart, as rndc also warns there when all is well.
 func run(ctx context.Context, timeout time.Duration, name, path string, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
@@ -108,8 +107,7 @@ func run(ctx context.Context, timeout time.Duration, name, path string, args ...
 	return "", fmt.Errorf("%s: %w", name, err)
 }
 
-// oneLine joins the lines of an error message. rndc prints some as a list with
-// asterisks.
+// oneLine also drops the asterisks of the lists in some errors of rndc.
 func oneLine(message string) string {
 	var words []string
 	for line := range strings.Lines(message) {
@@ -119,8 +117,7 @@ func oneLine(message string) string {
 	return strings.Join(words, " ")
 }
 
-// parseStatus reads the output of `rndc status`. The set of lines depends on
-// the version of BIND, so it skips unknown lines and accepts missing ones.
+// parseStatus tolerates missing and unknown lines, which vary with BIND.
 func parseStatus(output string) Status {
 	st := Status{LastReload: "done"}
 	for line := range strings.Lines(output) {
@@ -147,7 +144,7 @@ func parseStatus(output string) Status {
 	return st
 }
 
-// parseTime returns the zero time for a value it cannot read.
+// parseTime leaves unreadable times zero, so that the JSON omits them.
 func parseTime(value string) time.Time {
 	t, _ := time.Parse("Mon, 02 Jan 2006 15:04:05 GMT", value)
 	return t

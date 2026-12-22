@@ -23,7 +23,6 @@ func rr(line string) Record {
 	return r
 }
 
-// idOf returns the ID of a record that is given as one line.
 func idOf(t *testing.T, z *Zone, line string) string {
 	t.Helper()
 	records := z.Records("", "")

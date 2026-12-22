@@ -45,8 +45,7 @@ export async function request<T>(
   } catch (error) {
     const key = error instanceof ApiError && error.key;
     if (key === "csrf" && retry) {
-      // Someone has logged in again in another tab. The browser shares the new
-      // cookie with this one, but not the token.
+      // Another tab logged in: the browser shares its cookie, not its token.
       setCsrfToken((await getSession()).csrf ?? "");
       return request<T>(method, path, body, false);
     }
@@ -103,7 +102,6 @@ async function send<T>(
   );
 }
 
-/** Tells whether an answer says why bindholed refused a request. */
 function isRefusal(answer: unknown): answer is Refusal {
   if (typeof answer !== "object" || answer === null || !("error" in answer)) {
     return false;

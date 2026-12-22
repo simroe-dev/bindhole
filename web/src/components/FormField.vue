@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { useId } from "vue";
 
-// A label and a hint for an input. The input is in the slot, and gets what
-// connects it with both as slot props: <input v-bind="field" />
+// Label and hint for the input in the slot, which connects to them with
+// <input v-bind="field" />
 defineProps<{ label: string; hint?: string | undefined }>();
 const id = useId();
 </script>

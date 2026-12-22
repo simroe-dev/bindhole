@@ -1,6 +1,6 @@
 # shellcheck shell=bash disable=SC2034
-# The colours and symbols of all output. There are colours only if a person reads it:
-# not in a file or a pipe, and not if NO_COLOR is set (see https://no-color.org).
+# Colours only for people: none in files or pipes, or with NO_COLOR set
+# (https://no-color.org).
 COL_NC=''
 COL_BOLD=''
 COL_GREEN=''

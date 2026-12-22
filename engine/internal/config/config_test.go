@@ -133,7 +133,7 @@ func TestGet(t *testing.T) {
 	}
 }
 
-// The manpage lists all settings with their defaults, like: .BR serial " = \(dqdate\(dq"
+// The manpage must list every setting, as in: .BR serial " = \(dqdate\(dq"
 func TestManpage(t *testing.T) {
 	page, err := os.ReadFile("../../../installer/manpages/bindhole.8")
 	if err != nil {
@@ -141,7 +141,7 @@ func TestManpage(t *testing.T) {
 	}
 	for key, value := range defaults().settings() {
 		name := key[strings.LastIndex(key, ".")+1:]
-		value = strings.TrimSuffix(value, "0s") // 30m0s is 30m
+		value = strings.TrimSuffix(value, "0s") // the manpage writes 30m, not 30m0s
 		line := fmt.Sprintf(`.BR %s " = \(dq%s\(dq"`, name, strings.ReplaceAll(value, "-", `\-`))
 		if !strings.Contains(string(page), line+"\n") {
 			t.Errorf("there is no line %s", line)

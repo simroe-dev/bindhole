@@ -1,14 +1,5 @@
-# bindhole — container-first build system.
-#
-# The host needs nothing but podman (or docker) + git + make: every target
-# shells into the right OCI image via $(CONTAINER) (defaults to podman,
-# overridable: `make CONTAINER=docker <target>`). The first run pulls images
-# from docker.io; later runs use the podman cache plus the volumes below.
-#
-# Sandbox note: podman cannot run inside Claude Code's sandboxed Bash
-# environment (it must write /run/user/<uid>/libpod, and /run is a read-only
-# tmpfs there), so container commands run outside the sandbox via the
-# permission prompt.
+# Builds and tests run in containers: the host needs only podman (or docker), git and make.
+# For docker: make CONTAINER=docker <target>
 
 CONTAINER ?= podman
 
@@ -20,15 +11,13 @@ SHELLCHECK_IMAGE ?= docker.io/koalaman/shellcheck:stable
 # The system of the server for `make test-installer` and `make e2e`. The installer also
 # supports other releases of Debian, and ubuntu, fedora, opensuse/leap and opensuse/tumbleweed.
 TEST_IMAGE ?= docker.io/library/debian:bookworm
-# How to start a container with systemd in it. The capability is for sudo on Fedora, which
-# reads /etc/shadow. (Docker does not know --systemd, and needs other options.)
+# For systemd in the container; the capability is for sudo on Fedora, which reads
+# /etc/shadow. Docker does not know --systemd and needs other options.
 TEST_OPTIONS ?= --systemd=always --cap-add=DAC_READ_SEARCH
 
-# Version stamped into the binary via -X main.version: that of the git tag, like v1.0.0, or
-# "dev" without one (override: make build VERSION=v1.2.3).
+# The version that bindholed reports. To set it: make build VERSION=v1.2.3
 VERSION ?= $(shell git describe --tags --match 'v[0-9]*' --dirty 2>/dev/null || echo dev)
 
-# Host repo root, mounted read-write at /src in every container.
 SRC     := $(CURDIR)
 BIN_DIR := $(SRC)/bin
 
@@ -37,10 +26,8 @@ GOCACHE_VOL := bindhole-gocache
 GOMOD_VOL   := bindhole-gomod
 NODEMOD_VOL := bindhole-nodemodules
 
-# `make dev` runs two containers (engine + vite dev server) on this network.
-# Their ports are published on loopback only, because the Vite dev server has
-# no login and serves the source tree. Set DEV_BIND=0.0.0.0 to reach them from
-# another machine.
+# The ports of `make dev` are on loopback only, as the Vite dev server has no login and
+# serves the source tree. To reach them from another machine: DEV_BIND=0.0.0.0
 DEV_NETWORK := bindhole-dev
 DEV_ENGINE  := bindholed-dev
 DEV_WEB     := bindhole-web-dev
@@ -49,10 +36,8 @@ DEV_BIND    ?= 127.0.0.1
 # The containers of `make test-installer` and `make e2e`, named like their images.
 TEST_CONTAINERS := bindhole-test bindhole-e2e-server bindhole-e2e-client
 
-# :z relabels the bind mount for SELinux-enabled hosts; a no-op elsewhere.
-# Keep it lowercase (shared): :Z makes the label private to one container, so
-# starting a second one on the same tree locks the first out (`make dev` runs
-# two, and test targets may run alongside it).
+# :z makes the mount usable under SELinux. Not :Z, which is private to one container: a
+# second one on this tree, as in `make dev` or beside a test, would lock out the first.
 ENGINE_MOUNTS := -v "$(SRC)":/src:z \
 	-v "$(GOCACHE_VOL)":/go/cache \
 	-v "$(GOMOD_VOL)":/go/pkg/mod
@@ -61,9 +46,8 @@ ENGINE_MOUNTS := -v "$(SRC)":/src:z \
 ENGINE_ENV := -e CGO_ENABLED=0 -e GOCACHE=/go/cache -e GOFLAGS=-buildvcs=false
 WEB_MOUNTS := -v "$(SRC)":/src:z -v "$(NODEMOD_VOL)":/src/web/node_modules
 
-# Installs the packages of the web UI, but only if package-lock.json is not the
-# one from the last time. `npm ci` begins with deleting them all, so it would also
-# break a `make dev` that runs at the same time.
+# `npm ci` begins by deleting all packages, which breaks a running `make dev`, so it only
+# runs when package-lock.json has changed.
 NPM_CI := cmp -s package-lock.json node_modules/.installed || \
 	{ npm ci && cp package-lock.json node_modules/.installed; }
 
@@ -108,8 +92,7 @@ assets:
 
 # --- verification ---------------------------------------------------------------
 
-# -count=1 switches the cache for test results off. It does not notice changes outside of
-# engine/, like in the manpage.
+# -count=1: the cache of test results misses changes outside engine/, like in the manpage.
 test-engine:
 	$(CONTAINER) run --rm $(ENGINE_MOUNTS) $(ENGINE_ENV) -w /src/engine "$(GO_IMAGE)" \
 		sh -c 'u=$$(gofmt -l .); [ -z "$$u" ] || { echo "gofmt needed:"; echo "$$u"; exit 1; }; go vet ./... && go test -count=1 ./...'
@@ -126,7 +109,7 @@ lint-shell:
 		test/e2e/*.sh test/e2e/*.bats \
 		engine/internal/bind/testdata/*.sh
 
-# The binary for the tests is not the one in bin/, as it has no web UI.
+# Built without `make assets`, so not into bin/, where it would replace one with the UI.
 test-installer:
 	$(CONTAINER) run --rm $(ENGINE_MOUNTS) $(ENGINE_ENV) -w /src/engine "$(GO_IMAGE)" \
 		go build -ldflags "-X main.version=v0.0.0-test" -o /src/bin/test/bindholed ./cmd/bindholed
@@ -136,8 +119,7 @@ test-installer:
 	@$(CONTAINER) exec bindhole-test bash /src/test/run.sh; rc=$$?; \
 		$(CONTAINER) rm -f bindhole-test >/dev/null; exit $$rc
 
-# Installs bin/bindholed like on a real server, and builds it first. So if you want to keep a
-# binary with a VERSION there, set it here as well.
+# Builds bin/bindholed anew, so a VERSION of the last build has to be set here again.
 e2e: build
 	CONTAINER="$(CONTAINER)" TEST_IMAGE="$(TEST_IMAGE)" TEST_OPTIONS="$(TEST_OPTIONS)" bash test/e2e/run-e2e.sh
 

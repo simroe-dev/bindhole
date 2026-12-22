@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# What the bindhole command, the installer and the uninstaller have in common.
+# Shared by the bindhole command, the installer and the uninstaller.
 
 readonly BINDHOLED="/usr/local/bin/bindholed"
 
@@ -11,11 +11,11 @@ die() {
     exit 1
 }
 
-# setting KEY: prints a setting of bindholed, like bind.zone_dir. The answer comes from
-# bindholed itself, so that it and the scripts never read the config file differently.
+# setting KEY, like bind.zone_dir: asks bindholed, so that it and the scripts never read
+# the config file differently.
 setting() { "${BINDHOLED}" --get "$1"; }
 
-# api_url: prints where this machine can reach bindholed.
+# api_url: where this machine reaches bindholed.
 api_url() {
     local listen host
     listen="$(setting listen)" || return
@@ -27,7 +27,7 @@ api_url() {
     printf 'http://%s:%s\n' "${host}" "${listen##*:}"
 }
 
-# web_url: prints where other machines can reach bindholed, as far as it lets them.
+# web_url: where other machines reach bindholed, if it lets them.
 web_url() {
     local listen host
     listen="$(setting listen)" || return
@@ -42,12 +42,10 @@ web_url() {
     printf 'http://%s:%s\n' "${host:-${HOSTNAME}}" "${listen##*:}"
 }
 
-# api METHOD PATH [JSON]: sends a request to bindholed and prints the answer. If that
-# does not work, it prints the reason to stderr and fails.
+# api METHOD PATH [JSON]: prints the answer, or why it failed to stderr.
 #
-# The API token and the JSON, which can have a password in it, go to curl through pipes,
-# because all users can see the arguments of a process. --disable and --noproxy keep curl
-# from sending them to a proxy.
+# The token and the JSON, which can hold a password, reach curl through pipes: all users see
+# the arguments of processes. --disable and --noproxy keep them off proxies.
 api() {
     local method="$1" path="$2" json="${3:-}" url token_file answer status message
     local body=()
@@ -80,14 +78,14 @@ api() {
     jq 'walk(if type == "string" then gsub("[[:cntrl:]]"; " ") else . end)' <<<"${answer}"
 }
 
-# confirm QUESTION: asks on the terminal, and fails unless the answer is yes.
+# confirm QUESTION: fails unless the answer is yes.
 confirm() {
     local answer=""
     read -rp "  [?] $1 [y/N] " answer || true
     [[ "${answer}" =~ ^[yY]([eE][sS])?$ ]]
 }
 
-# quietly COMMAND...: runs a command and shows its output only if it fails.
+# quietly COMMAND...: shows the output only if the command fails.
 quietly() {
     local output
     output="$("$@" 2>&1 </dev/null)" && return

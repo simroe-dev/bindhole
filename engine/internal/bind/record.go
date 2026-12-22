@@ -64,8 +64,7 @@ type field struct {
 	kind  kind
 }
 
-// serviceFields are those of SVCB records, and of HTTPS records, which are SVCB
-// records for the web.
+// serviceFields serve SVCB records and HTTPS, their form for the web.
 var serviceFields = []field{{"priority", num16}, {"target", host}, {"parameter", param}}
 
 // fields has the record types that bindhole can edit.
@@ -91,12 +90,10 @@ var fields = map[string][]field{
 	"TXT": {{"text", text}},
 }
 
-// repeats has the types whose last field can come any number of times, with how
-// often it has to.
+// repeats has the types whose last field repeats, with its minimum count.
 var repeats = map[string]int{"HTTPS": 0, "SVCB": 0, "TXT": 1}
 
-// fieldsOf returns the fields of n values of data, or nil if the type cannot
-// have that many.
+// fieldsOf returns nil if the type cannot have n values.
 func fieldsOf(rrtype string, n int) []field {
 	list := fields[rrtype]
 	least, ok := repeats[rrtype]
@@ -109,7 +106,6 @@ func fieldsOf(rrtype string, n int) []field {
 	return nil
 }
 
-// read turns a word of a zone file into a value.
 func (k kind) read(word, origin string) (string, error) {
 	if k == text || k == charString {
 		return unquote(word)
@@ -123,7 +119,7 @@ func (k kind) read(word, origin string) (string, error) {
 	return k.parse(word)
 }
 
-// check turns the input of a user into a value.
+// check is for user input, which is judged more strictly than zone files.
 func (k kind) check(input, zone string) (string, error) {
 	switch k {
 	case host:
@@ -145,7 +141,6 @@ func (k kind) check(input, zone string) (string, error) {
 	return k.parse(input)
 }
 
-// write turns a value into a word of a zone file.
 func (k kind) write(value, origin string) string {
 	switch k {
 	case host, mailbox:
@@ -158,8 +153,7 @@ func (k kind) write(value, origin string) string {
 
 var tagForm = regexp.MustCompile(`^[A-Za-z0-9]+$`)
 
-// parse checks a value that means the same everywhere, and returns it in its
-// usual spelling.
+// parse handles the kinds that need no origin, and returns the usual spelling.
 func (k kind) parse(value string) (string, error) {
 	switch k {
 	case ipv4:
@@ -197,7 +191,7 @@ func (k kind) parse(value string) (string, error) {
 	return strconv.FormatUint(n, 10), nil
 }
 
-// parseSeconds reads a time like 5400 or 1h30m.
+// parseSeconds also reads BIND's units, like 1h30m.
 func parseSeconds(word string) (uint32, error) {
 	if n, err := strconv.ParseUint(word, 10, 32); err == nil {
 		return uint32(n), nil
@@ -224,8 +218,8 @@ func parseSeconds(word string) (uint32, error) {
 
 var paramKey = regexp.MustCompile(`^[a-z0-9-]+$`)
 
-// parseParam reads a parameter like alpn=h2,h3. The value can be in quotes, but
-// cannot have anything that would need them.
+// parseParam takes quoted values, but none that need quotes, as bindhole writes
+// them without.
 func parseParam(input string) (string, error) {
 	key, value, _ := strings.Cut(input, "=")
 	if len(value) > 1 && value[0] == '"' && value[len(value)-1] == '"' {
@@ -241,8 +235,8 @@ func parseParam(input string) (string, error) {
 	return key + "=" + value, nil
 }
 
-// unescape reads the first character of a word. It can have the form \X, or
-// \DDD with the decimal number of a byte.
+// unescape reads one character, maybe escaped as \X, or as \DDD, a byte in
+// decimal.
 func unescape(word string) (c byte, length int, err error) {
 	switch {
 	case word[0] != '\\':
@@ -257,8 +251,7 @@ func unescape(word string) (c byte, length int, err error) {
 	return 0, 0, fmt.Errorf("bad escape in %s", word)
 }
 
-// unquote returns the text that a word stands for. Texts that are not UTF-8 are
-// an error, as JSON cannot hold them.
+// unquote refuses text that is not UTF-8, as JSON cannot hold it.
 func unquote(word string) (string, error) {
 	if word[0] == '"' {
 		word = word[1 : len(word)-1]
@@ -296,8 +289,8 @@ func quote(value string) string {
 	return b.String()
 }
 
-// splitText cuts a text into pieces of at most 255 bytes, the limit for one
-// string in a TXT record. It does not cut characters.
+// splitText cuts at 255 bytes, the limit of a TXT string, but never inside a
+// character.
 func splitText(value string) []string {
 	var pieces []string
 	for len(value) > 255 {
@@ -311,8 +304,7 @@ func splitText(value string) []string {
 	return append(pieces, value)
 }
 
-// fullName reads a name from a zone file. The result ends with a dot and spells
-// special characters the way BIND does.
+// fullName returns a name in full, special characters spelled as BIND does.
 func fullName(word, origin string) (string, error) {
 	switch word {
 	case "@":
@@ -321,7 +313,7 @@ func fullName(word, origin string) (string, error) {
 		return ".", nil
 	}
 	var b strings.Builder
-	dot := true // the last character was one
+	dot := true // so that a leading dot is an empty label
 	for i := 0; i < len(word); {
 		if word[i] == '.' {
 			if dot {
@@ -357,8 +349,7 @@ func fullName(word, origin string) (string, error) {
 	return b.String(), nil
 }
 
-// splitName returns the labels of a name, and whether it ends with a dot. A dot
-// after a backslash is part of its label.
+// splitName splits at dots, except escaped ones, and reports a final dot.
 func splitName(name string) (labels []string, full bool) {
 	start := 0
 	for i := 0; i < len(name); i++ {
@@ -376,8 +367,7 @@ func splitName(name string) (labels []string, full bool) {
 	return labels, true
 }
 
-// relative returns the shortest way to write a full name in a zone file. A name
-// outside of the origin stays as it is.
+// relative shortens a full name as far as the origin allows.
 func relative(name, origin string) string {
 	if strings.EqualFold(name, origin) {
 		return "@"
@@ -400,16 +390,15 @@ func relative(name, origin string) string {
 
 const label = `[A-Za-z0-9_](?:[A-Za-z0-9_/-]{0,61}[A-Za-z0-9_])?`
 
-// What users can enter is less than what BIND accepts. The slash is for the
-// delegation of small networks (RFC 2317).
+// Users get less than BIND accepts. The slash is for delegating small networks
+// (RFC 2317).
 var (
 	labelForm   = regexp.MustCompile(`^` + label + `$`)
 	ownerForm   = regexp.MustCompile(`^(?:\*|` + label + `)$`)
 	mailboxForm = regexp.MustCompile(`^(?:[A-Za-z0-9_+-]|\\\.){1,63}$`)
 )
 
-// checkName checks the spelling of a name and returns it in full. Its first
-// label can have a form of its own.
+// checkName returns name in full; first is the form that its first label needs.
 func checkName(name, zone string, first *regexp.Regexp) (string, error) {
 	if name == "@" {
 		return zone, nil
@@ -432,7 +421,6 @@ func checkName(name, zone string, first *regexp.Regexp) (string, error) {
 	return name, nil
 }
 
-// checkOwner checks the name of a record.
 func checkOwner(name, zone string) (string, error) {
 	full, err := checkName(name, zone, ownerForm)
 	if err != nil {
@@ -447,8 +435,8 @@ func checkOwner(name, zone string) (string, error) {
 	return full, nil
 }
 
-// checkTarget checks a name that a record points to. BIND has no objection to
-// 10.0.0.1 or mail.example.net here, but reads them as names in this zone.
+// checkTarget refuses what BIND accepts but reads as a name in this zone, like
+// 10.0.0.1 or mail.example.net without a final dot.
 func checkTarget(name, zone string, first *regexp.Regexp) (string, error) {
 	if name == "." { // means "no such service" in MX and SRV records
 		return name, nil
@@ -470,16 +458,16 @@ func forgottenDot(name, full string) error {
 	return fmt.Errorf("%s needs a dot at the end, as it would mean %s without one", name, full)
 }
 
-// digestSizes has the bytes of the digests in the records that have one, by the
-// value in front of the digest, which says how it was made.
+// digestSizes gives digest lengths in bytes, by the value before the digest,
+// which names the algorithm.
 var digestSizes = map[string]map[string]int{
 	"DS":    {"1": 20, "2": 32, "4": 48},
 	"SSHFP": {"1": 20, "2": 32},
 	"TLSA":  {"1": 32, "2": 64},
 }
 
-// checkDigest refuses a digest of the wrong length. BIND takes any length in a
-// TLSA record, and says little about it in the others.
+// checkDigest is needed as BIND takes any digest length in TLSA records, and
+// says little about it in others.
 func checkDigest(rec record) error {
 	sizes, ok := digestSizes[rec.Type]
 	if !ok {

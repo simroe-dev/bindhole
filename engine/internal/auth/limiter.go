@@ -15,13 +15,11 @@ const (
 // LoginLimiter slows down password guessing. The zero value is ready to use.
 type LoginLimiter struct {
 	mu sync.Mutex
-	// rested holds the time at which a client has its whole burst back.
-	// Clients that are not listed have it already.
+	// rested is when each client has its burst back; unlisted ones have it.
 	rested map[netip.Prefix]time.Time
 }
 
-// Attempt counts a login attempt. It returns zero if the attempt may go ahead,
-// otherwise the time to wait before the next one.
+// Attempt counts a login attempt and returns the wait, zero to go ahead.
 func (l *LoginLimiter) Attempt(client netip.Addr) time.Duration {
 	now := time.Now()
 	l.mu.Lock()
@@ -53,8 +51,7 @@ func (l *LoginLimiter) Forget(client netip.Addr) {
 	delete(l.rested, network(client))
 }
 
-// network returns what counts as one client: an IPv4 address or an IPv6 /64,
-// because a single IPv6 host can use any address in its /64.
+// network groups IPv6 by /64, as one host can use any address in its own.
 func network(client netip.Addr) netip.Prefix {
 	bits := 64
 	if client.Is4() {

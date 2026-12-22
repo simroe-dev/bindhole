@@ -15,8 +15,8 @@ import (
 	"golang.org/x/crypto/argon2"
 )
 
-// Cost of new hashes: the second recommended option of RFC 9106, meant for
-// machines that cannot spare 2 GiB per login.
+// RFC 9106's second recommended option, for machines that cannot spare 2 GiB
+// per login.
 const (
 	hashTime    = 3
 	hashMemory  = 64 * 1024 // KiB
@@ -25,15 +25,14 @@ const (
 	keySize     = 32
 )
 
-// Limits for a hash from the config file. A typo in its cost must not turn a
-// login into minutes of work or use up the memory.
+// A typo in the config file must not make a login slow or use up memory.
 const (
 	maxHashTime   = 64
 	maxHashMemory = 1024 * 1024 // KiB
 )
 
-// hashing allows one computation at a time. Each needs 64 MiB, so a handful of
-// parallel logins could otherwise exhaust a small server.
+// hashing lets one computation run at a time: each takes 64 MiB, so a few
+// parallel logins could exhaust a small server.
 var hashing sync.Mutex
 
 // The value is not part of the message: it may be a plain-text password.
@@ -47,7 +46,7 @@ type Hash struct {
 	salt, key    []byte
 }
 
-// NewHash hashes a password with a random salt.
+// NewHash turns a password into what the config file stores.
 func NewHash(password string) Hash {
 	h := Hash{time: hashTime, memory: hashMemory, threads: hashThreads, salt: make([]byte, saltSize)}
 	rand.Read(h.salt) // never returns an error
@@ -55,7 +54,7 @@ func NewHash(password string) Hash {
 	return h
 }
 
-// IsSet reports whether there is a password at all.
+// IsSet reports whether there is a web password; else only the token works.
 func (h Hash) IsSet() bool { return len(h.key) > 0 }
 
 // Matches reports whether password is the one that was hashed.
@@ -72,8 +71,8 @@ func (h Hash) derive(password string, size int) []byte {
 	return argon2.IDKey([]byte(password), h.salt, h.time, h.memory, h.threads, uint32(size))
 }
 
-// String returns the usual text form, which the argon2 command also prints.
-// It is empty when no password is set.
+// String returns the form that the argon2 command prints, or "" without a
+// password.
 func (h Hash) String() string {
 	if !h.IsSet() {
 		return ""
@@ -100,8 +99,8 @@ func (h *Hash) UnmarshalText(text []byte) error {
 	salt, saltErr := base64.RawStdEncoding.DecodeString(parts[4])
 	key, keyErr := base64.RawStdEncoding.DecodeString(parts[5])
 	parsed.salt, parsed.key = salt, key
-	// Sscanf and the decoder both let some malformed input pass. Writing the
-	// hash out again and comparing catches all of it, the algorithm included.
+	// Sscanf and the decoder let some malformed input pass; a round trip
+	// catches all of it, a wrong algorithm included.
 	if costErr != nil || saltErr != nil || keyErr != nil || parsed.String() != s {
 		return errHashFormat
 	}

@@ -55,8 +55,8 @@ const start = {
 };
 const form = reactive({ ...start });
 
-// Only what has changed. An unusual value in the zone file is fine for bindholed
-// as long as it stays the same.
+// Send only changes: bindholed accepts unusual values of the zone file if they
+// stay the same.
 function submit(): Promise<unknown> {
   const soa: Partial<SoaInput> = {};
   for (const { key } of times) {

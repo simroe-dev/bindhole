@@ -20,7 +20,6 @@ const (
 	minPasswordLength = 8
 )
 
-// login checks the web password and starts a browser session.
 func (s *server) login(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Password string `json:"password"`
@@ -54,8 +53,7 @@ func (s *server) login(w http.ResponseWriter, r *http.Request) {
 	writeSession(w, sess)
 }
 
-// mayTryPassword counts an attempt to guess the web password. After too many of
-// them, it answers the request and returns false.
+// mayTryPassword counts a guess, and answers the request itself after too many.
 func (s *server) mayTryPassword(w http.ResponseWriter, client netip.Addr) bool {
 	wait := s.logins.Attempt(client)
 	if wait <= 0 {
@@ -68,7 +66,6 @@ func (s *server) mayTryPassword(w http.ResponseWriter, client netip.Addr) bool {
 	return false
 }
 
-// logout ends the browser session of the request.
 func (s *server) logout(w http.ResponseWriter, r *http.Request) {
 	sess, ok := s.session(r)
 	if !ok {
@@ -80,18 +77,16 @@ func (s *server) logout(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// getSession tells the UI whether it is logged in. After a page load this is
-// also how it gets the CSRF token back, as scripts cannot read the cookie.
+// getSession also gives the UI its CSRF token back after a page load, as
+// scripts cannot read the cookie.
 func (s *server) getSession(w http.ResponseWriter, r *http.Request) {
 	sess, _ := s.session(r)
 	writeSession(w, sess)
 }
 
-// setPassword changes the web password and ends all browser sessions.
-//
-// The API token is enough for that, as it is what sets the first password. A
-// session also needs the current password. Otherwise someone who finds a browser
-// that is logged in could lock the admin out.
+// setPassword ends all browser sessions. The API token is enough for it, as it
+// sets the first password. A session also needs the current one, or whoever
+// finds a browser logged in could lock the admin out.
 func (s *server) setPassword(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Password string `json:"password"`
@@ -132,7 +127,6 @@ func (s *server) setPassword(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// session returns the browser session that the request belongs to.
 func (s *server) session(r *http.Request) (auth.Session, bool) {
 	cookie, err := r.Cookie(cookieName)
 	if err != nil {
@@ -141,8 +135,8 @@ func (s *server) session(r *http.Request) (auth.Session, bool) {
 	return s.sessions.Use(cookie.Value)
 }
 
-// setCookie sends the session cookie, or deletes it if maxAge is negative. It
-// cannot be marked Secure, as bindholed speaks plain HTTP.
+// setCookie deletes the cookie if maxAge is negative. It cannot be Secure, as
+// bindholed speaks plain HTTP.
 func setCookie(w http.ResponseWriter, id string, maxAge int) {
 	http.SetCookie(w, &http.Cookie{
 		Name:     cookieName,

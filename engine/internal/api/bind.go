@@ -37,8 +37,8 @@ func (s *server) bindReconfig(w http.ResponseWriter, r *http.Request) {
 	s.control(w, r, "reconfig", s.named.Reconfig)
 }
 
-// bindRestart only restarts named if that will work. After a failed reload named
-// goes on with what it has, but after a failed start there is no named.
+// bindRestart checks first: after a failed reload named goes on, but after a
+// failed start there is no named.
 func (s *server) bindRestart(w http.ResponseWriter, r *http.Request) {
 	if err := s.conf.CheckStart(r.Context()); err != nil {
 		bindError(w, r, err)
@@ -47,7 +47,6 @@ func (s *server) bindRestart(w http.ResponseWriter, r *http.Request) {
 	s.control(w, r, "restart", s.named.Restart)
 }
 
-// control runs a command that changes the state of named.
 func (s *server) control(w http.ResponseWriter, r *http.Request, command string, run func(context.Context) error) {
 	log := slog.With("command", command, "client", clientAddr(r))
 	// named finishes the command even if the client hangs up. Wait for the

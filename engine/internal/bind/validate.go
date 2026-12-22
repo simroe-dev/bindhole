@@ -13,20 +13,18 @@ import (
 
 const checkTimeout = 30 * time.Second
 
-// Checkzone runs named-checkzone, the program that decides whether a zone file
-// is good.
+// Checkzone runs named-checkzone, which has the last word on a zone file.
 type Checkzone struct {
 	Path string // the named-checkzone binary
 }
 
-// Check returns an *Error if named would not load the file as the content of
-// the zone. The notes are what else named-checkzone has to say, like a warning
-// about an MX record without an address.
+// Check returns an *Error if named would not load file as the zone. The notes
+// are named-checkzone's other remarks, like a warning about an MX record
+// without an address.
 func (c Checkzone) Check(ctx context.Context, zone, file string) (notes []string, err error) {
 	read := func(output string) []string { return checkNotes(output, zone, file) }
-	// By default, named-checkzone lets names pass that named refuses, like
-	// my_host for an address. It also looks up the names of other zones, and
-	// hangs if no resolver answers.
+	// -k fail: by default it passes names that named refuses, like my_host.
+	// -i local: else it looks up other zones' names, and hangs without a resolver.
 	notes, ok, err := runCheck(ctx, "named-checkzone", c.Path, read, "-k", "fail", "-i", "local", zone, file)
 	if err != nil || ok {
 		return notes, err
@@ -34,16 +32,14 @@ func (c Checkzone) Check(ctx context.Context, zone, file string) (notes []string
 	return notes, refuse(ZoneRejected, "named would not load this zone: %s.", strings.Join(notes, "; "))
 }
 
-// Checkconf runs named-checkconf, the program that decides whether named.conf is
-// good.
+// Checkconf runs named-checkconf, which has the last word on named.conf.
 type Checkconf struct {
 	Path string // the named-checkconf binary
 }
 
-// Check returns an *Error if named would not accept the configuration. The lines
-// are what else named-checkconf has to say, like a warning about an option that
-// is going away. With -l, they also have the zones, and with -z it loads those.
-// The names replace the paths of temporary files.
+// Check returns an *Error if named would not accept the configuration. The
+// lines are named-checkconf's other output, like deprecation warnings, and with
+// -l the zones; -z loads those. names replaces the paths of temporary files.
 func (c Checkconf) Check(ctx context.Context, names *strings.Replacer, args ...string) (lines []string, err error) {
 	read := func(output string) (lines []string) {
 		for line := range strings.Lines(names.Replace(output)) {
@@ -60,8 +56,6 @@ func (c Checkconf) Check(ctx context.Context, names *strings.Replacer, args ...s
 	return lines, refuse(ConfigRejected, "named would not accept this configuration: %s.", strings.Join(lines, "; "))
 }
 
-// runCheck runs one of the programs above and returns what matters of its output,
-// and whether it finds the file good.
 func runCheck(ctx context.Context, name, path string, read func(string) []string, args ...string) (notes []string, ok bool, err error) {
 	ctx, cancel := context.WithTimeout(ctx, checkTimeout)
 	defer cancel()
@@ -80,22 +74,21 @@ func runCheck(ctx context.Context, name, path string, read func(string) []string
 	if !isExit {
 		return nil, false, fmt.Errorf("%s: %w", name, err)
 	}
-	if exit.ExitCode() != 1 || notes == nil { // then something else is wrong
+	if exit.ExitCode() != 1 || notes == nil { // not a verdict on the file
 		return nil, false, fmt.Errorf("%s: %w %s", name, err, bytes.TrimSpace(exit.Stderr))
 	}
 	return notes, false, nil
 }
 
-// These lines say nothing that the others or the exit status do not say, except
-// for "loading from" if the file could not be read at all.
+// Noise that other lines or the exit status repeat. A "loading from" line
+// matters only if the file could not be read.
 var (
 	checkNoise   = regexp.MustCompile(`^(OK|(zone \S+: )?(loaded serial \d+( \(DNSSEC signed\))?|not loaded due to errors\.))$`)
 	checkLoading = regexp.MustCompile(`^loading from master file .* failed: `)
 	checkSource  = regexp.MustCompile(`^dns_[a-z_]+: `)
 )
 
-// checkNotes returns what matters of the output of named-checkzone. The path
-// of the file becomes "line", as it can be a temporary one.
+// checkNotes replaces the file's path, which may be temporary, with "line".
 func checkNotes(output, zone, file string) []string {
 	var notes []string
 	var loading string

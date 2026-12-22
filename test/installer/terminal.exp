@@ -1,12 +1,10 @@
-# Runs a command on a terminal, with somebody who answers its questions.
+# Runs a command on a terminal and answers its questions.
 #
 # usage: expect terminal.exp COMMAND [TEXT]...
 #
-# The answers come on stdin, one line for each text. They are not in the
-# arguments, because all users can see those. It types each answer once the
-# text before it has appeared. The exit code is the one of the command, or 99
-# if a text does not appear, if there is no answer for it, or if the command
-# waits for another answer.
+# Once a TEXT appears, it types the next line of stdin. Answers are not arguments, which
+# all users could see. Exits like the command, or with 99 if a TEXT or an answer is
+# missing, or if the command does not end.
 set timeout 180
 spawn -noecho bash -c [lindex $argv 0]
 foreach text [lrange $argv 1 end] {

@@ -5,11 +5,9 @@ import (
 	"strings"
 )
 
-// statement is a statement of named.conf: words, and blocks with more statements,
-// up to a semicolon.
-//
-// As with zone files, the parser must never read a file differently than BIND
-// does. It rejects what it is not sure about.
+// statement is words and blocks up to a semicolon. As with zone files, the
+// parser must never read a file differently than BIND: it rejects what it is
+// not sure about.
 type statement struct {
 	line       int // where it starts
 	start, end int // its place in the text of the file, with the semicolon
@@ -34,7 +32,6 @@ type confScanner struct {
 	line int
 }
 
-// parseConf returns the statements of a file.
 func parseConf(text string) ([]statement, error) {
 	if i := strings.IndexByte(text, 0); i >= 0 {
 		return nil, badConf(1+strings.Count(text[:i], "\n"), "this is not a text file")
@@ -47,7 +44,6 @@ func parseConf(text string) ([]statement, error) {
 	return list, err
 }
 
-// statements reads up to a closing brace, or to the end of the file.
 func (s *confScanner) statements() ([]statement, error) {
 	list := []statement{}
 	for {
@@ -90,7 +86,6 @@ func (s *confScanner) statement() (statement, error) {
 	}
 }
 
-// part reads the next part of a statement that starts with the keyword.
 func (s *confScanner) part(keyword string) (part, error) {
 	p := part{start: s.pos}
 	line := s.line
@@ -135,7 +130,7 @@ func (s *confScanner) part(keyword string) (part, error) {
 	return p, nil
 }
 
-// skipQuoted moves behind a string in quotes, which can have line ends in it.
+// skipQuoted allows line ends inside the quotes, as BIND does.
 func (s *confScanner) skipQuoted() bool {
 	for s.pos++; s.pos < len(s.text); s.pos++ {
 		switch s.text[s.pos] {
@@ -149,8 +144,8 @@ func (s *confScanner) skipQuoted() bool {
 	return false
 }
 
-// skipRaw moves behind the parameters of a plugin. BIND only counts the braces
-// there, even those in comments and quotes.
+// skipRaw skips plugin and dyndb parameters as BIND does: by counting braces,
+// also those in comments and quotes.
 func (s *confScanner) skipRaw() bool {
 	depth := 0
 	for ; s.pos < len(s.text); s.pos++ {
@@ -169,7 +164,6 @@ func (s *confScanner) skipRaw() bool {
 	return false
 }
 
-// gap moves over blanks and comments.
 func (s *confScanner) gap() error {
 	for s.pos < len(s.text) {
 		n := commentLen(s.text[s.pos:])
@@ -188,8 +182,8 @@ func (s *confScanner) gap() error {
 	return nil
 }
 
-// commentLen returns the length of the comment that the text starts with, without
-// the line end. It is 0 if there is none, and -1 if the comment has no end.
+// commentLen returns 0 if text starts with no comment, -1 if the comment has no
+// end, else its length without the line end.
 func commentLen(text string) int {
 	switch {
 	case strings.HasPrefix(text, "#") || strings.HasPrefix(text, "//"):
@@ -206,8 +200,7 @@ func commentLen(text string) int {
 	return 0
 }
 
-// keyword returns the first word of the statement in lower case. It is empty if
-// there is none, as BIND does not accept keywords in quotes.
+// keyword keeps quotes, so that a quoted word matches no keyword, as in BIND.
 func (st statement) keyword() string {
 	if len(st.parts) == 0 {
 		return ""
@@ -215,8 +208,7 @@ func (st statement) keyword() string {
 	return strings.ToLower(st.parts[0].text)
 }
 
-// value returns what a word or a string in quotes stands for. The only escape is
-// \" in quotes.
+// value unquotes a string; \" is its only escape.
 func (p part) value() string {
 	if !strings.HasPrefix(p.text, `"`) {
 		return p.text
@@ -224,7 +216,7 @@ func (p part) value() string {
 	return strings.ReplaceAll(p.text[1:len(p.text)-1], `\"`, `"`)
 }
 
-// String returns the statement without its semicolon and in the usual spacing.
+// String spells st in one usual way, without semicolon, to compare and show it.
 func (st statement) String() string {
 	var b strings.Builder
 	for i, p := range st.parts {

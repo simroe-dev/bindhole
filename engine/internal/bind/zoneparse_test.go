@@ -361,8 +361,6 @@ func FuzzZone(f *testing.F) {
 	})
 }
 
-// fuzzBatch deletes and changes records, and upserts another type at the name of
-// the first one.
 func fuzzBatch(records []Record) []Change {
 	name := "new"
 	if len(records) > 0 {

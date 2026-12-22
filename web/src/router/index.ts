@@ -48,7 +48,7 @@ const titles: Record<string, string> = {
 export function createAppRouter(history: RouterHistory = createWebHistory()) {
   const router = createRouter({ history, routes });
 
-  // This is for convenience. It is bindholed that keeps others out.
+  // Only for convenience: it is bindholed that keeps others out.
   router.beforeEach(async (to) => {
     // If there is no answer, the login page is the best place to find out why.
     const loggedIn = await useAuthStore()
@@ -72,8 +72,8 @@ export function loginPage(next: string) {
 }
 
 /**
- * Returns the page to show after the login. The query is part of the address, so
- * anyone can send a link with it. The router only goes to pages of this UI.
+ * Where to go after the login. Anyone can send a link with such a query, but the
+ * router only goes to pages of this UI.
  */
 export function startPage(next: unknown): string {
   return typeof next === "string" && next.startsWith("/") ? next : "/";

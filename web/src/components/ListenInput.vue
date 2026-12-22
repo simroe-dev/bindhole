@@ -4,8 +4,7 @@ import type { Listen } from "../api/types";
 import AddressList from "./AddressList.vue";
 import FormField from "./FormField.vue";
 
-// The addresses and the port of listen-on. If both are empty, it is null. A port
-// alone is for all addresses.
+// listen-on: null if both are empty; a port alone is for all addresses.
 defineProps<{ label: string; hint: string }>();
 const model = defineModel<Listen | null>({ required: true });
 

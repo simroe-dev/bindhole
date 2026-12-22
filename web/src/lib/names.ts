@@ -28,10 +28,7 @@ export function nameFromMail(mail: string): string {
   return `${user}.${mail.slice(at + 1).replace(/\.$/, "")}.`;
 }
 
-/**
- * Returns the labels of an address in the order of the address: four numbers for
- * IPv4, or the 32 hexadecimal digits of IPv6. Anything else has none.
- */
+/** The labels of an address, in its order: 4 numbers, or 32 hex digits. */
 function addressLabels(address: string): string[] | undefined {
   const numbers = address.split(".");
   if (numbers.length === 4 && !address.includes(":")) {
@@ -68,10 +65,7 @@ export function reverseName(address: string): string | undefined {
   return labels && `${labels.toReversed().join(".")}.${suffix(labels)}`;
 }
 
-/**
- * Returns the name of a record for what a user has entered. That can be an address
- * if the zone is a reverse zone.
- */
+/** In a reverse zone, users may enter an address instead of a name. */
 export function ownerName(input: string, zone: string): string {
   const name = isReverse(zone) && reverseName(input);
   if (!name) return input;
@@ -80,10 +74,7 @@ export function ownerName(input: string, zone: string): string {
     : `${name}.`; // not in this zone, which bindholed will say
 }
 
-/**
- * Returns the name of the reverse zone for a network like 192.0.2.0/24. It throws
- * a UserError if there is none.
- */
+/** Reverse zone of a network like 192.0.2.0/24; throws UserError if none. */
 export function reverseZone(network: string): string {
   const [, address = "", length] = /^(.+)\/(\d+)$/.exec(network.trim()) ?? [];
   const labels = addressLabels(address);
@@ -103,10 +94,7 @@ export function reverseZone(network: string): string {
   return `${name}.${suffix(labels)}`;
 }
 
-/**
- * Returns what a name in a reverse zone stands for: an address, or the network if
- * the name has fewer labels. Other names stand for nothing.
- */
+/** The address of a reverse name, or with fewer labels the network. */
 export function addressOf(name: string): string | undefined {
   const [, start = "", type] =
     /^(.+)\.(in-addr|ip6)\.arpa\.?$/i.exec(name) ?? [];

@@ -1,9 +1,8 @@
-# bindhole devcontainer: everything needed to develop the engine, the web UI,
-# and the installer — except BIND itself, which only matters for `make e2e`
-# (that runs inside its own containers).
+# For developing the engine, the web UI and the installer. No BIND server: what needs one
+# runs in containers of its own.
 FROM docker.io/library/golang:1.26-bookworm
 
-# Node 26 for the web UI (matches node:26-bookworm-slim used by `make test-web`).
+# Node 26, as `make test-web` uses.
 RUN apt-get update \
 	&& apt-get install -y --no-install-recommends ca-certificates curl gnupg \
 	&& mkdir -p /etc/apt/keyrings \
@@ -15,15 +14,14 @@ RUN apt-get update \
 	&& apt-get install -y --no-install-recommends nodejs \
 	&& rm -rf /var/lib/apt/lists/*
 
-# Shell tooling: make, git, shellcheck, BATS.
 RUN apt-get update \
 	&& apt-get install -y --no-install-recommends \
 		git make bash \
 		shellcheck bats \
 	&& rm -rf /var/lib/apt/lists/*
 
-# BIND validation tools (named-checkzone / named-checkconf) for manual poking;
-# unit tests use a fake validator, e2e uses its own containers.
+# named-checkzone and named-checkconf to try by hand; the tests use stand-ins or their
+# own containers.
 RUN apt-get update \
 	&& apt-get install -y --no-install-recommends bind9utils dnsutils \
 	&& rm -rf /var/lib/apt/lists/*

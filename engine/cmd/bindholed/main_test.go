@@ -57,7 +57,7 @@ serial = "increment"
 	return path
 }
 
-// files returns the content of all files in a directory, one after the other.
+// files takes a pattern, as the names of backups carry the time.
 func files(t *testing.T, pattern string) string {
 	t.Helper()
 	paths, err := filepath.Glob(pattern)
@@ -97,8 +97,8 @@ func request(t *testing.T, method, url, token, body string) (int, string) {
 	return res.StatusCode, string(data)
 }
 
-// The first start makes a token, the token sets the password, and both still
-// work after a restart.
+// A new install has no password: the token sets one, and both survive a
+// restart.
 func TestFirstStartAndRestart(t *testing.T) {
 	path := writeConfig(t, "127.0.0.1:8087")
 	start := func() *httptest.Server {
@@ -138,7 +138,7 @@ func TestFirstStartAndRestart(t *testing.T) {
 		t.Errorf("info: got %d %s", status, text)
 	}
 
-	// The zones are where the config file says.
+	// The API must use the paths and programs of the config file.
 	dir := filepath.Dir(path)
 	if status, text := request(t, "POST", srv.URL+"/api/zones", token,
 		`{"name": "example.test", "records": [{"name": "@", "type": "NS", "data": ["ns.example.net."]}]}`); status != 201 {
@@ -160,7 +160,6 @@ func TestFirstStartAndRestart(t *testing.T) {
 		t.Errorf("the zone statements are\n%s", got)
 	}
 
-	// So are the options, and the commands.
 	if status, text := request(t, "PUT", srv.URL+"/api/config/named", token, `{"options": {"recursion": true}}`); status != 200 {
 		t.Errorf("changing an option: got %d %s", status, text)
 	}
@@ -174,7 +173,8 @@ func TestFirstStartAndRestart(t *testing.T) {
 		t.Errorf("restart: got %d %s", status, text) // there is no such unit, and maybe no systemctl
 	}
 
-	// Paths outside /api/ belong to the web UI, which may not be built.
+	// Outside /api/ is the web UI, which may not be built: check only its
+	// header.
 	res, err := http.Get(srv.URL + "/")
 	if err != nil {
 		t.Fatal(err)

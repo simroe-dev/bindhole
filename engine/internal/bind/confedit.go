@@ -5,12 +5,11 @@ import (
 	"strings"
 )
 
-// The functions in this file change the text of a file of named.conf. They keep
-// all that a change is not about: other statements, comments, and the layout.
-// New text looks like what is next to it.
+// The functions here edit named.conf text and keep everything else: statements,
+// comments and layout. New text looks like its neighbours.
 
-// wholeLines returns the place of the lines that a statement is on. It returns
-// false if there is something else on them, other than a comment behind it.
+// wholeLines fails if the statement shares its lines with more than a trailing
+// comment.
 func wholeLines(text string, st statement) (start, end int, ok bool) {
 	start = strings.LastIndexByte(text[:st.start], '\n') + 1
 	if strings.Trim(text[start:st.start], " \t") != "" {
@@ -20,8 +19,7 @@ func wholeLines(text string, st statement) (start, end int, ok bool) {
 	return start, end, ok
 }
 
-// nextLine returns where the next line starts. It returns false if something
-// other than blanks and comments comes before that.
+// nextLine fails if more than blanks and comments comes before the next line.
 func nextLine(text string, pos int) (start int, ok bool) {
 	for pos < len(text) {
 		n := commentLen(text[pos:])
@@ -43,7 +41,6 @@ func lineEnd(text string) string {
 	return "\n"
 }
 
-// removeStatement deletes a statement, and its lines if nothing else is on them.
 func removeStatement(text string, st statement) string {
 	if start, end, ok := wholeLines(text, st); ok {
 		return text[:start] + text[end:]
@@ -55,8 +52,8 @@ func removeStatement(text string, st statement) string {
 	return before + strings.TrimLeft(after, " \t")
 }
 
-// insertAfter adds statements behind the place pos, in the style of their neighbour
-// there: each on a line of its own, or all on the same line.
+// insertAfter follows the neighbour's style: a line per statement, or one for
+// all.
 func insertAfter(text string, pos int, neighbour statement, added ...string) string {
 	before, after := " ", ";"
 	if start, _, ok := wholeLines(text, neighbour); ok {
@@ -72,7 +69,6 @@ func insertAfter(text string, pos int, neighbour statement, added ...string) str
 	return b.String()
 }
 
-// insertFirst adds a statement to a block that has none.
 func insertFirst(text string, block part, added string) string {
 	brace := block.end - 1
 	start := strings.LastIndexByte(text[:brace], '\n') + 1
@@ -82,7 +78,6 @@ func insertFirst(text string, block part, added string) string {
 	return strings.TrimRight(text[:brace], " \t") + " " + added + "; " + text[brace:]
 }
 
-// appendTo adds a statement at the end of a block.
 func appendTo(text string, block part, added string) string {
 	if n := len(block.block); n > 0 {
 		last := block.block[n-1]
@@ -91,8 +86,7 @@ func appendTo(text string, block part, added string) string {
 	return insertFirst(text, block, added)
 }
 
-// changeList turns the elements of a list into others. Those that stay keep their
-// place in the text, and so the comments next to them.
+// changeList keeps the elements that stay in place, so their comments stay too.
 func changeList(text string, list part, want []string) string {
 	old := list.block
 	if len(old) == 0 {
@@ -150,13 +144,12 @@ func changeList(text string, list part, want []string) string {
 	return text
 }
 
-// replacePart writes something else in the place of a word.
 func replacePart(text string, p part, word string) string {
 	return text[:p.start] + word + text[p.end:]
 }
 
-// sameExcept tells whether two lists have the same statements, apart from those
-// that a change is about.
+// sameExcept verifies an edit: apart from what changed picks, a and b must
+// match.
 func sameExcept(a, b []statement, changed func(statement) bool) bool {
 	texts := func(list []statement) (texts []string) {
 		for _, st := range list {

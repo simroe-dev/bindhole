@@ -5,7 +5,6 @@ import (
 	"net/http"
 )
 
-// listDeletedZones names the zones that are gone, but can be restored.
 func (s *server) listDeletedZones(w http.ResponseWriter, r *http.Request) {
 	names, err := s.zones.Deleted()
 	if err != nil {

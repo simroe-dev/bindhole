@@ -1,7 +1,5 @@
 #!/usr/bin/env bats
-# Tests install.sh: what it makes of other systems, the way from a server without BIND to
-# one with bindhole, an upgrade, and what happens if something is wrong. Each test goes on
-# with the server as the one before has left it.
+# Tests install.sh. Each test goes on with the server as the one before has left it.
 
 # shellcheck source=test/installer/helpers.bash
 source "${BATS_TEST_DIRNAME}/helpers.bash"
@@ -10,7 +8,7 @@ setup_file() { copy_release; }
 
 install() { bash "${release}/installer/install.sh" "$@"; }
 
-# detect LINE...: prints what the installer finds out with these lines in /etc/os-release.
+# detect LINE...: what install.sh detects with these lines as /etc/os-release.
 detect() {
     printf '%s\n' "$@" >/tmp/os-release
     bash -c 'source "$1"
@@ -123,7 +121,7 @@ detect() {
     has "type: primary"
 }
 
-# everything prints all files that an upgrade must not change.
+# everything: all files that an upgrade must not change.
 everything() {
     local named_conf zone_dir
     named_conf="$(bindholed --get bind.named_conf)"
@@ -135,7 +133,7 @@ everything() {
     local before pid
     sed -i 's/^listen = .*/listen = "127.0.0.1:8088"/' /etc/bindhole/bindhole.conf
     before="$(everything)"
-    echo >>"${release}/bin/bindholed" # makes it another file
+    echo >>"${release}/bin/bindholed" # so that cmp tells the new one apart
 
     check 0 on_terminal "bash ${release}/installer/install.sh" "Go on?" "yes"
     has "This replaces bindhole" "Kept /etc/bindhole/bindhole.conf" "already includes" \
@@ -151,7 +149,7 @@ everything() {
 @test "It shows why bindholed does not start" {
     local config=/etc/bindhole/bindhole.conf
     save "${config}"
-    sed -i 's/^listen = .*/listen = "127.0.0.1:53"/' "${config}" # here is BIND
+    sed -i 's/^listen = .*/listen = "127.0.0.1:53"/' "${config}" # BIND has that port
     check 1 install --yes
     has "listen tcp4 127.0.0.1:53: bind: address already in use" "bindholed does not start"
     has_no "systemd"
@@ -176,7 +174,7 @@ everything() {
     has "nonsense" "named.conf is unchanged"
     cmp "${named_conf}" /tmp/with-mistake
 
-    rm "$(bindholed --get bind.zone_conf)" # an empty one that is already there for the next time
+    rm "$(bindholed --get bind.zone_conf)" # the failed run has created it, without any zones
     restore "${named_conf}"
     restore "${config}"
     check 0 install --yes

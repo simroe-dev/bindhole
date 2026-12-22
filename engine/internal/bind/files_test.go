@@ -62,8 +62,7 @@ func TestLockFails(t *testing.T) {
 	}
 }
 
-// named is another user, and must be able to read the new file just like the old
-// one. But nobody else must.
+// named is another user: it must still read the new file, and nobody new may.
 func TestReplaceKeepsAccess(t *testing.T) {
 	const uid, gid = 1, 2
 	for _, tc := range []struct {

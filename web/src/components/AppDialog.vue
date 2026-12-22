@@ -3,8 +3,8 @@ import { onBeforeUnmount, onMounted, useId, useTemplateRef } from "vue";
 import { useTask } from "../lib/task";
 import AlertBox from "./AlertBox.vue";
 
-// A dialog with a form. It is open as long as it exists, so the parent needs a
-// v-if. If the action fails, the dialog stays open and says why.
+// Open as long as it exists, so the parent needs a v-if. A failed action keeps
+// it open, to say why.
 const props = defineProps<{
   title: string;
   button: string;
@@ -24,9 +24,9 @@ const { busy, error, run } = useTask(async () => {
   emit("close");
 });
 
-// Escape closes the dialog, too. If the action still runs, open it again: it goes
-// on anyway, and its error would get lost. The cancel event is not enough for that,
-// as browsers ignore what a page says when someone presses Escape twice.
+// Escape closes it even while the action runs, and its error would get lost, so
+// open it again. Preventing the cancel event is not enough: browsers ignore that
+// when Escape is pressed twice.
 function closed(): void {
   if (busy.value) dialog.value?.showModal();
   else emit("close");

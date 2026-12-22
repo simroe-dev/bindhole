@@ -104,7 +104,6 @@ const selectedOnPage = computed(
   () => onPage.value.filter((id) => selected.value.has(id)).length,
 );
 
-/** Selects the records, or none of them if all are selected already. */
 function toggle(ids: string[]): void {
   const all = ids.every((id) => selected.value.has(id));
   for (const id of ids) {
@@ -123,7 +122,7 @@ const editing = ref<DnsRecord | null>(); // null for a new record
 const removing = ref<DnsRecord>();
 const changed = ref(""); // the ID of the last record that was added or changed
 
-/** Runs a change of this zone, and then loads what it may have an effect on. */
+/** All changes of this zone go through here, so that nothing stays stale. */
 async function change<T>(request: Promise<T>): Promise<T> {
   let answer: T;
   try {

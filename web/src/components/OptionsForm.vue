@@ -24,8 +24,7 @@ const names = Object.keys(labels) as (keyof NamedOptions)[];
 const store = useConfigStore();
 const notices = useNoticesStore();
 
-// The form changes a copy of the options. null means that an option is not set, so
-// that BIND uses its default.
+// The form edits a copy. null is an unset option, for which BIND has a default.
 const saved = computed<NamedOptions>(() => ({
   "listen-on": null,
   "listen-on-v6": null,

@@ -78,8 +78,8 @@ func (c *NamedConf) Options(ctx context.Context) (*Options, error) {
 	return o, nil
 }
 
-// SetOptions changes the options that are in the map, or removes them if their
-// value is null. It returns a line about each change.
+// SetOptions changes the options in values, removes those that are null, and
+// describes each change.
 func (c *NamedConf) SetOptions(ctx context.Context, values map[string]json.RawMessage) ([]string, error) {
 	unlock, err := c.StateDir.lock(ctx)
 	if err != nil {
@@ -106,7 +106,6 @@ func (c *NamedConf) SetOptions(ctx context.Context, values map[string]json.RawMe
 	return changes, ch.commit()
 }
 
-// options returns the file with the options statement, and the block of that.
 func (c *confFile) options() (*confFile, part, error) {
 	for _, f := range c.all() {
 		if block, ok := optionsBlock(f.statements); ok {
@@ -127,10 +126,8 @@ func optionsBlock(list []statement) (part, bool) {
 
 func isOptions(st statement) bool { return st.keyword() == "options" }
 
-// readOptions sorts the options into those that bindhole can edit and the others.
-// Those are there more than once, in a form that bindhole does not know, or in a
-// file that is included inside of the block. With an include there that bindhole
-// cannot follow, they can also be set out of its sight.
+// readOptions makes an option read-only if it is set twice, in an unknown form,
+// in an included file, or maybe in an include that bindhole cannot follow.
 func (c *confFile) readOptions(block part) *Options {
 	o := &Options{File: c.path, Values: map[string]any{}, ReadOnly: map[string]string{}, Warnings: []string{}}
 	list := block.block
@@ -159,7 +156,7 @@ func (c *confFile) readOptions(block part) *Options {
 			editable = editable && ok && found == nil && i < len(block.block)
 			found = append(found, st.String()+";")
 		}
-		// What bindhole cannot see can set an option, and listen-on more than once.
+		// An unseen include may set the option, or add another listen-on.
 		if unseen != nil && (found == nil || opt.kind == listenKind) {
 			editable = false
 			found = append(found, unseen...)
@@ -173,7 +170,6 @@ func (c *confFile) readOptions(block part) *Options {
 	return o
 }
 
-// changeOptions returns a new text for the file, and a line about each change.
 func (c *confFile) changeOptions(block part, values map[string]json.RawMessage) (next string, changes []string, err error) {
 	var names []string
 	for _, opt := range knownOptions {
@@ -216,15 +212,15 @@ func (c *confFile) changeOptions(block part, values map[string]json.RawMessage) 
 		}
 	}
 
-	// All this cuts and pastes text. Make sure that it did what it should.
+	// Verify the result of all this cutting and pasting.
 	if !c.differsIn(next, want) {
 		return "", nil, refuse(ConfigUnsupported, "The way %s is written, bindhole cannot make this change. Make it by hand.", c.path)
 	}
 	return next, changes, nil
 }
 
-// differsIn tells whether a text has these values for the options, and all other
-// statements of the file.
+// differsIn reports whether text is the file with these option values, and
+// nothing else changed.
 func (c *confFile) differsIn(text string, values map[string]any) bool {
 	list, err := parseConf(text)
 	if err != nil {
@@ -245,8 +241,7 @@ func (c *confFile) differsIn(text string, values map[string]any) bool {
 	return true
 }
 
-// read returns the value of an option, or false if its statement has a form that
-// bindhole does not know.
+// read fails for a form that bindhole does not know.
 func (opt option) read(st statement) (value any, ok bool) {
 	if !utf8.ValidString(st.String()) { // JSON could not show it
 		return nil, false
@@ -278,7 +273,7 @@ func (opt option) read(st statement) (value any, ok bool) {
 		switch text := p.value(); {
 		case strings.EqualFold(p.text, "none"):
 			return "none", true
-		case strings.EqualFold(text, "none"): // just a text, so keep the quotes to tell it apart
+		case strings.EqualFold(text, "none"): // a quoted "none" is a text: the quotes tell it apart
 			return p.text, true
 		default:
 			return text, strings.HasPrefix(p.text, `"`)
@@ -294,8 +289,7 @@ func (opt option) read(st statement) (value any, ok bool) {
 	return list, p.block != nil
 }
 
-// parse reads a new value. It accepts all that the old one has: BIND did so, too,
-// even if it is unusual.
+// parse accepts whatever old has, as BIND accepted it, however unusual.
 func (opt option) parse(raw json.RawMessage, old any) (any, error) {
 	if string(raw) == "null" {
 		return nil, nil
@@ -341,8 +335,7 @@ func (opt option) parse(raw json.RawMessage, old any) (any, error) {
 	}
 }
 
-// checkList checks the elements of an address list that the old one does not
-// have, and writes them in the usual form.
+// checkList checks the elements that are new, and puts them in the usual form.
 func (opt option) checkList(list, old []string) error {
 	if len(list) == 0 && (list == nil || old == nil || len(old) > 0) {
 		return errors.New(`the list is empty. If you mean no address at all, use ["none"]`)
@@ -362,8 +355,8 @@ func (opt option) checkList(list, old []string) error {
 
 var aclName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_.-]*$`)
 
-// checkAddress accepts an address, a network, or the name of an ACL, and a ! in
-// front of them. Whether there is such an ACL is up to named-checkconf.
+// checkAddress takes an address, network or ACL name, maybe negated with !.
+// named-checkconf checks that the ACL exists.
 func (opt option) checkAddress(element string) (string, error) {
 	rest := strings.TrimPrefix(element, "!")
 	if aclName.MatchString(rest) {
@@ -388,8 +381,6 @@ func (opt option) checkAddress(element string) (string, error) {
 	return strings.TrimSuffix(element, rest) + checked, nil
 }
 
-// write returns a value as it has to be in named.conf, behind the name of the
-// option.
 func (opt option) write(value any) string {
 	switch v := value.(type) {
 	case Listen:
@@ -415,8 +406,6 @@ func (opt option) write(value any) string {
 
 func writeList(list []string) string { return "{ " + strings.Join(list, "; ") + "; }" }
 
-// set changes, adds or removes an option in the text of a file that has an options
-// statement. It fails if the text is not a configuration that bindhole can read.
 func (opt option) set(text string, value any) (string, error) {
 	list, err := parseConf(text)
 	if err != nil {

@@ -6,8 +6,6 @@ import (
 	"bindhole/engine/internal/bind"
 )
 
-// listRecords returns the records of a zone, or only those with the name and
-// the type in the query.
 func (s *server) listRecords(w http.ResponseWriter, r *http.Request) {
 	z, err := s.zones.Get(r.PathValue("zone"))
 	if err != nil {
@@ -33,8 +31,7 @@ func (s *server) createRecord(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// replaceRecord changes a record. Its ID depends on the content, so the answer
-// has a new one.
+// replaceRecord answers with a new ID, as the ID depends on the content.
 func (s *server) replaceRecord(w http.ResponseWriter, r *http.Request) {
 	var body, rec bind.Record
 	if !readJSON(w, r, &body) {
@@ -53,8 +50,8 @@ func (s *server) replaceRecord(w http.ResponseWriter, r *http.Request) {
 // Room for the largest batch, of 1000 records, also with long texts.
 const maxBatchSize = 1 << 20
 
-// changeRecords makes all changes of a batch, or none. It answers with the
-// records that were added or changed.
+// changeRecords makes all changes of a batch in one change of the zone, or
+// none.
 func (s *server) changeRecords(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Changes []bind.Change `json:"changes"`

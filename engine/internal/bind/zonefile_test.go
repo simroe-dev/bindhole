@@ -61,7 +61,6 @@ func read(t *testing.T, path string) string {
 	return string(data)
 }
 
-// files returns the names of the files in a directory.
 func files(t *testing.T, dir string) []string {
 	t.Helper()
 	entries, err := os.ReadDir(dir)
@@ -576,7 +575,7 @@ func TestNextSerial(t *testing.T) {
 	}
 }
 
-// Only a journal that is not there is no journal.
+// Only "not found" means that there is no journal.
 func TestCheckJournalFails(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "file")
 	writeFile(t, file, "")

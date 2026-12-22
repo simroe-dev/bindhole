@@ -8,8 +8,7 @@ import (
 
 const maxBatch = 1000 // records in one batch, as in Route 53
 
-// Change is one change of a batch. Its action says which of the other fields it
-// has.
+// Change is one change of a batch; its action says which fields it has.
 type Change struct {
 	Action  string   `json:"action"`  // create, replace, delete or upsert
 	ID      string   `json:"id"`      // of the record to replace or delete
@@ -42,7 +41,7 @@ type step struct {
 	records []record // what a create, a replace or an upsert puts there
 }
 
-// about returns the records of a step: the one from before, and the new ones.
+// about returns the records that a step is about, old and new.
 func (s step) about() []record {
 	if s.old.Type == "" {
 		return s.records
@@ -58,7 +57,6 @@ type touch struct {
 	was    string // the content before, or "" for a new record
 }
 
-// batch is the state of a batch in the making.
 type batch struct {
 	z       Zone // a copy, so that the zone stays as it is if the batch fails
 	steps   []step
@@ -69,9 +67,8 @@ type batch struct {
 	deleted []Effect
 }
 
-// Apply makes all changes of a batch, or none. An ID in a change means the record
-// as it was before the batch. Otherwise each change sees what the ones before it
-// have done. It returns what the batch did.
+// Apply makes all changes or none. An ID means the record as it was before the
+// batch; otherwise each change sees those before it.
 func (z *Zone) Apply(changes []Change) ([]Effect, error) {
 	if err := checkSize(changes); err != nil {
 		return nil, err
@@ -101,7 +98,6 @@ func checkSize(changes []Change) error {
 	return nil
 }
 
-// newBatch returns a batch on a copy of the zone, with a key for each record.
 func (z *Zone) newBatch() *batch {
 	b := &batch{z: *z, taken: map[int]int{}, lastKey: len(z.records)}
 	b.z.records = slices.Clone(z.records)
@@ -111,7 +107,6 @@ func (z *Zone) newBatch() *batch {
 	return b
 }
 
-// prepare checks every change against the zone as it was.
 func (b *batch) prepare(changes []Change) error {
 	for i, c := range changes {
 		s, err := b.stepFor(i, c)
@@ -123,7 +118,6 @@ func (b *batch) prepare(changes []Change) error {
 	return b.checkUpserts()
 }
 
-// stepFor checks the change with the index i.
 func (b *batch) stepFor(i int, c Change) (step, error) {
 	if err := checkFields(c); err != nil {
 		return step{}, err
@@ -150,7 +144,6 @@ func (b *batch) stepFor(i int, c Change) (step, error) {
 	return s, nil
 }
 
-// checkFields refuses a change that does not have the fields of its action.
 func checkFields(c Change) error {
 	a, ok := actions[c.Action]
 	if !ok {
@@ -162,7 +155,7 @@ func checkFields(c Change) error {
 	return nil
 }
 
-// take returns the record with an ID, for the only change that may be about it.
+// take claims a record, as only one change may be about it.
 func (b *batch) take(i int, id string) (record, error) {
 	at, err := b.z.find(id)
 	if err != nil {
@@ -176,15 +169,15 @@ func (b *batch) take(i int, id string) (record, error) {
 	return old, nil
 }
 
-// nameType is a name and type, in the form that tells them apart.
+// nameType keys records by name, in lower case, and type.
 type nameType struct{ name, rrtype string }
 
 func nameTypeOf(rec record) nameType {
 	return nameType{name: strings.ToLower(rec.name), rrtype: rec.Type}
 }
 
-// checkUpserts refuses upserts that do not state a whole set of records, and
-// other changes that are about the records which an upsert states.
+// checkUpserts makes sure that each upsert states a whole set, which no other
+// change touches.
 func (b *batch) checkUpserts() error {
 	upserts := map[nameType]int{}
 	for i, s := range b.steps {
@@ -208,7 +201,6 @@ func (b *batch) checkUpserts() error {
 	return nil
 }
 
-// checkSet refuses records that cannot be all of one name and type.
 func checkSet(records []record) error {
 	seen := map[string]bool{}
 	for _, rec := range records {
@@ -226,7 +218,6 @@ func checkSet(records []record) error {
 	return nil
 }
 
-// run makes every change, and then looks for records that are now twice.
 func (b *batch) run() error {
 	for i, s := range b.steps {
 		b.now = i
@@ -237,7 +228,6 @@ func (b *batch) run() error {
 	return b.checkTwice()
 }
 
-// do makes one change.
 func (b *batch) do(s step) error {
 	switch s.action {
 	case "create":
@@ -250,7 +240,6 @@ func (b *batch) do(s step) error {
 	return b.upsert(s.records)
 }
 
-// at returns the index of the record with a key.
 func (b *batch) at(key int) int {
 	return slices.IndexFunc(b.z.records, func(rec record) bool { return rec.key == key })
 }
@@ -265,7 +254,6 @@ func (b *batch) create(rec record) error {
 	return nil
 }
 
-// replace puts rec in place of the record with the index i.
 func (b *batch) replace(i int, rec record) error {
 	old := b.z.records[i]
 	if err := b.z.put(i, rec); err != nil {
@@ -280,7 +268,6 @@ func (b *batch) replace(i int, rec record) error {
 	return nil
 }
 
-// remove deletes the record with a key.
 func (b *batch) remove(key int) error {
 	i := b.at(key)
 	old := b.z.records[i].Record
@@ -291,8 +278,8 @@ func (b *batch) remove(key int) error {
 	return nil
 }
 
-// upsert makes records the only ones of their name and type. Where it can, it
-// keeps the lines of the old ones, with their comments.
+// upsert replaces all records of a name and type, reusing their lines so that
+// comments survive.
 func (b *batch) upsert(records []record) error {
 	var old []record
 	for _, rec := range b.z.records {
@@ -328,8 +315,7 @@ func (b *batch) upsert(records []record) error {
 	return nil
 }
 
-// pair gives each record a partner among the old ones: first one that says the
-// same, and else one that is left. It returns their indices, or -1 for none.
+// pair matches records to old ones, equal ones first, and returns -1 for none.
 func pair(records, old []record) []int {
 	partners := make([]int, len(records))
 	used := make([]bool, len(old))
@@ -354,8 +340,8 @@ func pair(records, old []record) []int {
 	return partners
 }
 
-// checkTwice refuses the batch if a record that got new content is twice in the
-// zone. It looks only now, so that the order of the changes does not matter.
+// checkTwice runs after all changes, so their order does not matter: no record
+// with new content may be in the zone twice.
 func (b *batch) checkTwice() error {
 	count := map[string]int{}
 	for _, rec := range b.z.records {
@@ -370,8 +356,6 @@ func (b *batch) checkTwice() error {
 	return nil
 }
 
-// effects returns what the batch deleted, and then what it added and changed,
-// as it is now.
 func (b *batch) effects() []Effect {
 	done := map[int]string{}
 	for _, t := range b.touched {
@@ -386,7 +370,7 @@ func (b *batch) effects() []Effect {
 	return effects
 }
 
-// numbered says in an error which change it is about.
+// numbered tells the user which change an error is about.
 func numbered(i int, err error) error {
 	refused, ok := errors.AsType[*Error](err)
 	if !ok {

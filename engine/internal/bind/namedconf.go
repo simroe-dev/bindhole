@@ -11,9 +11,8 @@ import (
 	"strings"
 )
 
-// NamedConf is the configuration of named, which can consist of several files.
-// bindhole edits the options statement, wherever it is, and has a file of its
-// own for the zone statements.
+// NamedConf is named's configuration, of one or more files. bindhole edits the
+// options statement wherever it is, and keeps zone statements in its own file.
 type NamedConf struct {
 	Path      string // named.conf itself
 	ZoneConf  string // bindhole's own file, which named.conf has to include
@@ -29,8 +28,8 @@ func (c *NamedConf) Check(ctx context.Context) error {
 	return err
 }
 
-// CheckStart returns an *Error if named might not come back after a restart. On
-// Fedora, one zone that does not load is enough for that.
+// CheckStart loads the zones too: on Fedora, one that fails keeps named from
+// starting.
 func (c *NamedConf) CheckStart(ctx context.Context) error {
 	_, err := c.Checkconf.Check(ctx, sameNames, "-z", c.Path)
 	return err
@@ -49,7 +48,8 @@ type include struct {
 	err  error     // why it cannot
 }
 
-// loadConf reads a file of the configuration. The outer files lead to it.
+// loadConf reads a config file; outer are the files that lead to it, to catch
+// include loops.
 func loadConf(path string, outer ...string) (*confFile, error) {
 	f, err := readFile(path)
 	if err != nil {
@@ -67,7 +67,6 @@ func loadConf(path string, outer ...string) (*confFile, error) {
 	return c, nil
 }
 
-// follow reads the files that the statements include, at any depth.
 func (c *confFile) follow(list []statement, outer []string) {
 	for _, st := range list {
 		for _, p := range st.parts {
@@ -77,8 +76,8 @@ func (c *confFile) follow(list []statement, outer []string) {
 			continue
 		}
 		inc := include{path: st.parts[1]}
-		// Other paths start at a directory that can change in the middle of a
-		// file, and a pattern can stand for any number of files.
+		// Relative paths depend on a directory that can change mid-file, and a
+		// pattern can match any number of files.
 		if path := inc.path.value(); filepath.IsAbs(path) && !strings.ContainsAny(path, `*?[\`) {
 			inc.file, inc.err = loadConf(path, outer...)
 		} else {
@@ -88,8 +87,6 @@ func (c *confFile) follow(list []statement, outer []string) {
 	}
 }
 
-// contents returns the statements that an include brings in, and the includes at
-// any depth that bindhole cannot follow.
 func (inc include) contents() (list []statement, unseen []include) {
 	if inc.file == nil {
 		return nil, []include{inc}
@@ -103,7 +100,6 @@ func (inc include) contents() (list []statement, unseen []include) {
 	return list, unseen
 }
 
-// all returns the file and everything that it includes.
 func (c *confFile) all() []*confFile {
 	files := []*confFile{c}
 	for _, inc := range c.includes {
@@ -114,8 +110,6 @@ func (c *confFile) all() []*confFile {
 	return files
 }
 
-// find returns the file with a path, or nil if it is not a part of the
-// configuration.
 func (c *confFile) find(path string) *confFile {
 	for _, f := range c.all() {
 		if f.path == path {
@@ -125,8 +119,8 @@ func (c *confFile) find(path string) *confFile {
 	return nil
 }
 
-// without returns the text of the file without some of its statements. It returns
-// false if that does not work because of how the file is written.
+// without returns false if removing them would change more, given how the file
+// is written.
 func (c *confFile) without(unwanted func(statement) bool) (text string, ok bool) {
 	text = c.text
 	for _, st := range slices.Backward(c.statements) {
@@ -138,8 +132,7 @@ func (c *confFile) without(unwanted func(statement) bool) (text string, ok bool)
 	return text, err == nil && sameExcept(c.statements, list, unwanted)
 }
 
-// missing returns the error for something that is not in the configuration. It
-// also says what bindhole could not read, as it might be there.
+// missing also names what bindhole could not read, as the thing might be there.
 func (c *confFile) missing(message string) error {
 	var reasons []string
 	for _, f := range c.all() {
@@ -165,8 +158,8 @@ type confChange struct {
 	zones    []string // the output of named-checkconf -l
 }
 
-// prepare checks the configuration with a new text for one of its files. The
-// caller has to commit or discard the change.
+// prepare checks a new text for a file of the configuration. The caller commits
+// or discards it.
 func (c *NamedConf) prepare(ctx context.Context, root *confFile, old file, text string) (*confChange, error) {
 	tmp, err := writeTemp(filepath.Dir(old.path), text)
 	if err != nil {
@@ -180,7 +173,6 @@ func (c *NamedConf) prepare(ctx context.Context, root *confFile, old file, text 
 	return ch, nil
 }
 
-// commit puts the new text into place.
 func (ch *confChange) commit() error {
 	if ch.text == ch.old.text {
 		return nil
@@ -188,10 +180,10 @@ func (ch *confChange) commit() error {
 	return ch.stateDir.replace(filepath.Base(ch.old.path), ch.old, ch.tmp)
 }
 
-// discard does nothing after a commit.
+// discard is safe after commit, so it can be deferred.
 func (ch *confChange) discard() { os.Remove(ch.tmp) }
 
-// checkWith checks the configuration as if the target had the content of tmp.
+// checkWith validates tmp as the content of target before anything is replaced.
 func (c *NamedConf) checkWith(ctx context.Context, root *confFile, target, tmp string) (zones []string, err error) {
 	// Only for root, as there can be keys in named.conf.
 	dir, err := os.MkdirTemp(c.StateDir.Dir, "check-*")
@@ -207,9 +199,8 @@ func (c *NamedConf) checkWith(ctx context.Context, root *confFile, target, tmp s
 	return c.Checkconf.Check(ctx, strings.NewReplacer(names...), "-l", path)
 }
 
-// stage returns the path of a file for a check with tmp in the place of the
-// target. A file that leads to the target becomes a copy in dir, in which the
-// include statement has another path. The names get the path of the copy and the
+// stage returns the file to check: copies in dir of the files that lead to
+// target, with includes that point at tmp. names gets each copy's path and its
 // real one.
 func (c *confFile) stage(dir, target, tmp string, names *[]string) (string, error) {
 	if c.path == target {
@@ -236,8 +227,8 @@ func (c *confFile) stage(dir, target, tmp string, names *[]string) (string, erro
 	return path, os.WriteFile(path, []byte(text), 0o600)
 }
 
-// load returns the whole configuration and bindhole's own file, which does not have
-// to be a part of it yet.
+// load returns the configuration and bindhole's file, which it may not include
+// yet.
 func (c *NamedConf) load(ctx context.Context) (root, own *confFile, err error) {
 	own, err = loadConf(c.ZoneConf)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -254,7 +245,8 @@ func (c *NamedConf) load(ctx context.Context) (root, own *confFile, err error) {
 	return root, own, err
 }
 
-// zoneConf returns the whole configuration, and bindhole's own file in it.
+// zoneConf is load, but fails unless the configuration includes bindhole's
+// file.
 func (c *NamedConf) zoneConf(ctx context.Context) (root, own *confFile, err error) {
 	root, own, err = c.load(ctx)
 	if err != nil {
@@ -279,9 +271,8 @@ func (c *NamedConf) createZoneConf(ctx context.Context) error {
 	return create(tmp, c.ZoneConf)
 }
 
-// AddInclude makes named.conf include bindhole's own file. The statement goes to the
-// end of the given file, which is named.conf or a part of it. AddInclude returns
-// false if there is such a statement already.
+// AddInclude appends the include of bindhole's file to path, named.conf or a
+// part of it. It returns false if the configuration has it already.
 func (c *NamedConf) AddInclude(ctx context.Context, path string) (added bool, err error) {
 	unlock, err := c.StateDir.lock(ctx)
 	if err != nil {
@@ -316,9 +307,8 @@ func (c *NamedConf) AddInclude(ctx context.Context, path string) (added bool, er
 	return true, ch.commit()
 }
 
-// RemoveInclude takes back what AddInclude does. It returns the path of the file that
-// had the statement, or nothing if there is none. As named does not see the zones in
-// bindhole's own file any more after that, there must not be any.
+// RemoveInclude undoes AddInclude, and returns the file that had the statement,
+// or "". bindhole's file must be empty, as named would lose its zones.
 func (c *NamedConf) RemoveInclude(ctx context.Context) (path string, err error) {
 	unlock, err := c.StateDir.lock(ctx)
 	if err != nil {
@@ -349,7 +339,7 @@ func (c *NamedConf) RemoveInclude(ctx context.Context) (path string, err error) 
 	text, ok := f.without(func(st statement) bool {
 		return st.keyword() == "include" && len(st.parts) == 2 && st.parts[1].text == name
 	})
-	if !ok || count > 1 || text == f.text { // it is the same if the statement is inside of a view
+	if !ok || count > 1 || text == f.text { // unchanged if the include is inside a view
 		return "", refuse(ConfigUnsupported, "The way %s includes %s, bindhole cannot change that. Do it by hand.", f.path, c.ZoneConf)
 	}
 	ch, err := c.prepare(ctx, root, f.file, text)
@@ -360,8 +350,8 @@ func (c *NamedConf) RemoveInclude(ctx context.Context) (path string, err error) 
 	return f.path, ch.commit()
 }
 
-// addZone prepares the statement for a new zone. There can be one already if the
-// zone file was lost.
+// addZone tolerates a statement that exists already, left over from a lost zone
+// file.
 func (c *NamedConf) addZone(ctx context.Context, zone, file string) (*confChange, error) {
 	root, own, err := c.zoneConf(ctx)
 	if err != nil {
@@ -377,7 +367,6 @@ func (c *NamedConf) addZone(ctx context.Context, zone, file string) (*confChange
 	return c.prepare(ctx, root, own.file, text)
 }
 
-// removeZone prepares the removal of the statement for a zone.
 func (c *NamedConf) removeZone(ctx context.Context, zone string) (*confChange, error) {
 	root, own, err := c.zoneConf(ctx)
 	if err != nil {
@@ -426,7 +415,6 @@ func zoneStatement(zone, file, before, end string) string {
 	return fmt.Sprintf(`zone "%s" {%stype primary;%sfile "%s";%s};`, zone, before, before, file, end)
 }
 
-// zone returns the name of the zone that a statement is for, or nothing.
 func (st statement) zone() string {
 	if st.keyword() != "zone" || len(st.parts) < 2 {
 		return ""
@@ -436,7 +424,6 @@ func (st statement) zone() string {
 
 func zoneKey(name string) string { return strings.ToLower(strings.TrimSuffix(name, ".")) }
 
-// zoneFile returns the path in a zone statement.
 func (st statement) zoneFile() string {
 	for _, inner := range st.parts[len(st.parts)-1].block {
 		if inner.keyword() == "file" && len(inner.parts) == 2 {

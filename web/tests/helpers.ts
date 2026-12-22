@@ -1,5 +1,4 @@
-// Runs the whole UI with a bindholed that only exists in the test, and finds
-// things on the page by what a user sees.
+// Runs the whole UI against a fake bindholed; finds things by what users see.
 import { createPinia } from "pinia";
 import { afterEach, expect, vi } from "vitest";
 import { createApp, type App } from "vue";
@@ -42,9 +41,9 @@ export const info: Info = {
 let unexpected: string[] = [];
 
 /**
- * Replaces fetch. An answer is JSON, a Refusal, undefined for "204 No Content", or
- * a function that gets what was sent and returns one of these. The answers can be
- * changed later. It returns them, and a list of all requests that change something.
+ * Replaces fetch. An answer is JSON, a Refusal, undefined for "204 No Content",
+ * or a function of the sent body that returns one. Returns the answers, which
+ * tests may change, and the requests that change something.
  */
 export function serve(more: Record<string, unknown> = {}) {
   const answers: Record<string, unknown> = {
@@ -105,7 +104,7 @@ export async function settle(): Promise<void> {
   for (let i = 0; i < 3; i++) await new Promise((done) => setTimeout(done));
 }
 
-/** The text of an element, with a space between the texts of its parts. */
+/** Unlike textContent, keeps the texts of the parts of an element apart. */
 function textOf(element: Element): string {
   const parts: string[] = [];
   const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);

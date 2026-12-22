@@ -64,7 +64,7 @@ func (s *server) writeZone(w http.ResponseWriter, r *http.Request, status int, z
 		DefaultTTL uint32   `json:"default_ttl"`
 		SOA        bind.SOA `json:"soa"`
 		Records    int      `json:"records"`
-		Warnings   []string `json:"warnings"` // from named-checkzone
+		Warnings   []string `json:"warnings"`
 	}{z.Name(), s.zones.File(z.Name()), z.DefaultTTL(), z.SOA(), len(z.Records("", "")), warnings})
 }
 
@@ -79,7 +79,6 @@ type soaInput struct {
 	Minimum *uint32 `json:"minimum"`
 }
 
-// apply changes the fields that are in the input, and leaves the others alone.
 func (in soaInput) apply(soa *bind.SOA) {
 	set(&soa.MName, in.MName)
 	set(&soa.RName, in.RName)
@@ -150,8 +149,7 @@ func (s *server) deleteZone(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// changeZone changes the zone in the path of the request. If that fails, it
-// answers the request and returns false.
+// changeZone answers the request itself when it returns false.
 func (s *server) changeZone(w http.ResponseWriter, r *http.Request, change func(*bind.Zone) error) (*bind.Zone, bool) {
 	// Someone who hangs up in the middle of a change wants to have it or not,
 	// but not something in between.

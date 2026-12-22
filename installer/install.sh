@@ -1,8 +1,6 @@
 #!/bin/bash
-# Installs bindhole, and BIND if it is not there yet. It also upgrades bindhole: then it
-# keeps the configuration, the password and the zones.
-#
-# It expects the binary of `make build` in the directory bin next to this one.
+# Installs or upgrades bindhole, and installs BIND if it is missing. An upgrade keeps the
+# configuration, password and zones. Expects the binary of `make build` in ../bin.
 set -euo pipefail
 umask 022
 
@@ -31,8 +29,7 @@ Installs bindhole on this server, or upgrades it. Run it as root.
 TEXT
 }
 
-# detect_system [FILE]: finds out from /etc/os-release how this system packages BIND. It
-# sets the variables that depend on that.
+# detect_system [FILE]: BIND's paths and package differ between distributions.
 detect_system() {
     local ID="" ID_LIKE="" VERSION_ID="" PRETTY_NAME="this system"
     # shellcheck source=/dev/null
@@ -81,8 +78,7 @@ detect_system() {
     fi
 }
 
-# find_missing finds out which packages the system needs. new_bind says whether BIND is
-# among them.
+# new_bind: BIND is new here, so start_services has to start it.
 find_missing() {
     missing=()
     new_bind=""
@@ -111,7 +107,7 @@ install_packages() {
         Fedora) quietly dnf install -y "${missing[@]}" || true ;;
         openSUSE) quietly zypper --non-interactive install --no-recommends "${missing[@]}" || true ;;
     esac
-    # The exit codes do not tell that much. Some of zypper's are only a hint to restart.
+    # The exit codes say little: some of zypper's only hint at a restart.
     for command in named curl jq; do
         command -v "${command}" >/dev/null || die "${command} is still missing. Install it, and then start this again."
     done
@@ -150,8 +146,7 @@ install_config() {
     ok "Created ${config}"
 }
 
-# include_zones makes named.conf include bindhole's file with the zones. bindholed does
-# that, as it knows how to: with a check by named-checkconf, and a backup.
+# bindholed adds the include line, as it checks the result and keeps a backup.
 include_zones() {
     local file output=""
     # The second one is for a named.conf that does not include the first one.
@@ -212,7 +207,6 @@ show_result() {
     info "For more, see: man bindhole"
 }
 
-# describe tells what is going to happen.
 describe() {
     local old
     echo

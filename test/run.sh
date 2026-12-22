@@ -1,6 +1,6 @@
 #!/bin/bash
-# Runs the tests of the installer and of the bindhole command. They install and remove
-# bindhole and BIND for real, so they only run in a container: make test-installer
+# Runs the installer tests. They install and remove BIND and bindhole for real, so they
+# only run in a container: make test-installer
 set -euo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")/installer"

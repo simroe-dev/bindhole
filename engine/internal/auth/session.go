@@ -6,8 +6,8 @@ import (
 	"time"
 )
 
-// MaxSessionAge ends a session even if it is in constant use, for example by a
-// dashboard that stays open in a browser tab.
+// MaxSessionAge ends even a session in constant use, such as by a dashboard
+// left open.
 const MaxSessionAge = 24 * time.Hour
 
 // Session is the login of one browser.
@@ -25,13 +25,13 @@ type Sessions struct {
 	byID    map[string]Session
 }
 
-// NewSessions returns an empty store. A session expires when it has not been
-// used for the given time.
+// NewSessions returns an empty store, whose sessions expire after timeout
+// without use.
 func NewSessions(timeout time.Duration) *Sessions {
 	return &Sessions{timeout: timeout, byID: make(map[string]Session)}
 }
 
-// Start creates a session.
+// Start creates the session of a new login.
 func (s *Sessions) Start() Session {
 	now := time.Now()
 	s.mu.Lock()
@@ -44,8 +44,7 @@ func (s *Sessions) Start() Session {
 	return s.renew(Session{ID: rand.Text(), CSRF: rand.Text(), started: now}, now)
 }
 
-// Use returns the session with the given ID and restarts its timeout. It
-// reports false if there is none or it has expired.
+// Use returns a live session and restarts its idle timeout.
 func (s *Sessions) Use(id string) (Session, bool) {
 	now := time.Now()
 	s.mu.Lock()
@@ -66,14 +65,14 @@ func (s *Sessions) renew(sess Session, now time.Time) Session {
 	return sess
 }
 
-// End removes one session.
+// End logs one browser out.
 func (s *Sessions) End(id string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	delete(s.byID, id)
 }
 
-// EndAll removes every session.
+// EndAll logs every browser out, as after a password change.
 func (s *Sessions) EndAll() {
 	s.mu.Lock()
 	defer s.mu.Unlock()

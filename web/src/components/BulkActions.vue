@@ -6,8 +6,8 @@ import { duration } from "../lib/time";
 import AppDialog from "./AppDialog.vue";
 import FormField from "./FormField.vue";
 
-// What can be done with several records at once. bindholed makes each of these
-// one change of the zone: all of it, or nothing.
+// Actions on several records: bindholed makes each one change of the zone, all
+// of it or nothing.
 const props = defineProps<{
   records: DnsRecord[]; // the selected ones
   defaultTtl: number | undefined;
@@ -54,7 +54,7 @@ function saveTtl(): Promise<unknown> {
 </script>
 
 <template>
-  <!-- It stays at the bottom edge of the window while its card is in view. -->
+  <!-- Sticky, so that it is in reach anywhere in a long list. -->
   <div
     v-if="records.length > 0"
     class="sticky bottom-0 flex flex-wrap items-center gap-2 rounded-b-lg border-t border-edge bg-panel p-3 text-sm"

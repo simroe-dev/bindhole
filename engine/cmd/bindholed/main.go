@@ -1,5 +1,4 @@
-// Command bindholed is the bindhole daemon. It serves the REST API and the web
-// UI, and controls the local BIND server.
+// Command bindholed manages the local BIND server via a REST API and web UI.
 package main
 
 import (
@@ -23,7 +22,7 @@ import (
 	"bindhole/engine/internal/webui"
 )
 
-// version is set at build time with -ldflags "-X main.version=...".
+// version is a var, as the build sets it with -ldflags "-X main.version=...".
 var version = "dev"
 
 func main() {
@@ -68,7 +67,6 @@ func main() {
 	}
 }
 
-// run serves until ctx ends.
 func run(ctx context.Context, configPath string) error {
 	cfg, err := config.Load(configPath)
 	if err != nil {
@@ -113,12 +111,10 @@ func run(ctx context.Context, configPath string) error {
 	return shutDown(ctx, server, stopTimeout)
 }
 
-// A stop waits this long for changes that are running. systemd kills bindholed
-// after 90 seconds.
+// Running changes get this long at a stop. systemd kills bindholed after 90s by
+// default, on Fedora already after 45s.
 const stopTimeout = time.Minute
 
-// shutDown stops the server. It waits for the requests that are running, but not
-// longer than timeout.
 func shutDown(ctx context.Context, server *http.Server, timeout time.Duration) error {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
 	defer cancel()
@@ -128,14 +124,12 @@ func shutDown(ctx context.Context, server *http.Server, timeout time.Duration) e
 	return nil
 }
 
-// named is the BIND server: most commands go through rndc, and a restart through
-// systemd.
+// named combines rndc with systemd, as rndc cannot restart the server.
 type named struct {
 	bind.Rndc
 	bind.Service
 }
 
-// newHandler puts the API and the web UI together.
 func newHandler(cfg config.Config, configPath string) (http.Handler, error) {
 	token, err := auth.LoadToken(cfg.Auth.TokenFile)
 	if err != nil {
@@ -177,9 +171,9 @@ func namedConf(cfg config.Config) *bind.NamedConf {
 	}
 }
 
-// notifyReady tells systemd that the daemon has its port, if systemd has started it.
-// Until then the port is free for every user of the machine, so the bindhole command
-// sends the API token only if systemd says that the daemon is active.
+// notifyReady tells systemd that the port is ours. Before that any local user
+// could listen on it, so the bindhole command sends the token only once the
+// unit is active.
 func notifyReady() error {
 	path := os.Getenv("NOTIFY_SOCKET")
 	if path == "" {
@@ -193,8 +187,8 @@ func notifyReady() error {
 	return errors.Join(err, conn.Close())
 }
 
-// listen opens the port. For 0.0.0.0, net.Listen with "tcp" would also accept
-// IPv6 connections. Someone with a firewall for IPv4 only would not expect that.
+// listen keeps 0.0.0.0 to IPv4: with "tcp" it would take IPv6 too, past a
+// firewall that only covers IPv4.
 func listen(address string) (net.Listener, error) {
 	network := "tcp"
 	if addr, err := netip.ParseAddrPort(address); err == nil && addr.Addr().Is4() {
