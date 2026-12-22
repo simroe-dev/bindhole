@@ -1,5 +1,5 @@
 // Package api is the REST API under /api/. The handlers are in one file per
-// area, like those in FTL's src/api.
+// area.
 package api
 
 import (
@@ -232,8 +232,8 @@ func writeJSON(w http.ResponseWriter, status int, body any) {
 	json.NewEncoder(w).Encode(body) // fails only if the client is gone
 }
 
-// writeError sends an error in the format that FTL uses: a key for programs
-// and a message for people.
+// writeError sends an error with a key for programs and a message for
+// people.
 func writeError(w http.ResponseWriter, status int, key, message string) {
 	if status == http.StatusUnauthorized {
 		w.Header().Set("WWW-Authenticate", "Bearer")

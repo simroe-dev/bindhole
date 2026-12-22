@@ -4,25 +4,18 @@
 > **bindhole is a vibecoded project: its code was written with AI. It is not intended for
 > production use.** Forks and pull requests are welcome.
 
-> A Pi-hole-style companion for managing an **authoritative BIND DNS server**
-> through a web interface — the counterpart to Pi-hole's recursive dnsmasq.
+> Manage an **authoritative BIND DNS server** through a web interface.
 
 **Status: version 1.0.0,** the first release. It has the daemon with its web UI and REST
 API, the installer, the `bindhole` command and the tests. There are no ready-made binaries,
 so you build bindhole yourself.
-The structure deliberately mirrors the Pi-hole suite:
 
-| Directory    | Pi-hole analog   | What lives here                                              |
-|--------------|------------------|--------------------------------------------------------------|
-| `engine/`    | `FTL/`           | `bindholed` — Go daemon: REST API + embedded web UI          |
-| `web/`       | `web/`           | Vue 3 + TypeScript + Vite + Pinia + Tailwind CSS 4 UI        |
-| `installer/` | `pi-hole/`       | bash installer, `bindhole` CLI, systemd unit, manpages       |
-| `test/`      | `pi-hole/test/`  | BATS installer tests + podman end-to-end suite               |
-
-bindhole is an independent project — not affiliated with, derived from, or
-endorsed by Pi-hole. It borrows only the *layout philosophy*: a Go/C engine
-serving an API + UI, a modern web frontend, and a conservative bash installer
-layer with a CLI.
+| Directory    | What lives here                                              |
+|--------------|--------------------------------------------------------------|
+| `engine/`    | `bindholed` — Go daemon: REST API + embedded web UI          |
+| `web/`       | Vue 3 + TypeScript + Vite + Pinia + Tailwind CSS 4 UI        |
+| `installer/` | bash installer, `bindhole` CLI, systemd unit, manpages       |
+| `test/`      | BATS installer tests + podman end-to-end suite               |
 
 ## What it does
 
@@ -470,3 +463,7 @@ bindhole is free software under the [GNU Affero General Public License](LICENSE)
 version 3 of the License, or (at your option) any later version (`AGPL-3.0-or-later`). It
 comes without any warranty. If you change bindhole and let others use it over a network,
 section 13 of the license requires that you offer them your source code.
+
+---
+
+bindhole is an independent project — not affiliated with, derived from, or endorsed by Pi-hole.

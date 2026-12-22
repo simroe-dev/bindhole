@@ -14,8 +14,8 @@ import (
 )
 
 const (
-	// Cookies do not distinguish ports, so a Pi-hole on the same host sees
-	// this one too. The name must differ from its "sid".
+	// Cookies do not distinguish ports, so other web apps on the same host
+	// see this one too. The name must not clash with theirs.
 	cookieName        = "bindhole_session"
 	minPasswordLength = 8
 )
@@ -148,8 +148,8 @@ func setCookie(w http.ResponseWriter, id string, maxAge int) {
 	})
 }
 
-// writeSession describes a session the way FTL does. The zero value stands for
-// not being logged in.
+// writeSession describes a session. The zero value stands for not being
+// logged in.
 func writeSession(w http.ResponseWriter, sess auth.Session) {
 	type session struct {
 		Valid    bool   `json:"valid"`
