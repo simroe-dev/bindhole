@@ -265,6 +265,8 @@ record_id() { api 200 GET "zones/example.test/records?name=$1&type=$2" | jq -r '
 }
 
 @test "BIND does not serve deleted zones" {
+    # run-e2e.sh looks for this address in the backups: only the deletion's has it.
+    api 201 POST zones/example.test/records '{"name": "last", "type": "A", "data": ["10.9.8.99"]}'
     api 204 DELETE zones/example.test
     api 204 DELETE zones/8.9.10.in-addr.arpa
     api 204 POST bind/reconfig

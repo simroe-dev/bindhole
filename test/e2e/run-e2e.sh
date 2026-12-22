@@ -51,9 +51,9 @@ if ! "${container[@]}" run --rm --name "${client}" --network "${network}" -v "${
     exit 1
 fi
 
-# The zone had this address when it was deleted.
+# client.bats added this address right before it deleted the zone.
 echo "==> looking for the backup of the deleted zone"
-if ! on_server grep --recursive --fixed-strings "10.9.8.8" /var/lib/bindhole/backups; then
+if ! on_server grep --recursive --fixed-strings "10.9.8.99" /var/lib/bindhole/backups; then
     echo "There is none."
     exit 1
 fi
