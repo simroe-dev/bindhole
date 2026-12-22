@@ -1,0 +1,45 @@
+# Configuration
+
+`bindholed` reads `/etc/bindhole/bindhole.conf` when it starts. After a change:
+`systemctl restart bindholed`. The file must exist, but every key is optional. These
+are the defaults:
+
+```toml
+listen = "0.0.0.0:8087"             # web UI and REST API; "[::]:8087" adds IPv6
+state_dir = "/var/lib/bindhole"     # has the backups of changed files, and the locks
+keep_versions = 0                   # backups of each file that stay; 0: all
+
+[auth]
+password_hash = ""                  # argon2id; while empty, web login is off
+token_file = "/etc/bindhole/token"  # API token, created on the first start
+session_timeout = "30m"             # for a browser session that is not used
+
+[bind]
+rndc = "/usr/sbin/rndc"
+rndc_key = ""                       # key file for rndc -k; empty: rndc decides
+checkzone = "/usr/bin/named-checkzone"
+checkconf = "/usr/bin/named-checkconf"
+service = "named"                   # the systemd unit for a restart
+named_conf = "/etc/bind/named.conf"
+zone_conf = "/etc/bind/named.conf.bindhole"  # gets a statement for each new zone
+zone_dir = "/etc/bind/zones"        # has a file example.com.zone for example.com
+serial = "date"                     # like 2026121500; or "increment": 1, 2, 3, ...
+statistics_port = 58053             # where named serves statistics, on 127.0.0.1
+```
+
+A misspelled key is an error, so that a typo cannot leave the API open by
+accident.
+
+The paths are those of Debian and Ubuntu. On openSUSE and Fedora, the installer writes
+these into the file:
+
+```toml
+[bind]
+named_conf = "/etc/named.conf"
+zone_conf = "/etc/named.conf.bindhole"
+zone_dir = "/var/lib/named/bindhole"    # on Fedora: /var/named/bindhole
+```
+
+bindhole keeps the `zone` statements in a file of its own, `zone_conf`. `named.conf` has to
+include it. The installer adds this line, on Debian and Ubuntu to
+`/etc/bind/named.conf.local`. If you change `zone_conf`, change the line as well.

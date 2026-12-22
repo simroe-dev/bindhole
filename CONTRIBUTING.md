@@ -24,10 +24,10 @@ license requires that you offer them its source code. This applies to forks as w
 
 For a large change, please open an issue first, so that we can talk about the approach.
 
-Version 1 is limited to zones and records, the history and restore of zones, the options in
-`named.conf`, and control through `rndc`. TSIG, ACLs, views, DNSSEC, query logs and dynamic
-updates are out of scope, so a pull request for one of them may not be merged here. A fork
-is free to add them.
+Version 1 is limited to zones and records with their history, locks and zone files, the
+options in `named.conf`, control through `rndc`, query statistics and the query log. TSIG,
+ACLs, views, DNSSEC and dynamic updates are out of scope, so a pull request for one of them
+may not be merged here. A fork is free to add them.
 
 ## Setup and tests
 
@@ -45,7 +45,8 @@ so please do not add Makefile targets that need toolchains on the host.
 
 Run the ones that concern your change; CI runs all of them. `make test-installer` and
 `make e2e` need podman, and take another distribution as in
-`make e2e TEST_IMAGE=fedora:latest`. `make help` lists every target.
+`make e2e TEST_IMAGE=fedora:latest`. `make help` lists every target, and
+[docs/development.md](docs/development.md) says more.
 
 ## Rules for changes
 

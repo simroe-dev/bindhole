@@ -22,6 +22,7 @@ it safely edits zone files and `named.conf`, validates and applies changes via
 - `installer/` — install.sh/uninstall.sh, `bindhole` CLI, `advanced/Scripts/`, `advanced/Templates/`, bash completion, manpage
 - `test/` — `run.sh` (BATS in distro containers), `installer/` (the tests and the image that they run in), `e2e/` (a server and a client, each in a container)
 - `.github/workflows/ci.yml` — runs the targets of the `Makefile` on GitHub
+- `docs/` — the REST API, features in detail, settings and development; keep it in step with the code
 - `.devcontainer/` — dev container: Go + Node 26 + shellcheck + BATS + bind9utils
 - `dev/` — config for `make dev-engine`; its password is public
 

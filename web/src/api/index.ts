@@ -24,7 +24,7 @@ const recordPath = (zone: string, id: string) =>
 const ofZone = (zone: string) =>
   zone ? `?${new URLSearchParams({ zone })}` : "";
 
-/** The REST API of bindholed, as in README.md. */
+/** The REST API of bindholed, as in docs/api.md and docs/features.md. */
 export const api = {
   getSession,
   login: async (password: string) =>

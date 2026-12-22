@@ -16,7 +16,7 @@ export class Refusal {
   ) {}
 }
 
-/** What was sent: the request as in README.md without /api, and the JSON. */
+/** What was sent: the request as in docs/api.md without /api, and the JSON. */
 export interface Call {
   request: string;
   body?: unknown;

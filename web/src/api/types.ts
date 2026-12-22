@@ -49,7 +49,7 @@ export interface RecordInput {
   data: string[]; // what follows the type in a zone file, word by word
 }
 
-/** One change of a batch, see README.md. The UI needs only these two. */
+/** One change of a batch, see docs/api.md. The UI needs only these two. */
 export type RecordChange =
   | { action: "delete"; id: string }
   | { action: "replace"; id: string; record: RecordInput };

@@ -4,7 +4,7 @@ import { UserError } from "../lib/task";
 export class ApiError extends UserError {
   constructor(
     readonly status: number, // of HTTP, or 0 if there was no answer
-    readonly key: string, // of bindholed, see README.md
+    readonly key: string, // of bindholed, see docs/api.md
     message: string,
   ) {
     super(message);

@@ -1,0 +1,143 @@
+# Features in detail
+
+What these do, in the web UI and in the [REST API](api.md).
+
+## History and backups
+
+Before each change of a zone file or of `named.conf`, the old file goes to
+`/var/lib/bindhole/backups/`. A name has the zone, or the file of `named.conf`, and the
+time in UTC, like `example.com-20261222T142501.123456Z`. Only root can read them.
+
+bindhole keeps all of them. To keep only the newest ones of each file, set
+[`keep_versions`](configuration.md). Apart from that, only `uninstall.sh --purge` deletes them.
+
+The history of a zone is made of its backups. A restore is a change like any other: the
+zone gets a new serial, as secondary servers ignore older data, `named-checkzone` checks
+it, and the file that it replaces goes to the backups. A change that you make by hand is
+not a version of its own. It shows as part of the last change by bindhole before it.
+
+`GET /api/zones/{zone}/history` answers with `deleted` and `versions`, the newest first.
+A version is the zone until a change: its `id`, its `serial`, the time of the change in
+`replaced`, the records that the change `added` and `removed`, whether it changed the
+`settings`, and whether it was the `deletion` of the zone. It has the newest 50 versions.
+If `more` is true, there are older ones: add `?before=` with the `id` of the last one to
+get them.
+
+bindhole cannot restore a backup of `named.conf`. Copy it over the file that it belongs
+to, check it with `named-checkconf`, and run `bindhole reconfig`.
+
+## Locks
+
+A lock keeps the records of one name and type as they are, like record set protection
+in Route 53. It is there against mistakes, not against people: whoever can change a
+zone can also remove its locks.
+
+```console
+$ curl -H "Authorization: Bearer $token" -H "Content-Type: application/json" \
+    -d '{"name": "@", "type": "MX", "comment": "the mail of the company"}' \
+    http://localhost:8087/api/zones/example.com/locks
+```
+
+- A locked name and type does not need to have records. Then nobody can add some, so a
+  name can be kept free.
+- Whatever would change locked records fails with the error `record_locked`: a change,
+  also in a batch, a restore of a version that has them differently, and a change of the
+  default TTL if one of them has no TTL of its own.
+- A zone with locks cannot be deleted. The `SOA` record cannot be locked.
+- The `comment`, one line of up to 256 bytes, is optional. It is in the error message.
+- In the list of records, a locked one has a `lock`. `GET …/locks` answers with
+  `{"locks": [...]}`, also with those of names without records. To unlock, send the
+  `name` and `type` of a lock in a `DELETE` request.
+- Locks are in `locks/` in the `state_dir`, not in the zone file. So a restore does not
+  bring back or remove one, and bindhole cannot stop what you change in a file by hand.
+
+## Zone files
+
+`POST /api/zones` also takes the text of a zone file, as `file` next to the `name`, and
+nothing else:
+
+```console
+$ jq -n --rawfile file example.com.zone '{name: "example.com", $file}' |
+    curl -H "Authorization: Bearer $token" -H "Content-Type: application/json" \
+    -d @- http://localhost:8087/api/zones
+```
+
+bindhole reads the SOA record, the default TTL and the records, checks them like those
+that you add yourself, and writes the zone file anew. So comments and the layout of the
+upload are lost. The new serial is higher than the one in the file, for the sake of
+secondary servers. An import fails, and creates nothing, for a file
+
+- with a directive other than `$ORIGIN` and `$TTL`, such as `$INCLUDE` or `$GENERATE`,
+- with a record that bindhole cannot write, which includes other types than those above,
+- with two TTLs for the same name and type,
+- without an SOA record or an `NS` record for the zone itself,
+- with a name outside the zone,
+- or larger than 1 MiB.
+
+`GET /api/zones/{zone}/file` answers with the zone file as it is on the server.
+
+## Statistics
+
+`PUT /api/statistics` with `{"enabled": true}` lets `named` count queries. bindhole adds
+`zone-statistics yes` to each of its `zone` statements, also of new zones, and a
+`statistics-channels` statement that answers only on the server itself, at
+[`statistics_port`](configuration.md). All of that goes into `zone_conf`, not into `named.conf`, and `false`
+removes it again, with every `zone-statistics yes` in that file. Other values, like
+`full`, stay.
+
+```console
+$ curl -X PUT -H "Authorization: Bearer $token" -H "Content-Type: application/json" \
+    -d '{"enabled": true}' http://localhost:8087/api/statistics
+$ curl -H "Authorization: Bearer $token" http://localhost:8087/api/statistics
+```
+
+```json
+{
+  "enabled": true,
+  "since": "2026-12-22T14:05:12Z",
+  "queries": 1520,
+  "types": {"A": 1210, "AAAA": 310},
+  "responses": {"NOERROR": 1400, "NXDOMAIN": 120},
+  "zones": {"example.com": {"queries": 900, "nxdomain": 12, "types": {"A": 900}}},
+  "history": [{"time": "2026-12-22T15:00:00Z", "queries": 41}]
+}
+```
+
+- The counts are those since `named` started, at `since`.
+- `history` has the queries of each five minutes of the last 24 hours, of all zones, or
+  with `?zone=` of one. bindhole keeps it in memory, so it starts anew when `bindholed`
+  restarts.
+- bindhole counts the zones that it manages. Others show up once you set
+  `zone-statistics` for them.
+- If `named` gives no counts, the answer says why in `error`, and has only `enabled` and
+  `history`.
+- Other programs on the server can read the channel as well. BIND serves XML and JSON
+  there, so Prometheus' `bind_exporter` should work with
+  `--bind.stats-url http://127.0.0.1:58053/`; that is not tested.
+
+## Query log
+
+`PUT /api/querylog` with `{"enabled": true}` sets `querylog yes` in the options of
+`named.conf`, so that the log stays on after a restart, and tells the running `named`
+with `rndc querylog on`. `false` turns it off.
+
+`GET /api/querylog` answers with the newest queries of the last 24 hours, from the
+journal of the system:
+
+```json
+{
+  "enabled": true,
+  "queries": [{"time": "2026-12-22T15:04:05Z", "client": "192.0.2.7",
+               "name": "www.example.com", "type": "A", "flags": "-E(0)K"}]
+}
+```
+
+`?zone=example.com` keeps those for names in that zone, and `?limit=` takes 1 to 1000
+queries; without it, there are 200.
+
+- The log has the address of each client and what it asked for. Treat it like other
+  personal data.
+- Logging every query costs time on a busy server, and journald drops messages of a
+  service that writes very many, by default after some ten thousand in 30 seconds.
+- If a `logging` statement of your own sends the category `queries` elsewhere, like to a
+  file, bindhole shows no queries.

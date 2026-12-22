@@ -235,7 +235,7 @@ func TestDevConfig(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !cfg.Auth.PasswordHash.Matches("bindhole") {
-		t.Error(`the dev password is not "bindhole" any more, as the README says`)
+		t.Error(`the dev password is not "bindhole" any more, as docs/development.md says`)
 	}
 	conf, err := os.ReadFile("../../../dev/named.conf")
 	if want := "\ninclude \"" + cfg.Bind.ZoneConf + "\";\n"; err != nil || !strings.Contains(string(conf), want) {
