@@ -1,6 +1,7 @@
 package bind
 
 import (
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"math"
@@ -53,6 +54,9 @@ const (
 	seconds
 	tag
 	text
+	charString  // a text of at most 255 bytes
+	hexadecimal // a number that a zone file can have in pieces
+	param       // of an SVCB record, like port=443
 )
 
 type field struct {
@@ -60,38 +64,54 @@ type field struct {
 	kind  kind
 }
 
-// fields has the record types that bindhole can edit. A TXT record can have any
-// number of texts.
+// serviceFields are those of SVCB records, and of HTTPS records, which are SVCB
+// records for the web.
+var serviceFields = []field{{"priority", num16}, {"target", host}, {"parameter", param}}
+
+// fields has the record types that bindhole can edit.
 var fields = map[string][]field{
 	"A":     {{"address", ipv4}},
 	"AAAA":  {{"address", ipv6}},
 	"CAA":   {{"flags", num8}, {"tag", tag}, {"value", text}},
 	"CNAME": {{"target", host}},
+	"DS":    {{"key tag", num16}, {"algorithm", num8}, {"digest type", num8}, {"digest", hexadecimal}},
+	"HTTPS": serviceFields,
 	"MX":    {{"preference", num16}, {"mail server", host}},
-	"NS":    {{"name server", host}},
-	"PTR":   {{"target", host}},
+	"NAPTR": {{"order", num16}, {"preference", num16}, {"flags", charString},
+		{"services", charString}, {"regexp", charString}, {"replacement", host}},
+	"NS":  {{"name server", host}},
+	"PTR": {{"target", host}},
 	"SOA": {{"mname", host}, {"rname", mailbox}, {"serial", num32},
 		{"refresh", seconds}, {"retry", seconds}, {"expire", seconds}, {"minimum", seconds}},
-	"SRV": {{"priority", num16}, {"weight", num16}, {"port", num16}, {"target", host}},
+	"SRV":   {{"priority", num16}, {"weight", num16}, {"port", num16}, {"target", host}},
+	"SSHFP": {{"algorithm", num8}, {"fingerprint type", num8}, {"fingerprint", hexadecimal}},
+	"SVCB":  serviceFields,
+	"TLSA": {{"usage", num8}, {"selector", num8}, {"matching type", num8},
+		{"certificate data", hexadecimal}},
 	"TXT": {{"text", text}},
 }
 
-// fieldsOf returns the fields of n words of data, or nil if the type cannot
+// repeats has the types whose last field can come any number of times, with how
+// often it has to.
+var repeats = map[string]int{"HTTPS": 0, "SVCB": 0, "TXT": 1}
+
+// fieldsOf returns the fields of n values of data, or nil if the type cannot
 // have that many.
 func fieldsOf(rrtype string, n int) []field {
 	list := fields[rrtype]
-	if rrtype == "TXT" && n > 0 {
-		return slices.Repeat(list, n)
+	least, ok := repeats[rrtype]
+	switch last := len(list) - 1; {
+	case ok && n >= last+least:
+		return append(slices.Clip(list[:last]), slices.Repeat(list[last:], n-last)...)
+	case !ok && n == len(list):
+		return list
 	}
-	if len(list) != n {
-		return nil
-	}
-	return list
+	return nil
 }
 
 // read turns a word of a zone file into a value.
 func (k kind) read(word, origin string) (string, error) {
-	if k == text {
+	if k == text || k == charString {
 		return unquote(word)
 	}
 	if word[0] == '"' {
@@ -113,9 +133,12 @@ func (k kind) check(input, zone string) (string, error) {
 			return "", fmt.Errorf("write %s.%s. for %s", strings.ReplaceAll(user, ".", `\.`), domain, input)
 		}
 		return checkTarget(input, zone, mailboxForm)
-	case text:
+	case text, charString:
 		if strings.ContainsFunc(input, unicode.IsControl) {
 			return "", errors.New("line ends and other control characters are not possible")
+		}
+		if k == charString && len(input) > 255 {
+			return "", errors.New("it is longer than 255 bytes")
 		}
 		return input, nil
 	}
@@ -127,7 +150,7 @@ func (k kind) write(value, origin string) string {
 	switch k {
 	case host, mailbox:
 		return relative(value, origin)
-	case text:
+	case text, charString:
 		return quote(value)
 	}
 	return value
@@ -157,6 +180,14 @@ func (k kind) parse(value string) (string, error) {
 	case seconds:
 		n, err := parseSeconds(value)
 		return strconv.FormatUint(uint64(n), 10), err
+	case hexadecimal:
+		digits := strings.Join(strings.Fields(value), "")
+		if _, err := hex.DecodeString(digits); err != nil || digits == "" {
+			return "", fmt.Errorf("%q is not an even number of hex digits", value)
+		}
+		return strings.ToUpper(digits), nil
+	case param:
+		return parseParam(value)
 	}
 	bits := map[kind]int{num8: 8, num16: 16, num32: 32}[k]
 	n, err := strconv.ParseUint(value, 10, bits)
@@ -189,6 +220,25 @@ func parseSeconds(word string) (uint32, error) {
 		rest = rest[digits+1:]
 	}
 	return uint32(total), nil
+}
+
+var paramKey = regexp.MustCompile(`^[a-z0-9-]+$`)
+
+// parseParam reads a parameter like alpn=h2,h3. The value can be in quotes, but
+// cannot have anything that would need them.
+func parseParam(input string) (string, error) {
+	key, value, _ := strings.Cut(input, "=")
+	if len(value) > 1 && value[0] == '"' && value[len(value)-1] == '"' {
+		value = value[1 : len(value)-1]
+	}
+	special := func(c rune) bool { return c <= ' ' || c > '~' || strings.ContainsRune(`"();\`, c) }
+	if !paramKey.MatchString(key) || strings.ContainsFunc(value, special) {
+		return "", fmt.Errorf("%q is not a parameter like port=443", input)
+	}
+	if value == "" {
+		return key, nil
+	}
+	return key + "=" + value, nil
 }
 
 // unescape reads the first character of a word. It can have the form \X, or
@@ -418,4 +468,28 @@ func checkTarget(name, zone string, first *regexp.Regexp) (string, error) {
 
 func forgottenDot(name, full string) error {
 	return fmt.Errorf("%s needs a dot at the end, as it would mean %s without one", name, full)
+}
+
+// digestSizes has the bytes of the digests in the records that have one, by the
+// value in front of the digest, which says how it was made.
+var digestSizes = map[string]map[string]int{
+	"DS":    {"1": 20, "2": 32, "4": 48},
+	"SSHFP": {"1": 20, "2": 32},
+	"TLSA":  {"1": 32, "2": 64},
+}
+
+// checkDigest refuses a digest of the wrong length. BIND takes any length in a
+// TLSA record, and says little about it in the others.
+func checkDigest(rec record) error {
+	sizes, ok := digestSizes[rec.Type]
+	if !ok {
+		return nil
+	}
+	list, n := fields[rec.Type], len(rec.Data)
+	size := sizes[rec.Data[n-2]]
+	if size == 0 || len(rec.Data[n-1]) == 2*size {
+		return nil
+	}
+	return refuse(InvalidRecord, "Wrong %s: with %s %s, it has %d hex digits, not %d.",
+		list[n-1].label, list[n-2].label, rec.Data[n-2], 2*size, len(rec.Data[n-1]))
 }

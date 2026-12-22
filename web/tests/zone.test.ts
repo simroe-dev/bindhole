@@ -182,6 +182,63 @@ test("a TXT record keeps every space", async () => {
   expect(changes[0]!.body).toMatchObject({ data: [" one ", '"two"'] });
 });
 
+test("parameters of an HTTPS record are typed into one field", async () => {
+  const data = ["1", ".", "alpn=h2,h3", "port=443"];
+  const { changes } = serveZone(few(), {
+    [`POST ${page}/records`]: record("id4", "@", "HTTPS", ...data),
+  });
+  await open(page);
+  await click("New record");
+  await fill({ Type: "HTTPS", Name: "@" });
+  await fill({ Parameters: "  alpn=h2,h3   port=443 " });
+  await click("Save");
+  expect(changes[0]!.body).toEqual({
+    name: "@",
+    type: "HTTPS",
+    data,
+    ttl: null,
+  });
+});
+
+test("change a record with parameters", async () => {
+  const data = ["1", "dns", "alpn=dot", "port=853"];
+  const { changes } = serveZone(
+    [...few(), record("id4", "_dns", "SVCB", ...data)],
+    { [`PUT ${page}/records/id4`]: record("id5", "_dns", "SVCB", "1", "dns") },
+  );
+  await open(page);
+  await click("Change _dns SVCB");
+  expect(field("Target").value).toBe("dns");
+  expect(field("Parameters").value).toBe("alpn=dot port=853");
+  await fill({ Parameters: "" });
+  await click("Save");
+  expect(changes).toEqual([
+    {
+      request: `PUT ${page}/records/id4`,
+      body: { name: "_dns", type: "SVCB", data: ["1", "dns"], ttl: null },
+    },
+  ]);
+});
+
+test("the strings of a NAPTR record can be empty", async () => {
+  const data = ["100", "10", "", "", "", "_sip._udp"];
+  const { changes } = serveZone(few(), {
+    [`POST ${page}/records`]: record("id4", "@", "NAPTR", ...data),
+  });
+  await open(page);
+  await click("New record");
+  await fill({ Type: "NAPTR", Name: "@", Replacement: "_sip._udp" });
+  expect(field("Flags").required).toBe(false);
+  expect(field("Order").required).toBe(true);
+  await click("Save");
+  expect(changes[0]!.body).toEqual({
+    name: "@",
+    type: "NAPTR",
+    data,
+    ttl: null,
+  });
+});
+
 test("all records with the same name and type have one TTL", async () => {
   serveZone([
     ...few(),
@@ -200,15 +257,15 @@ test("texts from a zone file are never HTML", async () => {
   const script = "<script>alert(1)</script>";
   serveZone([
     record("id1", "<b>x", "TXT", script),
-    { ...record("id2", "host", "SSHFP", "4", "2", "1234"), read_only: true },
+    { ...record("id2", "host", "HINFO", '"PC"', '"none"'), read_only: true },
   ]);
   await open(page);
   expect(rows()).toEqual([
     `<b>x TXT "${script}" default`,
-    "host SSHFP 4 2 1234 default read-only",
+    'host HINFO "PC" "none" default read-only',
   ]);
   expect(document.querySelectorAll("td b, td script")).toHaveLength(0);
-  expect(() => button("Change host SSHFP")).toThrow("there are 0");
+  expect(() => button("Change host HINFO")).toThrow("there are 0");
   await click("Delete <b>x TXT");
   expect(texts("dialog p")).toEqual([`<b>x TXT "${script}"`]);
 });

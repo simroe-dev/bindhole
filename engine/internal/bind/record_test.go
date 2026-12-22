@@ -8,6 +8,8 @@ import (
 // What users can enter, and what the zone gets.
 func TestInput(t *testing.T) {
 	long := strings.Repeat("x", 63)
+	half := strings.Repeat("0123456789abcdef", 2)
+	full := strings.ToUpper(half + half)
 	for _, tc := range []struct{ in, want string }{
 		{"www A 192.0.2.1", "www A 192.0.2.1"},
 		{"@ A 192.0.2.1", "@ A 192.0.2.1"},
@@ -32,6 +34,17 @@ func TestInput(t *testing.T) {
 		{"1 PTR host.example.net.", "1 PTR host.example.net."},
 		{"_sip._tcp SRV 0 65535 5060 sip", "_sip._tcp SRV 0 65535 5060 sip.example.test."},
 		{"@ CAA 128 issuewild ;", "@ CAA 128 issuewild ;"},
+		{"sub DS 12345 13 2 " + half + half, "sub DS 12345 13 2 " + full},
+		{"sub DS 12345 8 9 ab_cd", "sub DS 12345 8 9 ABCD"}, // a type without a known length
+		{"www SSHFP 4 2 " + half + half, "www SSHFP 4 2 " + full},
+		{"_443._tcp TLSA 3 1 1 " + half + "_" + half, "_443._tcp TLSA 3 1 1 " + full},
+		{"_443._tcp TLSA 3 0 0 abcdef", "_443._tcp TLSA 3 0 0 ABCDEF"},
+		{`@ HTTPS 1 . alpn="h2,h3" port=443`, "@ HTTPS 1 . alpn=h2,h3 port=443"},
+		{"@ HTTPS 0 web", "@ HTTPS 0 web.example.test."},
+		{"_dns SVCB 1 dns.example.net. key667= no-default-alpn alpn=h2",
+			"_dns SVCB 1 dns.example.net. key667 no-default-alpn alpn=h2"},
+		{`@ NAPTR 100 010 U E2U+sip !^.*$!sip:info@example.com! .`,
+			"@ NAPTR 100 10 U E2U+sip !^.*$!sip:info@example.com! ."},
 	} {
 		z := mustParse(t, head)
 		r, err := z.Add(rr(tc.in))
@@ -64,8 +77,8 @@ func TestInputRejects(t *testing.T) {
 		{strings.Repeat("x.", 120) + "x A 192.0.2.1", "is too long"},
 
 		{"www 2147483648 A 192.0.2.1", "The TTL must not be more than 2147483647."},
-		{"www SOA ns hostmaster 1 2 3 4 5", `bindhole cannot write records of the type "SOA", only A, AAAA, CAA, CNAME, MX, NS, PTR, SRV, TXT.`},
-		{"www HTTPS 1 .", `bindhole cannot write records of the type "HTTPS", only A,`},
+		{"www SOA ns hostmaster 1 2 3 4 5", `bindhole cannot write records of the type "SOA", only A, AAAA, CAA, CNAME, DS, HTTPS, MX, NAPTR, NS, PTR, SRV, SSHFP, SVCB, TLSA, TXT.`},
+		{"www HINFO PC none", `bindhole cannot write records of the type "HINFO", only A,`},
 
 		{"www A", "The data of A records are: address."},
 		{"www A 192.0.2.1 192.0.2.2", "The data of A records are: address."},
@@ -88,6 +101,22 @@ func TestInputRejects(t *testing.T) {
 		{"www CNAME *.example.net.", `Wrong target: "*.example.net." is not a valid name.`},
 		{"www CNAME a;b", `"a;b" is not a valid name`},
 		{"www CNAME web;", `"web;" is not a valid name`},
+
+		{"www DS 1 13 2", "The data of DS records are: key tag, algorithm, digest type, digest."},
+		{"www SVCB 1", "The data of SVCB records are: priority, target, parameter."},
+		{"www NAPTR 1 1 U x y", "The data of NAPTR records are: order, preference, flags, services, regexp, replacement."},
+		{"www DS 1 13 2 abcd", "Wrong digest: with digest type 2, it has 64 hex digits, not 4."},
+		{"www DS 1 13 4 abcd", "Wrong digest: with digest type 4, it has 96 hex digits, not 4."},
+		{"www SSHFP 4 1 abcd", "Wrong fingerprint: with fingerprint type 1, it has 40 hex digits, not 4."},
+		{"www TLSA 3 1 2 abcd", "Wrong certificate data: with matching type 2, it has 128 hex digits, not 4."},
+		{"www TLSA 3 1 0 abc", `Wrong certificate data: "abc" is not an even number of hex digits.`},
+		{"www SSHFP 4 2 ab:cd", `Wrong fingerprint: "ab:cd" is not an even number of hex digits.`},
+		{"www HTTPS x .", `Wrong priority: "x" is not a number from 0 to 65535.`},
+		{"www HTTPS 1 192.0.2.1", "Wrong target: 192.0.2.1 is an address, but this must be a name."},
+		{"www HTTPS 1 . ALPN=h2", `Wrong parameter: "ALPN=h2" is not a parameter like port=443.`},
+		{`www HTTPS 1 . alpn=a\,b`, "is not a parameter"},
+		{"www HTTPS 1 . alpn=h2;", "is not a parameter"},
+		{`www HTTPS 1 . alpn="h2`, "is not a parameter"},
 	} {
 		z := mustParse(t, head)
 		_, err := z.Add(rr(tc.in))
@@ -110,6 +139,11 @@ func TestInputRejects(t *testing.T) {
 		{Name: "a", Type: "TXT", Data: []string{"x\ny"}},
 		{Name: "a", Type: "TXT", Data: []string{"x\r"}},
 		{Name: "a", Type: "TXT", Data: []string{"\x7f"}},
+		{Name: "a", Type: "TLSA", Data: []string{"3", "0", "0", ""}},
+		{Name: "a", Type: "HTTPS", Data: []string{"1", ".", "alpn=h2 port=1"}},
+		{Name: "a", Type: "HTTPS", Data: []string{"1", ".", "port=1\n@ A 192.0.2.1"}},
+		{Name: "a", Type: "NAPTR", Data: []string{"1", "1", "U", "x\n", "", "."}},
+		{Name: "a", Type: "NAPTR", Data: []string{"1", "1", strings.Repeat("x", 256), "", "", "."}},
 	} {
 		z := mustParse(t, head)
 		_, err := z.Add(r)
@@ -138,6 +172,21 @@ func TestTextsSurvive(t *testing.T) {
 				t.Errorf("a string with %d bytes", len(piece))
 			}
 		}
+	}
+}
+
+// The strings of a NAPTR record can be empty, and have what needs escapes.
+func TestCharacterStringsSurvive(t *testing.T) {
+	z := mustParse(t, head)
+	data := []string{"1", "2", "", `a "b";`, `!^(.*)$!sip:\1!`, "."}
+	r, err := z.Add(Record{Name: "a", Type: "NAPTR", Data: data})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantLines(t, "the data", r.Data, data)
+	want := head + "a\tIN\tNAPTR\t" + `1 2 "" "a \"b\";" "!^(.*)$!sip:\\1!" .` + "\n"
+	if got := join(z.entries); got != want {
+		t.Errorf("got\n%s\nwant\n%s", got, want)
 	}
 }
 

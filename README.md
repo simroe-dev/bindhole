@@ -29,7 +29,8 @@ layer with a CLI.
 - **Zones & records** — full CRUD over BIND zone files through a conservative
   tokenizer/editor that preserves comments and layout, auto-bumps the SOA
   serial, validates every change with `named-checkzone`, and writes atomically
-  with timestamped backups.
+  with timestamped backups. It edits `A`, `AAAA`, `CAA`, `CNAME`, `DS`, `HTTPS`,
+  `MX`, `NAPTR`, `NS`, `PTR`, `SRV`, `SSHFP`, `SVCB`, `TLSA` and `TXT` records.
 - **History** — lists the changes of a zone with the records that they added and
   removed, and restores the zone as it was before any of them, also a deleted zone.
 - **named.conf** — manages one dedicated include file for zone statements and
@@ -283,14 +284,19 @@ statement somewhere else, remove it before you delete the zone.
 The `data` of a record is what follows the type in a zone file, as a list of
 strings:
 
-| Type                 | `data`                                                |
-|----------------------|-------------------------------------------------------|
-| `A`, `AAAA`          | address                                               |
-| `CNAME`, `NS`, `PTR` | name                                                  |
-| `MX`                 | preference, name                                      |
-| `SRV`                | priority, weight, port, name                          |
-| `CAA`                | flags, tag, value                                     |
-| `TXT`                | one or more texts without quotes; long ones are split |
+| Type                 | `data`                                                            |
+|----------------------|-------------------------------------------------------------------|
+| `A`, `AAAA`          | address                                                           |
+| `CNAME`, `NS`, `PTR` | name                                                              |
+| `MX`                 | preference, name                                                  |
+| `SRV`                | priority, weight, port, name                                      |
+| `CAA`                | flags, tag, value                                                 |
+| `TXT`                | one or more texts without quotes; long ones are split             |
+| `HTTPS`, `SVCB`      | priority, name, then any number of parameters like `port=443`     |
+| `TLSA`               | usage, selector, matching type, data in hex                       |
+| `SSHFP`              | algorithm, fingerprint type, fingerprint in hex                   |
+| `DS`                 | key tag, algorithm, digest type, digest in hex                    |
+| `NAPTR`              | order, preference, flags, services, regexp (without quotes), name |
 
 - Names work as in a zone file: `www` is in the zone, `www.example.net.` with a
   dot at the end is a full name, and `@` is the zone itself. bindhole does not
@@ -299,7 +305,15 @@ strings:
 - Without a `ttl`, a record has the default TTL of the zone. All records with the
   same name and type share one TTL, so a new one takes that of the others, and
   setting a TTL changes it for all of them.
-- Records of other types are in the list as well, marked with `read_only`.
+- In `HTTPS`, `SVCB` and `NAPTR` records, the name can be `.`. A parameter is a
+  key like `no-default-alpn`, or `key=value` without spaces, quotes or
+  backslashes in the value.
+- bindhole checks that a digest in a `TLSA`, `SSHFP` or `DS` record is as long as
+  its type says. BIND takes any length in a `TLSA` record.
+- A `DS` record goes next to the `NS` records of a delegation. BIND 9.20 refuses
+  one without them, BIND 9.18 does not.
+- Records of other types, and records written in a way that bindhole cannot
+  write back, are in the list as well, marked with `read_only`.
 
 Comments and the layout of a zone file survive every change, except for a comment
 behind a record that you delete. If bindhole is not sure that it reads a file like

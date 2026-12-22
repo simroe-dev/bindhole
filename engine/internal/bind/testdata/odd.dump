@@ -1,15 +1,23 @@
 example.test.				      5400 IN SOA	NS.Example.Test. john\.doe.example.test. 1 2 3 4 5
 example.test.				      5400 IN NS	ns.example.net.
 60.example.test.			      60 IN A		192.0.2.5
+_443._tcp.EXAMPLE.test.			      60 IN TLSA	3 0 0 ABCD
 A.example.test.				      60 IN A		192.0.2.6
 abc.example.test.			      600 IN A		192.0.2.1
 abc.example.test.			      600 IN A		192.0.2.2
+ds.EXAMPLE.test.			      60 IN NS		ns.example.net.
+ds.EXAMPLE.test.			      60 IN DS		1 13 2 0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF01234567 89ABCDEF
+enum.EXAMPLE.test.			      60 IN NAPTR	100 10 "U" "E2U+sip" "!^(.*)$!sip:\\1!" .
+enum.EXAMPLE.test.			      60 IN NAPTR	100 20 "" "" "" enum.EXAMPLE.test.
 IN.example.test.			      777600 IN	A	192.0.2.3
 IN.example.test.			      777600 IN	A	192.0.2.4
+key.EXAMPLE.test.			      60 IN SSHFP	4 2 0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF01234567 89ABCDEF
 q\@\$\(\".EXAMPLE.test.			      86400 IN SRV	0 0 5060 .
 soa.example.test.			      60 IN TXT		"soa" "a;b" "(c" "d;e" "f\"g" "h" "\"i" "" "\\" "caf\195\169" "$TTL 5"
 sp\032ace.EXAMPLE.test.			      86400 IN TYPE65400 \# 2 ABCD
 a\.b.sub.example.test.			      300 IN MX		10 sub.example.test.
+svc.EXAMPLE.test.			      60 IN SVCB	0 www.EXAMPLE.test.
+svc.EXAMPLE.test.			      60 IN SVCB	2 www.EXAMPLE.test. alpn="h2,h3" port=443 key667
 www.example.test.			      300 IN PTR	.
 WWW.EXAMPLE.test.			      300 IN HTTPS	1 . alpn="h2,h3" ipv4hint=192.0.2.8
 www.example.test.			      300 IN CAA	128 iodef "mailto:a@example.net; x=1"

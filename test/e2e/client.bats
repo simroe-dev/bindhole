@@ -126,17 +126,29 @@ transfer() { ask "$1" AXFR | grep -v ' SOA '; }
 {"name": "sub", "type": "NS", "data": ["ns.example.net."]}
 {"name": "_sip._tcp", "type": "SRV", "data": ["1", "2", "5060", "host"]}
 {"name": "@", "type": "CAA", "data": ["0", "issue", "ca.example.net"]}
+{"name": "@", "type": "HTTPS", "data": ["1", ".", "alpn=h2,h3", "port=443"]}
+{"name": "_dns", "type": "SVCB", "data": ["1", "ns1", "alpn=dot"]}
+{"name": "_443._tcp.host", "type": "TLSA", "data": ["3", "1", "1", "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"]}
+{"name": "host", "type": "SSHFP", "data": ["4", "2", "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"]}
+{"name": "sub", "type": "DS", "data": ["12345", "13", "2", "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"]}
+{"name": "@", "type": "NAPTR", "data": ["100", "10", "U", "E2U+sip", "!^(.*)$!sip:\\1@example.test!", "."]}
 RECORDS
     api 204 POST bind/reload
     cat >/tmp/zone <<'ZONE'
+_443._tcp.host.example.test. 3600 IN TLSA 3 1 1 0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF01234567 89ABCDEF
+_dns.example.test. 3600 IN SVCB 1 ns1.example.test. alpn="dot"
 _sip._tcp.example.test. 3600 IN SRV 1 2 5060 host.example.test.
 example.test. 3600 IN CAA 0 issue "ca.example.net"
+example.test. 3600 IN HTTPS 1 . alpn="h2,h3" port=443
 example.test. 3600 IN MX 10 host.example.test.
+example.test. 3600 IN NAPTR 100 10 "U" "E2U+sip" "!^(.*)$!sip:\\1@example.test!" .
 example.test. 3600 IN NS ns1.example.test.
 example.test. 3600 IN TXT "v=spf1 mx -all; \"quotes\" and \\" "f\195\188r alle"
 host.example.test. 300 IN AAAA 2001:db8::7
 host.example.test. 3600 IN A 10.9.8.7
+host.example.test. 3600 IN SSHFP 4 2 0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF01234567 89ABCDEF
 ns1.example.test. 3600 IN A 10.9.8.1
+sub.example.test. 3600 IN DS 12345 13 2 0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF01234567 89ABCDEF
 sub.example.test. 3600 IN NS ns.example.net.
 www.example.test. 3600 IN CNAME host.example.test.
 ZONE

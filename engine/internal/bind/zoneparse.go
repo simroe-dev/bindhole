@@ -391,15 +391,34 @@ func parseTTL(word string) (uint32, error) {
 // readData returns false if the data are not what bindhole can write for the
 // type of the record.
 func (rec *record) readData(words []word) bool {
-	list := fieldsOf(rec.Type, len(words))
+	texts := dataWords(rec.Type, words)
+	list := fieldsOf(rec.Type, len(texts))
 	for i, f := range list {
-		value, err := f.kind.read(words[i].text, rec.origin)
+		value, err := f.kind.read(texts[i], rec.origin)
 		if err != nil {
 			return false
 		}
 		rec.Data = append(rec.Data, value)
 	}
 	return list != nil
+}
+
+// dataWords returns the data of a record as words of its values, one for each.
+func dataWords(rrtype string, words []word) []string {
+	list := fields[rrtype]
+	last := len(list) - 1
+	if last >= 0 && list[last].kind == param {
+		return rawData(words) // BIND takes key="value" for one word
+	}
+	texts := make([]string, len(words))
+	for i, w := range words {
+		texts[i] = w.text
+	}
+	// BIND allows a long hex number in pieces.
+	if last >= 0 && list[last].kind == hexadecimal && len(texts) > last {
+		texts = append(texts[:last], strings.Join(texts[last:], ""))
+	}
+	return texts
 }
 
 // rawData returns words as they are in the file. BIND takes key="value" for one
@@ -439,10 +458,15 @@ func (z *Zone) identify() {
 func (rec *record) content() string {
 	data := slices.Clone(rec.Data)
 	if !rec.ReadOnly {
-		for i, f := range fieldsOf(rec.Type, len(data)) {
+		list := fieldsOf(rec.Type, len(data))
+		for i, f := range list {
 			if f.kind == host || f.kind == mailbox {
 				data[i] = strings.ToLower(data[i])
 			}
+		}
+		// The order of the parameters means nothing.
+		if i := slices.IndexFunc(list, func(f field) bool { return f.kind == param }); i >= 0 {
+			slices.Sort(data[i:])
 		}
 	}
 	return fmt.Sprintf("%q %s %q", strings.ToLower(rec.name), rec.Type, data)

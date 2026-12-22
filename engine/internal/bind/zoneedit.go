@@ -212,6 +212,11 @@ func (z *Zone) check(r Record, old record) (record, error) {
 		}
 		rec.Data[i] = value
 	}
+	if rec.Type != old.Type || !slices.Equal(rec.Data, old.Data) {
+		if err := checkDigest(rec); err != nil {
+			return record{}, err
+		}
+	}
 	return rec, nil
 }
 
@@ -339,11 +344,11 @@ func (z *Zone) rewrite(old, rec record) []word {
 }
 
 // rewriteData puts the new data of a record into its words. With another number
-// of words, the record goes on one line.
+// of words, or if a value was in more than one, the record goes on one line.
 func rewriteData(words []word, old, rec record) []word {
 	texts := rec.write(old.origin)
 	data := words[old.typeAt+1:]
-	if len(texts) == len(data) {
+	if len(texts) == len(data) && len(old.Data) == len(data) {
 		for i, text := range texts {
 			if rec.Type != old.Type || rec.Data[i] != old.Data[i] {
 				data[i].put(text)

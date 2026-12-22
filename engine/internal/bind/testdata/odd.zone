@@ -27,3 +27,13 @@ $TTL 2h
 x A 192.0.2.9
 $TTL 60
 y 1h A 192.0.2.10
+; Numbers in pieces, parameters in quotes, and strings without them.
+ds DS 1 13 2 ( 0123456789abcdef0123456789abcdef ; the first half
+	0123456789ABCDEF0123456789ABCDEF )
+ds NS ns.example.net.
+key SSHFP 4 2 0123456789abcdef 0123456789abcdef 0123456789abcdef 0123456789abcdef
+_443._tcp TLSA 3 0 0 ab cd
+svc SVCB 2 www port="443" key667="" alpn=h2,h3
+svc SVCB 0 www
+enum NAPTR 100 10 U "E2U+sip" "!^(.*)$!sip:\\1!" .
+enum NAPTR 100 20 "" "" "" enum

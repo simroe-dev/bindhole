@@ -119,6 +119,9 @@ func TestRecords(t *testing.T) {
 		{"", "TXT", []string{"@ TXT v=spf1 mx -all",
 			"key._domainkey TXT v=DKIM1; k=rsa;  p=MFwwDQYJKoZIhvcNAQEBBQADSwAwSAJBAKj34Gkx"}},
 		{"printer", "HINFO", []string{`printer HINFO "LaserJet 4" none`}},
+		// Its digest is in two pieces.
+		{"_443._tcp.www", "",
+			[]string{"_443._tcp.www TLSA 3 1 1 " + strings.Repeat("0123456789ABCDEF", 4)}},
 		{"", "SOA", nil}, // it is not for this list
 		{"ww", "", nil},
 	} {
@@ -253,17 +256,20 @@ func TestParseRejects(t *testing.T) {
 // bindhole shows these records, but could not write them back as they are.
 func TestReadOnlyRecords(t *testing.T) {
 	for text, want := range map[string]string{
-		`www HTTPS 1 . alpn="h2,h3" port=443`: `www HTTPS 1 . alpn="h2,h3" port=443`,
-		`www A \# 4 C0000201`:                 `www A \# 4 C0000201`,
-		`www A 192.0.2.1 192.0.2.2`:           `www A 192.0.2.1 192.0.2.2`,
-		`www A "192.0.2.1"`:                   `www A "192.0.2.1"`,
-		`www A`:                               `www A`,
-		`www TXT`:                             `www TXT`,
-		`www TXT "lat\233in"`:                 `www TXT "lat\233in"`,
-		`www TXT "\999"`:                      `www TXT "\999"`,
-		`www MX 10 a..b`:                      `www MX 10 a..b`,
-		`www MX 65536 mail`:                   `www MX 65536 mail`,
-		`www CAA 0 "issue" ";"`:               `www CAA 0 "issue" ";"`,
+		`www HINFO "PC" none`:        `www HINFO "PC" none`,
+		`www HTTPS 1 . alpn="h2 h3"`: `www HTTPS 1 . alpn="h2 h3"`,
+		`www HTTPS \# 3 000100`:      `www HTTPS \# 3 000100`,
+		`www DS 1 RSASHA256 2 ABCD`:  `www DS 1 RSASHA256 2 ABCD`,
+		`www A \# 4 C0000201`:        `www A \# 4 C0000201`,
+		`www A 192.0.2.1 192.0.2.2`:  `www A 192.0.2.1 192.0.2.2`,
+		`www A "192.0.2.1"`:          `www A "192.0.2.1"`,
+		`www A`:                      `www A`,
+		`www TXT`:                    `www TXT`,
+		`www TXT "lat\233in"`:        `www TXT "lat\233in"`,
+		`www TXT "\999"`:             `www TXT "\999"`,
+		`www MX 10 a..b`:             `www MX 10 a..b`,
+		`www MX 65536 mail`:          `www MX 65536 mail`,
+		`www CAA 0 "issue" ";"`:      `www CAA 0 "issue" ";"`,
 	} {
 		z := mustParse(t, head+text)
 		records := z.Records("www", "")

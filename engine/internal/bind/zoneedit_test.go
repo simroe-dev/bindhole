@@ -430,6 +430,20 @@ func TestEditUnknownRecord(t *testing.T) {
 }
 
 // A record that bindhole would not write itself can keep its odd parts.
+func TestReplaceAcceptsAShortDigest(t *testing.T) {
+	z := mustParse(t, head+"www TLSA 3 1 1 abcd\n")
+	old := z.Records("www", "")[0]
+	old.TTL = new(uint32(60))
+	changed, err := z.Replace(old.ID, old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	changed.Data = []string{"2", "1", "1", "ABCD"}
+	_, err = z.Replace(changed.ID, changed)
+	wantError(t, "other data", err, InvalidRecord, "it has 64 hex digits")
+}
+
+// A record that bindhole would not write itself can keep its odd parts.
 func TestReplaceAcceptsWhatIsThere(t *testing.T) {
 	z := mustParse(t, head+`my\ host MX 10 -x-`+"\n")
 	old := z.Records(`my\032host`, "")[0]

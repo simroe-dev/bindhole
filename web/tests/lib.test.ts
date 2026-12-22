@@ -12,6 +12,12 @@ test("data of records on one line", () => {
   expect(format("TXT", "v=spf1 -all", "")).toBe('"v=spf1 -all" ""');
   expect(format("TXT", 'a "b" \\')).toBe(String.raw`"a \"b\" \\"`);
   expect(format("CAA", "0", "issue", "a.org")).toBe('0 issue "a.org"');
+  expect(format("NAPTR", "1", "2", "U", "", "!a!b!", ".")).toBe(
+    '1 2 "U" "" "!a!b!" .',
+  );
+  expect(format("HTTPS", "1", ".", "alpn=h2", "port=1")).toBe(
+    "1 . alpn=h2 port=1",
+  );
   // What bindhole cannot edit comes as it is in the zone file.
   const latin = record("1", "www", "TXT", String.raw`"lat\233in"`);
   expect(formatData({ ...latin, read_only: true })).toBe(latin.data[0]);

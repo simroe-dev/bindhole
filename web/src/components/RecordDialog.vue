@@ -2,7 +2,7 @@
 import { computed, reactive } from "vue";
 import type { DnsRecord, RecordInput } from "../api/types";
 import { fullName, isReverse, ownerName } from "../lib/names";
-import { recordTypes } from "../lib/records";
+import { formValues, recordData, recordTypes } from "../lib/records";
 import { duration } from "../lib/time";
 import AppDialog from "./AppDialog.vue";
 import FormField from "./FormField.vue";
@@ -28,10 +28,12 @@ const form = reactive({
 
 const fields = computed(() => recordTypes[form.type]!);
 function resetData(): void {
-  form.data =
-    props.record?.type === form.type
-      ? [...props.record.data]
-      : fields.value.map((field) => field.value ?? "");
+  if (props.record?.type !== form.type) {
+    form.data = fields.value.map((field) => field.value ?? "");
+    return;
+  }
+  const { data } = props.record;
+  form.data = form.type === "TXT" ? [...data] : formValues(form.type, data);
 }
 resetData();
 
@@ -74,7 +76,7 @@ const submit = () =>
   props.save({
     name: name.value,
     type: form.type,
-    data: form.type === "TXT" ? form.data : form.data.map((d) => d.trim()),
+    data: form.type === "TXT" ? form.data : recordData(form.type, form.data),
     ttl: form.ttl === "" ? null : form.ttl,
   });
 </script>
@@ -158,11 +160,7 @@ const submit = () =>
         :key="`${form.type} ${i}`"
         v-slot="field"
         :label="fieldInfo.label"
-        :hint="
-          fieldInfo.isName
-            ? 'A name in this zone, or a full name with a dot at the end.'
-            : undefined
-        "
+        :hint="fieldInfo.hint"
       >
         <input
           v-bind="field"
@@ -170,7 +168,7 @@ const submit = () =>
           class="input name"
           :placeholder="fieldInfo.example"
           :list="fieldInfo.options && 'data-options'"
-          required
+          :required="!fieldInfo.optional"
           autocomplete="off"
           autocapitalize="none"
           spellcheck="false"
