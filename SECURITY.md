@@ -21,7 +21,7 @@ Leave out real passwords, API tokens and private zone data.
 
 ## Supported versions
 
-Only the latest version, currently 1.2.1, gets fixes.
+Only the latest version, currently 1.2.2, gets fixes.
 
 ## What to report
 
