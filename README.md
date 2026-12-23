@@ -221,7 +221,8 @@ the last 24 hours. The list of zones and each zone's page then show their counts
 `bindholed` runs as root on the BIND host and listens on `0.0.0.0:8080` by default. Firewall
 the port, or set `listen = "127.0.0.1:8080"` in `/etc/bindhole/bindhole.conf` and restart
 `bindholed`. The hash of the web password and the CLI's bearer token are in `/etc/bindhole/`
-(mode 0600, owned by root). Anyone who has the token can do everything that the web UI can.
+(mode 0600, owned by root). Anyone who has the token can do everything that the web UI can,
+so `bindholed` takes it only from the server itself, unless `auth.remote_token` is on.
 After five wrong passwords, a client gets only one attempt every ten seconds.
 
 bindhole keeps zone transfers, and BIND's version and host name, [closed by
@@ -241,7 +242,8 @@ Without [TLS](docs/features.md#tls), `bindholed` speaks plain HTTP. Outside a tr
 network, turn TLS on. Or keep port 8080 closed to everyone else, and use an SSH tunnel or a
 reverse proxy with TLS. For a tunnel, run `ssh -L 8080:localhost:8080 ns1.example.com` and
 open http://localhost:8080. A proxy has to serve bindhole at the root of its host name, not
-under a path like `/bindhole/`. Behind a proxy, all clients share one login limit.
+under a path like `/bindhole/`. Behind a proxy, all clients share one login limit, and a
+proxy on the server itself makes the token work from wherever the proxy does.
 
 A self-signed certificate keeps others from reading along. But until browsers trust the
 certificate, they cannot tell your server from someone who poses as it.

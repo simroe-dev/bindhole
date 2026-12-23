@@ -10,6 +10,7 @@ import (
 	"io"
 	"log/slog"
 	"mime"
+	"net"
 	"net/http"
 	"net/netip"
 	"strings"
@@ -40,6 +41,7 @@ type Options struct {
 	Traffic        *bind.Traffic         // the query counts of the last day
 	StatisticsPort uint16                // for the statistics channel that bindhole adds
 	Token          string                // the API token of the CLI
+	RemoteToken    bool                  // the token also works from other hosts
 	Password       auth.Hash             // the web password, if one is set
 	SavePassword   func(auth.Hash) error // makes a new password permanent
 	SessionTimeout time.Duration
@@ -62,6 +64,7 @@ type server struct {
 	mux      http.ServeMux
 
 	statisticsPort uint16
+	remoteToken    bool
 
 	// A login holds passwordMu for reading until it has its session, and a
 	// password change holds it for writing. So a login with the old password
@@ -139,6 +142,7 @@ func newServer(o Options) *server {
 		dig:            o.Dig,
 		statisticsPort: o.StatisticsPort,
 		token:          o.Token,
+		remoteToken:    o.RemoteToken,
 		hosts:          o.Hosts,
 		sessions:       auth.NewSessions(o.SessionTimeout),
 		password:       o.Password,
@@ -183,6 +187,14 @@ func (s *server) authorize(w http.ResponseWriter, r *http.Request, need access) 
 		return true
 	}
 	if token, ok := bearerToken(r); ok {
+		// A token that leaks is then of no use elsewhere. Before the comparison,
+		// so that other hosts cannot even try tokens.
+		if !s.remoteToken && !fromThisHost(r) {
+			slog.Warn("API token from another host", "client", clientAddr(r), "path", r.URL.Path)
+			writeError(w, http.StatusForbidden, "token_not_local",
+				"The API token only works on this server, unless auth.remote_token is set.")
+			return false
+		}
 		if !sameSecret(token, s.token) {
 			slog.Warn("wrong API token", "client", clientAddr(r), "path", r.URL.Path)
 			writeError(w, http.StatusUnauthorized, "unauthorized", "The API token is wrong.")
@@ -204,6 +216,22 @@ func (s *server) authorize(w http.ResponseWriter, r *http.Request, need access) 
 		return false
 	}
 	return true
+}
+
+// fromThisHost reports whether the client runs on this server. The bindhole
+// command connects to the address that listen names, which need not be a
+// loopback one, so the server's own address counts too.
+func fromThisHost(r *http.Request) bool {
+	client := clientAddr(r)
+	if client.IsLoopback() {
+		return true
+	}
+	local, ok := r.Context().Value(http.LocalAddrContextKey).(net.Addr)
+	if !ok {
+		return false
+	}
+	addr, err := netip.ParseAddrPort(local.String())
+	return err == nil && addr.Addr().Unmap() == client
 }
 
 func bearerToken(r *http.Request) (token string, ok bool) {

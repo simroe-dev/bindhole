@@ -14,6 +14,7 @@ keep_versions = 0                   # backups of each file that stay; 0: all
 [auth]
 password_hash = ""                  # argon2id; while empty, web login is off
 token_file = "/etc/bindhole/token"  # API token, created on the first start
+remote_token = false                # true: the token works from other computers too
 session_timeout = "30m"             # for a browser session that is not used
 
 [bind]

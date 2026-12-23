@@ -249,6 +249,22 @@ TABLE
     [[ "${output}" == "https://[::1]:443 https://ns1:443" ]]
 }
 
+# The token only works from the server itself, which is more than 127.0.0.1.
+@test "bindhole works when listen is an address of the server" {
+    local config=/etc/bindhole/bindhole.conf address
+    address="$(ip -4 -o address show scope global |
+        awk '{ sub(/\/.*/, "", $4); print $4; exit }')"
+    [[ -n "${address}" ]]
+    save "${config}"
+    sed -i "s|^listen = .*|listen = \"${address}:8080\"|" "${config}"
+    systemctl restart bindholed
+
+    run bindhole zones list
+    restore "${config}"
+    systemctl restart bindholed
+    [[ "${status}" -eq 0 ]]
+}
+
 # systemd would also stop named-checkzone at once, and give Fedora's stops only 45s.
 @test "A stop lets a running change finish" {
     local config=/etc/bindhole/bindhole.conf request answered=0

@@ -6,9 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
+	"net/netip"
 	"slices"
 	"strings"
 	"testing"
@@ -241,6 +243,36 @@ func TestToken(t *testing.T) {
 	c.expect(200, "", "GET", "/api/info", "", "Authorization", "Basic dXNlcjpwYXNz")
 	// But a wrong API token is an error, even with a good session.
 	c.expect(401, "unauthorized", "GET", "/api/info", "", "Authorization", "Bearer wrong")
+}
+
+func TestTokenFromThisHost(t *testing.T) {
+	const server, other = "192.0.2.1:8080", "192.0.2.7:40000"
+	for _, tc := range []struct {
+		client, local, token string
+		remoteToken          bool
+		status               int
+	}{
+		{"127.0.0.1:40000", "127.0.0.1:8080", testToken, false, 200},
+		{"[::1]:40000", "[::1]:8080", testToken, false, 200},
+		{"192.0.2.1:40000", server, testToken, false, 200}, // the server's own address
+		{other, server, testToken, false, 403},
+		{other, server, "wrong", false, 403},
+		{other, server, testToken, true, 200},
+	} {
+		o := options(t)
+		o.RemoteToken = tc.remoteToken
+		local := net.TCPAddrFromAddrPort(netip.MustParseAddrPort(tc.local))
+		ctx := context.WithValue(t.Context(), http.LocalAddrContextKey, local)
+		r := httptest.NewRequestWithContext(ctx, "GET", "/api/info", nil)
+		r.RemoteAddr = tc.client
+		r.Header.Set("Authorization", "Bearer "+tc.token)
+		w := httptest.NewRecorder()
+		New(o).ServeHTTP(w, r)
+		res := response{w.Code, w.Header(), w.Body.String()}
+		if res.status != tc.status || tc.status == 403 && res.errorKey() != "token_not_local" {
+			t.Errorf("%+v: got %d %s", tc, res.status, res.body)
+		}
+	}
 }
 
 func TestEmptyTokenMatchesNothing(t *testing.T) {

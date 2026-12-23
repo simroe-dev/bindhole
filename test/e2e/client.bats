@@ -76,6 +76,14 @@ becomes() {
     api 401 GET zones
 }
 
+@test "The API token does not work from another machine" {
+    local answer
+    # Refused before the token is compared, so any token shows it.
+    answer="$(curl --silent --show-error --max-time 30 --header "Authorization: Bearer guess" \
+        --write-out ' %{http_code}' "http://${SERVER}:8080/api/info")"
+    [[ "${answer}" == *'"token_not_local"'*' 403' ]]
+}
+
 @test "The password opens a session" {
     api 200 POST auth "$(jq -n --arg password "${PASSWORD}" '$ARGS.named')"
     [[ "$(api 200 GET info | jq .named.reachable)" == true ]]

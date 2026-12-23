@@ -39,6 +39,7 @@ type Config struct {
 type Auth struct {
 	PasswordHash   auth.Hash     `toml:"password_hash"`   // empty: no web login
 	TokenFile      string        `toml:"token_file"`      // created if missing
+	RemoteToken    bool          `toml:"remote_token"`    // the token also works from other hosts
 	SessionTimeout time.Duration `toml:"session_timeout"` // of an unused session
 }
 

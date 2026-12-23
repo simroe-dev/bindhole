@@ -126,6 +126,11 @@ writes. If it is empty, nobody can log in to the web interface.
 The file with the token for the API. bindholed creates it when it is missing. Who knows the
 token can do everything that the web interface can do.
 .TP
+.BR remote_token " = \(dqfalse\(dq"
+Whether the token also works from other computers. While false, bindholed takes it only
+from the server itself, so that a leaked token is of no use elsewhere. Behind a reverse
+proxy on the server, every request comes from the server.
+.TP
 .BR session_timeout " = \(dq30m\(dq"
 A browser has to log in again if it does nothing for this time, or after 24 hours.
 .SS [bind]

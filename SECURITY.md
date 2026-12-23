@@ -42,7 +42,8 @@ These are not vulnerabilities:
   `127.0.0.1:8080`.
 - It speaks plain HTTP unless [TLS](docs/features.md#tls) is on. Turn it on, or use an SSH
   tunnel or a reverse proxy with TLS.
-- Anyone who has the API token can do everything that the web UI can.
+- Anyone who has the API token can do everything that the web UI can. From another computer
+  it only works with `auth.remote_token`, or through a reverse proxy on the server.
 - The one-line install and `bindhole update` run a release from GitHub as root. The checksum
   comes from the same release, so it finds damaged downloads, not a changed release. Releases
   cannot be changed once published, but whoever can publish one can run code on the servers

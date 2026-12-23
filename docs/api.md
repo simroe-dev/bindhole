@@ -40,7 +40,9 @@ log](features.md) are described on a page of their own.
 | `GET /api/querylog`                                | session or token | newest queries, also `?zone=&limit=`     |
 | `PUT /api/querylog`                                | session or token | turn the query log on or off             |
 
-Scripts send the token from [`token_file`](configuration.md), which only root can read:
+Scripts send the token from [`token_file`](configuration.md), which only root can read.
+bindholed takes it only from the server itself. For scripts on other computers, set
+`remote_token = true` under `[auth]`.
 
 ```console
 $ token=$(sudo cat /etc/bindhole/token)
