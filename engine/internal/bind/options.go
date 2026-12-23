@@ -20,8 +20,8 @@ import (
 // that bindhole can edit.
 type Options struct {
 	File string `json:"file"` // where the statement is
-	// Values has a Listen, a []string, a bool or a string for each option, or nil
-	// if it is not set.
+	// Values has a Listen, a []string, a bool, a string or a RateLimit for each
+	// option, or nil if it is not set.
 	Values   map[string]any    `json:"options"`
 	ReadOnly map[string]string `json:"read_only"` // what bindhole cannot edit, as it is in the file
 	Warnings []string          `json:"warnings"`
@@ -31,6 +31,12 @@ type Options struct {
 type Listen struct {
 	Port      *uint16  `json:"port"` // nil for the usual one
 	Addresses []string `json:"addresses"`
+}
+
+// RateLimit is what bindhole edits of the rate-limit statement.
+type RateLimit struct {
+	ResponsesPerSecond uint16 `json:"responses_per_second"` // same answers to one network
+	LogOnly            bool   `json:"log_only"`             // log what it would drop
 }
 
 type option struct {
@@ -46,6 +52,7 @@ const (
 	addressKind                   // a list of strings
 	boolKind
 	textKind
+	rateKind // a RateLimit
 )
 
 // knownOptions are those that bindhole can edit.
@@ -57,6 +64,7 @@ var knownOptions = []option{
 	{"recursion", boolKind, 0},
 	{"version", textKind, 0},
 	{"querylog", boolKind, 0},
+	{"rate-limit", rateKind, 0},
 }
 
 // Options returns the options as they are in the file. named may still work with
@@ -229,8 +237,9 @@ func (c *confFile) differsIn(text string, values map[string]any) bool {
 	}
 	before, _ := optionsBlock(c.statements)
 	after, ok := optionsBlock(list)
+	changed := func(st statement) bool { _, ok := values[st.keyword()]; return ok }
 	if !ok || !sameExcept(c.statements, list, isOptions) ||
-		!sameExcept(before.block, after.block, func(st statement) bool { _, ok := values[st.keyword()]; return ok }) {
+		!sameExcept(before.block, after.block, changed) || !keptInRate(values, before, after) {
 		return false
 	}
 	got := (&confFile{statements: list}).readOptions(after)
@@ -246,6 +255,9 @@ func (c *confFile) differsIn(text string, values map[string]any) bool {
 func (opt option) read(st statement) (value any, ok bool) {
 	if !utf8.ValidString(st.String()) { // JSON could not show it
 		return nil, false
+	}
+	if opt.kind == rateKind {
+		return readRate(st)
 	}
 	parts := st.parts[1:]
 	var port *uint16
@@ -263,13 +275,8 @@ func (opt option) read(st statement) (value any, ok bool) {
 	p := parts[0]
 	switch opt.kind {
 	case boolKind:
-		switch strings.ToLower(p.text) {
-		case "yes", "true", "1":
-			return true, true
-		case "no", "false", "0":
-			return false, true
-		}
-		return nil, false
+		v, ok := parseBool(p.text)
+		return v, ok
 	case textKind:
 		switch text := p.value(); {
 		case strings.EqualFold(p.text, "none"):
@@ -319,6 +326,15 @@ func (opt option) parse(raw json.RawMessage, old any) (any, error) {
 		var v bool
 		if dec.Decode(&v) != nil {
 			return nil, errors.New("it must be true, false or null")
+		}
+		return v, nil
+	case rateKind:
+		var v RateLimit
+		if dec.Decode(&v) != nil {
+			return nil, errors.New(`it must look like {"responses_per_second": 10}, or be null`)
+		}
+		if n := v.ResponsesPerSecond; v != old && (n < 1 || n > 1000) {
+			return nil, errors.New("responses_per_second must be from 1 to 1000")
 		}
 		return v, nil
 	default:
@@ -384,6 +400,12 @@ func (opt option) checkAddress(element string) (string, error) {
 
 func (opt option) write(value any) string {
 	switch v := value.(type) {
+	case RateLimit:
+		list := []string{fmt.Sprintf("responses-per-second %d", v.ResponsesPerSecond)}
+		if v.LogOnly {
+			list = append(list, "log-only yes")
+		}
+		return writeList(list)
 	case Listen:
 		if v.Port != nil {
 			return fmt.Sprintf("port %d %s", *v.Port, writeList(v.Addresses))
@@ -425,6 +447,8 @@ func (opt option) set(text string, value any) (string, error) {
 	switch v := value.(type) {
 	case nil:
 		return removeStatement(text, st), nil
+	case RateLimit:
+		return setRate(text, v)
 	case []string:
 		return changeList(text, last, v), nil
 	case Listen:
@@ -447,4 +471,114 @@ func (opt option) set(text string, value any) (string, error) {
 		word += " "
 	}
 	return replacePart(text, last, word), nil
+}
+
+func parseBool(text string) (value, ok bool) {
+	switch strings.ToLower(text) {
+	case "yes", "true", "1":
+		return true, true
+	case "no", "false", "0":
+		return false, true
+	}
+	return false, false
+}
+
+func isRateLimit(st statement) bool { return st.keyword() == "rate-limit" }
+
+// editsRate tells the statements in a rate-limit block that bindhole edits from
+// those that it only keeps.
+func editsRate(name string) bool { return name == "responses-per-second" || name == "log-only" }
+
+// readRate fails if the block limits more than the responses, as bindhole would
+// not show that.
+func readRate(st statement) (value any, ok bool) {
+	if len(st.parts) != 2 || st.parts[1].block == nil {
+		return nil, false
+	}
+	var rate RateLimit
+	seen := map[string]bool{}
+	for _, inner := range st.parts[1].block {
+		name := inner.keyword()
+		if !editsRate(name) {
+			if strings.HasSuffix(name, "-per-second") {
+				return nil, false
+			}
+			continue
+		}
+		if seen[name] || len(inner.parts) != 2 || !rate.take(name, inner.parts[1].text) {
+			return nil, false
+		}
+		seen[name] = true
+	}
+	return rate, true
+}
+
+// take reads the value of responses-per-second or log-only.
+func (r *RateLimit) take(name, word string) (ok bool) {
+	if name == "log-only" {
+		r.LogOnly, ok = parseBool(word)
+		return ok
+	}
+	n, err := strconv.ParseUint(word, 10, 16)
+	r.ResponsesPerSecond = uint16(n)
+	return err == nil && (word == "0" || !strings.HasPrefix(word, "0")) // BIND reads 010 as 8
+}
+
+// setRate changes the rate-limit statement that is in text, and keeps whatever
+// else its block has.
+func setRate(text string, want RateLimit) (string, error) {
+	number := strconv.Itoa(int(want.ResponsesPerSecond))
+	text, err := setInRate(text, "responses-per-second", number, true)
+	if err != nil {
+		return "", err
+	}
+	logOnly := "no"
+	if want.LogOnly {
+		logOnly = "yes"
+	}
+	return setInRate(text, "log-only", logOnly, want.LogOnly)
+}
+
+// setInRate parses text itself, as each edit moves what is behind it. A missing
+// statement is only added if add is set.
+func setInRate(text, name, word string, add bool) (string, error) {
+	list, err := parseConf(text)
+	if err != nil {
+		return "", err
+	}
+	options, _ := optionsBlock(list)
+	i := slices.IndexFunc(options.block, isRateLimit)
+	if i < 0 || len(options.block[i].parts) != 2 {
+		return "", errors.New("the rate-limit statement is missing from the text")
+	}
+	block := options.block[i].parts[1]
+	named := func(st statement) bool { return st.keyword() == name }
+	switch j := slices.IndexFunc(block.block, named); {
+	case j >= 0:
+		return replacePart(text, block.block[j].parts[1], word), nil
+	case add:
+		return appendTo(text, block, name+" "+word), nil
+	}
+	return text, nil
+}
+
+// keptInRate reports whether a change of rate-limit left the other statements of
+// its block alone. Removing the whole statement takes them along.
+func keptInRate(values map[string]any, before, after part) bool {
+	return values["rate-limit"] == nil || slices.Equal(restOfRate(before), restOfRate(after))
+}
+
+// restOfRate lists what rate-limit blocks say that bindhole does not edit.
+func restOfRate(options part) (rest []string) {
+	for _, st := range options.block {
+		if !isRateLimit(st) || len(st.parts) != 2 {
+			continue
+		}
+		for _, inner := range st.parts[1].block {
+			if !editsRate(inner.keyword()) {
+				rest = append(rest, inner.String())
+			}
+		}
+	}
+	return rest
 }

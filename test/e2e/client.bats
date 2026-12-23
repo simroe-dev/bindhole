@@ -295,6 +295,45 @@ record_id() { api 200 GET "zones/example.test/records?name=$1&type=$2" | jq -r '
     [[ "$(api 200 GET config/named)" == "${options}" ]]
 }
 
+# answer NAME TYPE: what bindholed gets when it asks BIND on its own server.
+answer() { api 200 GET "zones/example.test/answer?name=$1&type=$2"; }
+
+# data NAME TYPE: the data of the records in that answer.
+data() { answer "$@" | jq -r '.records[].data'; }
+
+@test "bindhole shows what BIND answers right now" {
+    api 201 POST zones/example.test/records '{"name": "test", "type": "A", "data": ["10.9.8.51"]}'
+    # Saved, but not applied yet.
+    [[ "$(answer test A | jq -r '.status')" == NXDOMAIN ]]
+    api 204 POST bind/reload
+    becomes 10.9.8.51 data test A
+    [[ "$(answer test A | jq -c '[.status, .authoritative]')" == '["NOERROR",true]' ]]
+    # A delegation is answered with a referral.
+    [[ "$(answer www.sub A | jq -c '[.authoritative, .authority[].type]')" == '[false,"NS"]' ]]
+    api 204 DELETE "zones/example.test/records/$(record_id test A)"
+    api 204 POST bind/reload
+}
+
+# limited: how many of eight queries for the same record get no full answer.
+limited() {
+    local i count=0
+    for ((i = 0; i < 8; i++)); do
+        [[ "$(verdict host.example.test A +ignore)" == "NOERROR qr aa" ]] || count=$((count + 1))
+    done
+    echo "${count}"
+}
+
+@test "BIND limits repeated answers when told to" {
+    api 200 PUT config/named '{"options": {"rate-limit": {"responses_per_second": 1}}}'
+    api 204 POST bind/reconfig
+    [[ "$(limited)" -gt 0 ]]
+    # bindhole asks over TCP, which the limit leaves alone.
+    [[ "$(data host A)" == 10.9.8.8 ]]
+    api 200 PUT config/named '{"options": {"rate-limit": null}}'
+    api 204 POST bind/reconfig
+    becomes 0 limited
+}
+
 @test "BIND has everything again after a restart" {
     local before after
     before="$(api 200 GET bind/status | jq .boot_time)"

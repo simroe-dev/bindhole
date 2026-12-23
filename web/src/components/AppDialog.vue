@@ -9,6 +9,8 @@ const props = defineProps<{
   title: string;
   button: string;
   danger?: boolean;
+  cancel?: string; // the other button, "Cancel" if not given
+  keep?: boolean; // stays open after the action, to show its result
   action: () => Promise<unknown>;
 }>();
 const emit = defineEmits<{ close: [] }>();
@@ -21,7 +23,7 @@ onBeforeUnmount(() => dialog.value?.close());
 
 const { busy, error, run } = useTask(async () => {
   await props.action();
-  emit("close");
+  if (!props.keep) emit("close");
 });
 
 // Escape closes it even while the action runs, and its error would get lost, so
@@ -51,7 +53,7 @@ function closed(): void {
           :aria-disabled="busy"
           @click="busy || dialog?.close()"
         >
-          Cancel
+          {{ cancel ?? "Cancel" }}
         </button>
         <button
           class="button"

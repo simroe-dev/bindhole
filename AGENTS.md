@@ -45,9 +45,9 @@ it safely edits zone files and `named.conf`, validates and applies changes via
 
 ## PR instructions
 
-- v1 scope is zones + records CRUD, history and restore of zones, record locks, zone file import and export, named.conf options editing, rndc control, query statistics, and the query log. TSIG, ACLs, views, DNSSEC and dynamic updates are out of scope — do not implement them speculatively.
+- v1 scope is zones + records CRUD, history and restore of zones, record locks, zone file import and export, named.conf options editing, rndc control, record tests, query statistics, and the query log. TSIG, ACLs, views, DNSSEC and dynamic updates are out of scope — do not implement them speculatively.
 - Stability comes before features: prefer conservative, well-tested changes; every write path is validate-before-commit.
-- Never pass user-supplied strings through a shell. All external calls (`rndc`, `named-checkzone`, `named-checkconf`, `systemctl`) go through `exec.Command` argument arrays.
+- Never pass user-supplied strings through a shell. All external calls (`rndc`, `named-checkzone`, `named-checkconf`, `dig`, `systemctl`) go through `exec.Command` argument arrays.
 - Match the existing style of surrounding code: Go via gofmt, bash shellcheck-clean with quoted variables, web via prettier/eslint.
 - Use Unix line endings (LF). Code is licensed under the GNU AGPL, version 3 or later (`AGPL-3.0-or-later`).
 - The correct project spelling is "bindhole" (all lowercase, no hyphen).

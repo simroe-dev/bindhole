@@ -19,6 +19,7 @@ rndc = "/usr/sbin/rndc"
 rndc_key = ""                       # key file for rndc -k; empty: rndc decides
 checkzone = "/usr/bin/named-checkzone"
 checkconf = "/usr/bin/named-checkconf"
+dig = "/usr/bin/dig"                 # for testing records
 service = "named"                   # the systemd unit for a restart
 named_conf = "/etc/bind/named.conf"
 zone_conf = "/etc/bind/named.conf.bindhole"  # gets a statement for each new zone

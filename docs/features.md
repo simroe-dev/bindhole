@@ -76,6 +76,52 @@ secondary servers. An import fails, and creates nothing, for a file
 
 `GET /api/zones/{zone}/file` answers with the zone file as it is on the server.
 
+## Testing records
+
+**Test a record** on the page of a zone, or `GET /api/zones/{zone}/answer?name=www&type=A`,
+asks `named` what it answers for a name of the zone right now. So it shows whether a change
+is live: one that is saved but not applied is not in the answer yet.
+
+```json
+{
+  "server": "127.0.0.1:53",
+  "status": "NOERROR",
+  "authoritative": true,
+  "records": [{"name": "www.example.com.", "ttl": 300, "type": "A", "data": "192.0.2.2"}],
+  "authority": []
+}
+```
+
+- `name` is written as in a record: `www`, a full name with a dot at the end, or `@` for the
+  zone itself. `type` is one that bindhole edits, or `SOA`.
+- Without records, `authority` has what `named` sends instead: the `SOA` record if the name or
+  the type does not exist, or the `NS` records of a delegation, with `authoritative` false.
+- bindhole asks with `dig` over TCP, from the server itself, at an address in `listen-on`. So
+  it sees what `named` answers this server, which `allow-query` or a view can make differ from
+  what others get. The query is counted and logged like any other.
+- If `named` does not answer, the error is `no_answer`.
+
+## Rate limiting
+
+Anyone can send an authoritative server queries with someone else's address, so that its
+answers flood that victim. `rate-limit` makes `named` stop when the same answer goes to one
+network more often than `responses_per_second` in a second.
+
+```console
+$ curl -X PUT -H "Authorization: Bearer $token" -H "Content-Type: application/json" \
+    -d '{"options": {"rate-limit": {"responses_per_second": 10}}}' \
+    http://localhost:8087/api/config/named
+$ bindhole reconfig
+```
+
+- Every second answer over the limit goes out truncated instead of not at all, so that a real
+  client asks again over TCP, which is never limited.
+- With `"log_only": true`, `named` only logs what it would drop, to see the effect first.
+- bindhole changes `responses-per-second` and `log-only`, and keeps other settings in the
+  statement, like `window` or `exempt-clients`. A statement with other rates, such as
+  `nxdomains-per-second`, is read-only.
+- `"rate-limit": null` removes the whole statement, with those other settings.
+
 ## Statistics
 
 `PUT /api/statistics` with `{"enabled": true}` lets `named` count queries. bindhole adds

@@ -39,6 +39,7 @@ func TestLoadDefaults(t *testing.T) {
 			Rndc:      "/usr/sbin/rndc",
 			Checkzone: "/usr/bin/named-checkzone",
 			Checkconf: "/usr/bin/named-checkconf",
+			Dig:       "/usr/bin/dig",
 			Service:   "named",
 			NamedConf: "/etc/bind/named.conf",
 			ZoneConf:  "/etc/bind/named.conf.bindhole",
@@ -68,6 +69,7 @@ rndc = "/opt/bind/rndc"
 rndc_key = "/opt/bind/key"
 checkzone = "/opt/bind/checkzone"
 checkconf = "/opt/bind/checkconf"
+dig = "/opt/bind/dig"
 service = "bind9@x.service"
 named_conf = "/opt/bind/named.conf"
 zone_conf = "/opt/bind/my zones.conf"
@@ -93,6 +95,7 @@ statistics_port = 8053
 			RndcKey:   "/opt/bind/key",
 			Checkzone: "/opt/bind/checkzone",
 			Checkconf: "/opt/bind/checkconf",
+			Dig:       "/opt/bind/dig",
 			Service:   "bind9@x.service",
 			NamedConf: "/opt/bind/named.conf",
 			ZoneConf:  "/opt/bind/my zones.conf",

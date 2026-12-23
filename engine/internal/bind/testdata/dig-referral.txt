@@ -1,0 +1,10 @@
+;; Got answer:
+;; ->>HEADER<<- opcode: QUERY, status: NOERROR, id: 20895
+;; flags: qr; QUERY: 1, ANSWER: 0, AUTHORITY: 1, ADDITIONAL: 2
+
+;; OPT PSEUDOSECTION:
+; EDNS: version: 0, flags:; udp: 1232
+; COOKIE: 28db30020120180c010000006b2b139fa67c845396b2f9f2 (good)
+;; AUTHORITY SECTION:
+sub.example.test.	300	IN	NS	ns.sub.example.test.
+

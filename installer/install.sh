@@ -38,6 +38,7 @@ detect_system() {
         *" debian "*)
             family="Debian"
             bind_package="bind9"
+            dig_package="bind9-dnsutils"
             named_conf="/etc/bind/named.conf"
             include_in="/etc/bind/named.conf.local" # the place for what admins add
             zone_conf="/etc/bind/named.conf.bindhole"
@@ -46,6 +47,7 @@ detect_system() {
         *" fedora "*)
             family="Fedora"
             bind_package="bind"
+            dig_package="bind-utils"
             named_conf="/etc/named.conf"
             include_in="${named_conf}"
             zone_conf="/etc/named.conf.bindhole"
@@ -54,6 +56,7 @@ detect_system() {
         *" suse "*)
             family="openSUSE"
             bind_package="bind"
+            dig_package="bind-utils"
             named_conf="/etc/named.conf"
             include_in="${named_conf}"
             zone_conf="/etc/named.conf.bindhole"
@@ -86,6 +89,7 @@ find_missing() {
         missing+=("${bind_package}")
         new_bind=yes
     fi
+    command -v dig >/dev/null || missing+=("${dig_package}")
     command -v curl >/dev/null || missing+=(curl)
     command -v jq >/dev/null || missing+=(jq)
 }
@@ -108,7 +112,7 @@ install_packages() {
         openSUSE) quietly zypper --non-interactive install --no-recommends "${missing[@]}" || true ;;
     esac
     # The exit codes say little: some of zypper's only hint at a restart.
-    for command in named curl jq; do
+    for command in named dig curl jq; do
         command -v "${command}" >/dev/null || die "${command} is still missing. Install it, and then start this again."
     done
     ok "Installed ${missing[*]}"

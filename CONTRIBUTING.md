@@ -25,7 +25,7 @@ license requires that you offer them its source code. This applies to forks as w
 For a large change, please open an issue first so we can talk about the approach.
 
 Version 1 is limited to zones and records (with their history, locks and zone files), the
-options in `named.conf`, control through `rndc`, query statistics and the query log. TSIG,
+options in `named.conf`, control through `rndc`, testing records, query statistics and the query log. TSIG,
 ACLs, views, DNSSEC and dynamic updates are out of scope, so a pull request for one of them
 may not be merged here. You are free to add them in a fork.
 

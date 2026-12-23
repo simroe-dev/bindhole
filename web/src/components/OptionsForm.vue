@@ -9,6 +9,7 @@ import AlertBox from "./AlertBox.vue";
 import FormField from "./FormField.vue";
 import ListenInput from "./ListenInput.vue";
 import LoadError from "./LoadError.vue";
+import RateLimitInput from "./RateLimitInput.vue";
 import VersionInput from "./VersionInput.vue";
 
 const labels: Record<keyof NamedOptions, string> = {
@@ -18,6 +19,7 @@ const labels: Record<keyof NamedOptions, string> = {
   "allow-transfer": "Give copies of whole zones to",
   recursion: "Look up names of other zones for clients",
   version: "Answer to a question for the version",
+  "rate-limit": "Same answers per second to one network",
 };
 const names = Object.keys(labels) as (keyof NamedOptions)[];
 
@@ -32,6 +34,7 @@ const saved = computed<NamedOptions>(() => ({
   "allow-transfer": null,
   recursion: null,
   version: null,
+  "rate-limit": null,
   ...store.config?.options,
 }));
 const draft = ref({ ...saved.value });
@@ -121,6 +124,12 @@ const { busy, error, run } = useTask(async () => {
             <option :value="false">No</option>
           </select>
         </FormField>
+        <RateLimitInput
+          v-else-if="name === 'rate-limit'"
+          v-model="draft[name]"
+          :label="labels[name]"
+          hint="rate-limit. Against floods that use this server to attack others. Empty: no limit, and the whole statement is removed."
+        />
         <VersionInput
           v-else
           v-model="draft[name]"

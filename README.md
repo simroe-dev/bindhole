@@ -33,10 +33,11 @@ With bindhole you can:
   deleted zone.
 - Lock the records of one name and type, so they stay as they are until someone unlocks
   them.
+- Test what `named` answers for a name right now, to see that a change is live.
 - Create a zone from an existing zone file, and download the file of any zone that bindhole
   can edit.
 - Edit a safe subset of the `options` in `named.conf`, such as `listen-on`, `allow-query`,
-  `allow-transfer` and `recursion`. bindhole keeps its zone statements in an include file of
+  `allow-transfer`, `recursion` and `rate-limit`. bindhole keeps its zone statements in an include file of
   their own. Every change has to pass `named-checkconf`.
 - See the status of BIND, reload it or reconfigure it through `rndc`, and restart it through
   `systemctl`.
@@ -78,7 +79,7 @@ $ sudo bash bindhole/installer/install.sh
 
 It asks before it changes anything, and then it
 
-- installs BIND, `curl` and `jq` with the package manager, if they are missing,
+- installs BIND, `dig`, `curl` and `jq` with the package manager, if they are missing,
 - creates `/etc/bindhole/bindhole.conf` with the paths that your system uses for BIND
   (see [Configuration](docs/configuration.md)),
 - adds one line to BIND's configuration that includes the file with your zones,
@@ -151,6 +152,9 @@ into the zone `2.0.192.in-addr.arpa`, and `192.0.2.25` into the name `25` in it.
 ones that your mail depends on, until you **Unlock** them. You can give a reason, and anyone
 who runs into the lock will see it. See [Locks](docs/features.md#locks) for what a lock
 prevents.
+
+**Test a record** on a zone's page asks `named` what it answers right now, so you can see
+that a change is live. See [Testing records](docs/features.md#testing-records).
 
 To import a zone, for example from another server, choose **From a zone file** under **New
 zone**. **Export** on a zone's page downloads its file, comments included. See

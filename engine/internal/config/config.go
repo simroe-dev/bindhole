@@ -46,6 +46,7 @@ type Bind struct {
 	RndcKey   string `toml:"rndc_key"` // for rndc -k, empty: rndc's own default
 	Checkzone string `toml:"checkzone"`
 	Checkconf string `toml:"checkconf"`
+	Dig       string `toml:"dig"`     // asks named what it answers
 	Service   string `toml:"service"` // the systemd unit of named
 	NamedConf string `toml:"named_conf"`
 	ZoneConf  string `toml:"zone_conf"` // has the zone statements of bindhole
@@ -68,6 +69,7 @@ func defaults() Config {
 			Rndc:      "/usr/sbin/rndc",
 			Checkzone: "/usr/bin/named-checkzone",
 			Checkconf: "/usr/bin/named-checkconf",
+			Dig:       "/usr/bin/dig",
 			Service:   "named",
 			NamedConf: "/etc/bind/named.conf",
 			ZoneConf:  "/etc/bind/named.conf.bindhole",
@@ -178,6 +180,7 @@ func (c Config) validate() error {
 		{"bind.rndc", c.Bind.Rndc},
 		{"bind.checkzone", c.Bind.Checkzone},
 		{"bind.checkconf", c.Bind.Checkconf},
+		{"bind.dig", c.Bind.Dig},
 		{"bind.named_conf", c.Bind.NamedConf},
 		{"bind.zone_conf", c.Bind.ZoneConf},
 		{"bind.zone_dir", c.Bind.ZoneDir},

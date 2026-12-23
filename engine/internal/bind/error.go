@@ -29,6 +29,7 @@ const (
 	ConfigUnsupported = "config_unsupported" // named.conf is not how bindhole needs it
 	ConfigRejected    = "config_rejected"    // named would not accept the result
 	Busy              = "busy"               // someone else is changing the file
+	NoAnswer          = "no_answer"          // named did not answer a query
 )
 
 func (e *Error) Error() string { return e.Message }

@@ -192,6 +192,7 @@ func newHandler(cfg config.Config, configPath string, traffic *bind.Traffic) (ht
 		SessionTimeout: cfg.Auth.SessionTimeout,
 		Hosts:          hosts,
 		StatisticsPort: cfg.Bind.StatisticsPort,
+		Dig:            bind.Dig{Path: cfg.Bind.Dig},
 	}))
 	return mux, nil
 }

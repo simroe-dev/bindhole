@@ -1,5 +1,6 @@
 import { getSession, request, type Session } from "./client";
 import type {
+  Answer,
   BindCommand,
   DnsRecord,
   Info,
@@ -103,6 +104,11 @@ export const api = {
     request<void>(
       "DELETE",
       `${zonePath(zone)}/locks?${new URLSearchParams({ name, type })}`,
+    ),
+  testRecord: (zone: string, name: string, type: string) =>
+    request<Answer>(
+      "GET",
+      `${zonePath(zone)}/answer?${new URLSearchParams({ name, type })}`,
     ),
   // For a link: the browser then saves the file, with the session's cookie.
   zoneFileUrl: (zone: string) => `/api${zonePath(zone)}/file`,

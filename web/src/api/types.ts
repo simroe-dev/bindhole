@@ -103,6 +103,12 @@ export interface Listen {
   addresses: string[];
 }
 
+/** How often named answers one network with the same answer, and no more. */
+export interface RateLimit {
+  responses_per_second: number;
+  log_only: boolean; // only log what it would drop
+}
+
 /** The options of named that bindhole can edit. null means that one is not set. */
 export interface NamedOptions {
   "listen-on": Listen | null;
@@ -111,6 +117,24 @@ export interface NamedOptions {
   "allow-transfer": string[] | null;
   recursion: boolean | null;
   version: string | null; // "none" for no answer at all
+  "rate-limit": RateLimit | null;
+}
+
+/** A record as named answers it. */
+export interface AnsweredRecord {
+  name: string;
+  ttl: number;
+  type: string;
+  data: string;
+}
+
+/** What named answers to one query of this server. */
+export interface Answer {
+  server: string; // that was asked, like 127.0.0.1:53
+  status: string; // like NOERROR or NXDOMAIN
+  authoritative: boolean; // false for a referral to another server
+  records: AnsweredRecord[];
+  authority: AnsweredRecord[]; // without records: the SOA or NS records
 }
 
 export interface NamedConfig {

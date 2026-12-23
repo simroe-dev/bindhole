@@ -1,8 +1,8 @@
 # REST API
 
 The web UI uses this API, and scripts can use it too. [History, locks,
-zone files, statistics and the query log](features.md) are described on
-a page of their own.
+zone files, testing records, rate limiting, statistics and the query
+log](features.md) are described on a page of their own.
 
 | Request                                            | Credentials      | What it does                             |
 |----------------------------------------------------|------------------|------------------------------------------|
@@ -31,6 +31,7 @@ a page of their own.
 | `POST /api/zones/{zone}/history/{version}/restore` | session or token | put a zone back as it was                |
 | `GET /api/deleted-zones`                           | session or token | list deleted zones that have a history   |
 | `GET /api/zones/{zone}/file`                       | session or token | download the zone file                   |
+| `GET /api/zones/{zone}/answer?name=www&type=A`     | session or token | what `named` answers right now           |
 | `GET /api/zones/{zone}/locks`                      | session or token | list the locks of a zone                 |
 | `POST /api/zones/{zone}/locks`                     | session or token | lock the records of a name and type      |
 | `DELETE /api/zones/{zone}/locks?name=www&type=A`   | session or token | unlock them                              |
@@ -170,6 +171,7 @@ they are in. An option that is not set is `null`:
     "listen-on": {"port": null, "addresses": ["any"]},
     "listen-on-v6": {"port": null, "addresses": ["any"]},
     "querylog": null,
+    "rate-limit": {"responses_per_second": 10, "log_only": false},
     "recursion": false,
     "version": "none"
   },
@@ -199,6 +201,7 @@ starts, so switch the log with [`PUT /api/querylog`](features.md#query-log).
 | `recursion`                 | look up names of other zones for clients?                 | yes, for the networks of the server           |
 | `version`                   | answer to a query for the version; `"none"` for no answer | the real version                              |
 | `querylog`                  | log each query, see [Query log](features.md#query-log)               | off, unless `logging` has `category queries`  |
+| `rate-limit`                | same answers per second to one network, see [Rate limiting](features.md#rate-limiting) | no limit |
 
 - A list can have addresses, networks like `192.0.2.0/24`, the words `any`, `none`,
   `localhost` and `localnets`, and names of `acl` statements. A `!` in front means

@@ -13,14 +13,14 @@ detect() {
     printf '%s\n' "$@" >/tmp/os-release
     bash -c 'source "$1"
         detect_system /tmp/os-release
-        echo "${family} ${bind_package} ${include_in}:${named_conf} ${zone_conf} ${zone_dir}"' \
+        echo "${family} ${bind_package} ${dig_package} ${include_in}:${named_conf} ${zone_conf} ${zone_dir}"' \
         - "${release}/installer/install.sh"
 }
 
 @test "It knows how the systems package BIND" {
-    local debian="Debian bind9 /etc/bind/named.conf.local:/etc/bind/named.conf /etc/bind/named.conf.bindhole /etc/bind/zones"
-    local fedora="Fedora bind /etc/named.conf:/etc/named.conf /etc/named.conf.bindhole /var/named/bindhole"
-    local suse="openSUSE bind /etc/named.conf:/etc/named.conf /etc/named.conf.bindhole /var/lib/named/bindhole"
+    local debian="Debian bind9 bind9-dnsutils /etc/bind/named.conf.local:/etc/bind/named.conf /etc/bind/named.conf.bindhole /etc/bind/zones"
+    local fedora="Fedora bind bind-utils /etc/named.conf:/etc/named.conf /etc/named.conf.bindhole /var/named/bindhole"
+    local suse="openSUSE bind bind-utils /etc/named.conf:/etc/named.conf /etc/named.conf.bindhole /var/lib/named/bindhole"
 
     [[ "$(detect ID=debian 'VERSION_ID="12"')" == "${debian}" ]]
     [[ "$(detect ID=debian)" == "${debian}" ]] # testing has no version
@@ -125,6 +125,7 @@ detect() {
     check 0 detect "$(</etc/os-release)"
     [[ "${output}" == *":${settings# }" ]]
     [[ "$(login "correct horse")" == 200 ]]
+    check 0 command -v dig # asks BIND for the record test
     check 0 bindhole version
 }
 

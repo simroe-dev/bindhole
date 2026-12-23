@@ -16,6 +16,7 @@ import BulkActions from "../components/BulkActions.vue";
 import LoadError from "../components/LoadError.vue";
 import LockDialog from "../components/LockDialog.vue";
 import RecordDialog from "../components/RecordDialog.vue";
+import TestRecordDialog from "../components/TestRecordDialog.vue";
 import ZoneSettingsDialog from "../components/ZoneSettingsDialog.vue";
 import { addressOf, fullName, mailFromName } from "../lib/names";
 import { formatData } from "../lib/records";
@@ -161,7 +162,7 @@ async function removeLock(lock: RecordLock): Promise<void> {
 
 // --- changes ---
 
-const dialog = ref<"settings" | "delete">();
+const dialog = ref<"settings" | "delete" | "test">();
 const editing = ref<DnsRecord | null>(); // null for a new record
 const removing = ref<DnsRecord>();
 const changed = ref(""); // the ID of the last record that was added or changed
@@ -257,6 +258,14 @@ async function removeZone(): Promise<void> {
       >
         Export
       </a>
+      <button
+        v-if="settings"
+        type="button"
+        class="button"
+        @click="dialog = 'test'"
+      >
+        Test a record
+      </button>
       <button
         v-if="settings"
         type="button"
@@ -534,6 +543,11 @@ async function removeZone(): Promise<void> {
     :add="addLock"
     :remove="removeLock"
     @close="locking = undefined"
+  />
+  <TestRecordDialog
+    v-if="dialog === 'test'"
+    :zone="zone"
+    @close="dialog = undefined"
   />
   <ZoneSettingsDialog
     v-if="dialog === 'settings' && settings"

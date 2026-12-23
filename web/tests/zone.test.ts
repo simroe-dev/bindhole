@@ -530,3 +530,30 @@ test("a refused batch keeps the selection, a filter drops it", async () => {
   await fill({ "Search in names and data": "ns1" });
   expect(text()).not.toContain("selected");
 });
+
+test("test a record", async () => {
+  const path = `GET ${page}/answer?name=www&type=A`;
+  const www = { name: "www.example.com.", ttl: 300, type: "A" };
+  const { answers } = serveZone(few(), {
+    [path]: {
+      server: "127.0.0.1:53",
+      status: "NOERROR",
+      authoritative: true,
+      records: [{ ...www, data: "192.0.2.2" }],
+      authority: [],
+    },
+  });
+  await open(page);
+  await click("Test a record");
+  await fill({ Name: " www ", Type: "A" });
+  await click("Test");
+  expect(texts("dialog li")).toEqual(["www.example.com. 300 A 192.0.2.2"]);
+  expect(text()).toContain("named answers:");
+
+  answers[path] = new Refusal(502, "no_answer", "named does not answer.");
+  await click("Test");
+  expect(texts("dialog [role=alert]")).toEqual(["named does not answer."]);
+  expect(texts("dialog li")).toEqual([]);
+  await click("Close");
+  expect(document.querySelector("dialog")).toBeNull();
+});

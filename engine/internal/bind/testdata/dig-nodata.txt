@@ -1,0 +1,10 @@
+;; Got answer:
+;; ->>HEADER<<- opcode: QUERY, status: NOERROR, id: 55919
+;; flags: qr aa; QUERY: 1, ANSWER: 0, AUTHORITY: 1, ADDITIONAL: 1
+
+;; OPT PSEUDOSECTION:
+; EDNS: version: 0, flags:; udp: 1232
+; COOKIE: b779fcbbd6dd222d010000006b2b139fcb279b40bd349ae0 (good)
+;; AUTHORITY SECTION:
+example.test.		60	IN	SOA	ns1.example.test. admin.example.test. 1 3600 600 86400 60
+

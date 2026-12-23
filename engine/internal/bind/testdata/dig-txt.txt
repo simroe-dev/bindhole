@@ -1,0 +1,13 @@
+;; Got answer:
+;; ->>HEADER<<- opcode: QUERY, status: NOERROR, id: 40423
+;; flags: qr aa; QUERY: 1, ANSWER: 1, AUTHORITY: 1, ADDITIONAL: 2
+
+;; OPT PSEUDOSECTION:
+; EDNS: version: 0, flags:; udp: 1232
+; COOKIE: c1627c9e85fc6752010000006b2b139f2dbeadd7899255c9 (good)
+;; ANSWER SECTION:
+any.example.test.	300	IN	TXT	"wild  card" "two ; strings \"quoted\""
+
+;; AUTHORITY SECTION:
+example.test.		300	IN	NS	ns1.example.test.
+

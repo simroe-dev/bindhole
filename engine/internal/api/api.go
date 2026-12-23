@@ -44,6 +44,7 @@ type Options struct {
 	SavePassword   func(auth.Hash) error // makes a new password permanent
 	SessionTimeout time.Duration
 	Hosts          []string // the server's names, which logins may use
+	Dig            bind.Dig // asks named what it answers
 }
 
 type server struct {
@@ -53,6 +54,7 @@ type server struct {
 	zones    *bind.Zones
 	journal  bind.Journal
 	traffic  *bind.Traffic
+	dig      bind.Dig
 	token    string
 	hosts    []string
 	sessions *auth.Sessions
@@ -96,6 +98,7 @@ func (s *server) routes() []route {
 		{"PUT /api/zones/{zone}", admin, s.updateZone},
 		{"DELETE /api/zones/{zone}", admin, s.deleteZone},
 		{"GET /api/zones/{zone}/file", admin, s.exportZone},
+		{"GET /api/zones/{zone}/answer", admin, s.testRecord},
 		{"GET /api/zones/{zone}/locks", admin, s.listLocks},
 		{"POST /api/zones/{zone}/locks", admin, s.lockRecords},
 		{"DELETE /api/zones/{zone}/locks", admin, s.unlockRecords},
@@ -133,6 +136,7 @@ func newServer(o Options) *server {
 		zones:          o.Zones,
 		journal:        o.Journal,
 		traffic:        o.Traffic,
+		dig:            o.Dig,
 		statisticsPort: o.StatisticsPort,
 		token:          o.Token,
 		hosts:          o.Hosts,
@@ -289,6 +293,7 @@ var errorStatus = map[string]int{
 	bind.Busy:              http.StatusConflict,
 	bind.ZoneRejected:      http.StatusUnprocessableEntity,
 	bind.ConfigRejected:    http.StatusUnprocessableEntity,
+	bind.NoAnswer:          http.StatusBadGateway,
 }
 
 func bindError(w http.ResponseWriter, r *http.Request, err error) {

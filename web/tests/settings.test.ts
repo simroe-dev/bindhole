@@ -210,3 +210,27 @@ test("the colours", async () => {
   await click("Dark colours");
   expect(dataset.theme).toBe("dark");
 });
+
+test("the rate limit", async () => {
+  const limit = { responses_per_second: 5, log_only: false };
+  const limited = { ...config, options: { "rate-limit": limit } };
+  const { changes } = serve({
+    "GET /config/named": limited,
+    "PUT /config/named": limited,
+  });
+  await open("/settings");
+  const name = "Same answers per second to one network";
+  expect(field(name).value).toBe("5");
+
+  await fill({ [name]: "20" });
+  field("Only log what it would drop, and drop nothing").click();
+  await settle();
+  await click("Save options");
+  await fill({ [name]: "" });
+  await click("Save options");
+
+  expect(changes.map((c) => c.body)).toEqual([
+    { options: { "rate-limit": { responses_per_second: 20, log_only: true } } },
+    { options: { "rate-limit": null } },
+  ]);
+});

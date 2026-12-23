@@ -1,4 +1,5 @@
 import { expect, test, vi } from "vitest";
+import { summary } from "../src/lib/answer";
 import { formatData, recordData } from "../src/lib/records";
 import { useLoad, useTask, UserError } from "../src/lib/task";
 import { duration } from "../src/lib/time";
@@ -108,4 +109,21 @@ test("data stay when they cannot be loaded again", async () => {
     expect(data.value).toBe(i === 2 ? "answer 2" : "answer 0");
     expect(error.value).toBe(i === 1 ? "There is no answer." : "");
   }
+});
+
+test("what an answer of named means", () => {
+  const empty = {
+    server: "127.0.0.1:53",
+    status: "NOERROR",
+    authoritative: true,
+    records: [],
+    authority: [],
+  };
+  const of = (change: Partial<typeof empty>) =>
+    summary({ ...empty, ...change });
+  expect(of({})).toBe("The name exists, but it has no record of this type.");
+  expect(of({ authoritative: false })).toContain("Another name server");
+  expect(of({ status: "NXDOMAIN" })).toBe("The name does not exist.");
+  expect(of({ status: "REFUSED" })).toContain("refuses");
+  expect(of({ status: "SERVFAIL" })).toBe("named answers SERVFAIL.");
 });

@@ -1,0 +1,14 @@
+;; Got answer:
+;; ->>HEADER<<- opcode: QUERY, status: NOERROR, id: 42670
+;; flags: qr aa; QUERY: 1, ANSWER: 2, AUTHORITY: 1, ADDITIONAL: 2
+
+;; OPT PSEUDOSECTION:
+; EDNS: version: 0, flags:; udp: 1232
+; COOKIE: e23f671b35f1e265010000006b2b139f3d58c1938c3e9fd5 (good)
+;; ANSWER SECTION:
+alias.example.test.	300	IN	CNAME	www.example.test.
+www.example.test.	300	IN	A	192.0.2.2
+
+;; AUTHORITY SECTION:
+example.test.		300	IN	NS	ns1.example.test.
+
