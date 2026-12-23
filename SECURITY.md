@@ -21,7 +21,7 @@ Leave out real passwords, API tokens and private zone data.
 
 ## Supported versions
 
-Only the latest version, currently 1.0.0, gets fixes. There are no prebuilt binaries.
+Only the latest version, currently 1.1.0, gets fixes. There are no prebuilt binaries.
 
 ## What to report
 

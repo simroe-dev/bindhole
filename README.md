@@ -6,7 +6,7 @@
 
 bindhole manages an authoritative BIND DNS server through a web interface.
 
-Version 1.0.0 is the first release. It has the daemon with its web UI and REST API, the
+Version 1.1.0 is the latest release. It has the daemon with its web UI and REST API, the
 installer, the `bindhole` command and the tests. There are no prebuilt binaries, so you have
 to build bindhole yourself.
 
