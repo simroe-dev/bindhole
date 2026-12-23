@@ -71,18 +71,15 @@ detect_system() {
     esac
     system="${PRETTY_NAME}"
 
-    local major="${VERSION_ID%%.*}" tested=""
+    local major="${VERSION_ID%%.*}" oldest="" # the oldest tested release
     case "${ID}" in
-        debian) # testing has no version
-            if [[ -z "${major}" || "${major}" -ge 12 ]]; then tested=yes; fi
-            ;;
-        ubuntu)
-            if [[ "${major}" -ge 22 ]]; then tested=yes; fi
-            ;;
-        fedora | opensuse-leap | opensuse-tumbleweed) tested=yes ;;
+        debian) oldest=13 major="${major:-13}" ;; # testing has no version
+        ubuntu) oldest=26 ;;
+        opensuse-leap) oldest=16 ;;
+        fedora | opensuse-tumbleweed) oldest=0 major=0 ;;
     esac
-    if [[ -z "${tested}" ]]; then
-        info "Nobody has tested bindhole on ${system}. It goes on as on ${family}."
+    if [[ -z "${oldest}" || "${major}" -lt "${oldest}" ]]; then
+        info "bindhole is not tested on ${system}. It goes on as on ${family}."
     fi
 }
 

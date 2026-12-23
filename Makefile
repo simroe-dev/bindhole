@@ -13,8 +13,8 @@ SHELLCHECK_IMAGE ?= docker.io/koalaman/shellcheck:stable
 PULL ?= --pull
 
 # The system of the server for `make test-installer` and `make e2e`. The installer also
-# supports other releases of Debian, and ubuntu, fedora, opensuse/leap and opensuse/tumbleweed.
-TEST_IMAGE ?= docker.io/library/debian:bookworm
+# supports ubuntu, fedora, opensuse/leap and opensuse/tumbleweed.
+TEST_IMAGE ?= docker.io/library/debian:trixie
 # For systemd in the container; the capability is for sudo on Fedora, which reads
 # /etc/shadow. Docker does not know --systemd and needs other options.
 TEST_OPTIONS ?= --systemd=always --cap-add=DAC_READ_SEARCH

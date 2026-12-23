@@ -10,8 +10,8 @@ if command -v apt-get; then
     rm -f /usr/sbin/policy-rc.d # in some images, it keeps all services from starting
 elif command -v zypper; then
     # 106: installed, but a repository was unreachable.
-    zypper --non-interactive install --no-recommends systemd iproute2 sudo diffutils bats expect openssl \
-        tar gzip || [ $? -eq 106 ] # the image of Leap has no tar, a server does
+    zypper --non-interactive install --no-recommends systemd iproute2 sudo \
+        diffutils bats expect openssl || [ $? -eq 106 ]
 else
     dnf install -y --setopt=install_weak_deps=False systemd iproute sudo diffutils bats expect openssl
 fi

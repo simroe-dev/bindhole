@@ -29,7 +29,7 @@ jobs:
           persist-credentials: false
       - run: make ${{ matrix.target }}
 
-  # All systems that the installer supports.
+  # The newest release of each system that the installer supports.
   systems:
     name: ${{ matrix.image }}
     runs-on: ubuntu-26.04
@@ -38,13 +38,9 @@ jobs:
       fail-fast: false
       matrix:
         image:
-          - debian:12
           - debian:13
-          - ubuntu:22.04
-          - ubuntu:24.04
           - ubuntu:26.04
           - fedora:latest
-          - opensuse/leap:15.6
           - opensuse/leap:16.0
           - opensuse/tumbleweed:latest
     steps:

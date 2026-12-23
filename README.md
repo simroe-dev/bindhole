@@ -55,16 +55,16 @@ The web UI uses session cookies with CSRF protection. The command line (`bindhol
 `bindhole zones list` and so on) talks to the REST API with a bearer token.
 
 The installer adds BIND if it is missing, sets everything up, and upgrades bindhole later.
-It supports Debian 12+, Ubuntu 22.04+, Fedora and openSUSE.
+It supports Debian 13+, Ubuntu 26.04+, Fedora, and openSUSE Leap 16.0+ and Tumbleweed.
 
 Version 1 does not cover TSIG keys, ACL management, BIND views, DNSSEC or dynamic updates
 (nsupdate).
 
 ## Installation
 
-You need a server with systemd that runs Debian 12 or later, Ubuntu 22.04 or later, Fedora,
-openSUSE Leap or openSUSE Tumbleweed. It is fine if BIND is already installed and has zones
-of its own.
+You need a server with systemd that runs Debian 13 or later, Ubuntu 26.04 or later, Fedora,
+openSUSE Leap 16.0 or later, or openSUSE Tumbleweed. It is fine if BIND is already installed
+and has zones of its own.
 
 Install bindhole with one command on the server. It needs no copy of the source:
 

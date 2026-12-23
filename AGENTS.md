@@ -33,7 +33,7 @@ it safely edits zone files and `named.conf`, validates and applies changes via
 - `make help` lists every target. Verification: `make test-engine`, `make test-web`, `make lint-shell`, `make test-installer`, `make e2e`; full build: `make build`.
 - podman cannot run inside Claude Code's sandboxed Bash environment (`/run` is a read-only tmpfs there, and podman needs `/run/user/<uid>/libpod`); container commands run outside the sandbox via the permission prompt.
 - Cache volumes (`bindhole-gocache`, `bindhole-gomod`, `bindhole-nodemodules`) keep repeat container runs fast; `make distclean` removes them.
-- Installed scripts must remain executable; keep them bash-compatible across all supported distros (Debian 12+/Ubuntu 22.04+, openSUSE, Fedora).
+- Installed scripts must remain executable; keep them bash-compatible across all supported distros (Debian 13+/Ubuntu 26.04+, openSUSE Leap 16+ and Tumbleweed, Fedora).
 
 ## Testing instructions
 

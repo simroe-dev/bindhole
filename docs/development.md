@@ -18,13 +18,13 @@ $ make dev              # engine :8080 + Vite dev server :5173 for the browser
 
 Override the runtime with `make CONTAINER=docker <target>`. That works for all targets but
 `make test-installer` and `make e2e`, which need podman, as they start a container with
-systemd. Those two use Debian 12, unless you name another system, like
+systemd. Those two use Debian 13, unless you name another system, like
 `make e2e TEST_IMAGE=fedora:latest`. Cache volumes (`bindhole-gocache`, `bindhole-gomod`,
 `bindhole-nodemodules`) keep repeat runs fast; `make distclean` removes them.
 
 [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) is a workflow for GitHub Actions
-that runs all of these tests, on every system that the installer supports.
-[AGENTS.md](../AGENTS.md) describes the layout of the code and the rules for changes.
+that runs all of these tests, on the newest release of each system that the installer
+supports. [AGENTS.md](../AGENTS.md) describes the layout of the code and the rules for changes.
 
 With `make dev` running, open http://localhost:5173 and log in with the password
 `bindhole`. A change in `web/` is visible at once; one in `engine/` needs a

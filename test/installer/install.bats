@@ -22,23 +22,25 @@ detect() {
     local fedora="Fedora bind bind-utils /etc/named.conf:/etc/named.conf /etc/named.conf.bindhole /var/named/bindhole"
     local suse="openSUSE bind bind-utils /etc/named.conf:/etc/named.conf /etc/named.conf.bindhole /var/lib/named/bindhole"
 
-    [[ "$(detect ID=debian 'VERSION_ID="12"')" == "${debian}" ]]
+    [[ "$(detect ID=debian 'VERSION_ID="13"')" == "${debian}" ]]
     [[ "$(detect ID=debian)" == "${debian}" ]] # testing has no version
-    [[ "$(detect ID=ubuntu ID_LIKE=debian 'VERSION_ID="22.04"')" == "${debian}" ]]
+    [[ "$(detect ID=ubuntu ID_LIKE=debian 'VERSION_ID="26.04"')" == "${debian}" ]]
     [[ "$(detect ID=fedora VERSION_ID=45)" == "${fedora}" ]]
-    [[ "$(detect 'ID="opensuse-leap"' 'ID_LIKE="suse opensuse"' 'VERSION_ID="15.6"')" == "${suse}" ]]
+    [[ "$(detect 'ID="opensuse-leap"' 'ID_LIKE="suse opensuse"' 'VERSION_ID="16.0"')" == "${suse}" ]]
     [[ "$(detect 'ID="opensuse-tumbleweed"' 'ID_LIKE="opensuse suse"' 'VERSION_ID="20261214"')" == "${suse}" ]]
 }
 
-@test "It warns about a system that only resembles one of these" {
-    check 0 detect ID=debian 'VERSION_ID="11"' 'PRETTY_NAME="Debian GNU/Linux 11 (bullseye)"'
-    has "Nobody has tested bindhole on Debian GNU/Linux 11 (bullseye). It goes on as on Debian."
-    check 0 detect ID=ubuntu ID_LIKE=debian 'VERSION_ID="20.04"' 'PRETTY_NAME="Ubuntu 20.04.6 LTS"'
-    has "Nobody has tested bindhole on Ubuntu 20.04.6 LTS." "Debian bind9 "
+@test "It warns about a system that bindhole is not tested on" {
+    check 0 detect ID=debian 'VERSION_ID="12"' 'PRETTY_NAME="Debian GNU/Linux 12 (bookworm)"'
+    has "bindhole is not tested on Debian GNU/Linux 12 (bookworm). It goes on as on Debian."
+    check 0 detect ID=ubuntu ID_LIKE=debian 'VERSION_ID="24.04"' 'PRETTY_NAME="Ubuntu 24.04 LTS"'
+    has "bindhole is not tested on Ubuntu 24.04 LTS." "Debian bind9 "
+    check 0 detect 'ID="opensuse-leap"' 'ID_LIKE="suse opensuse"' 'VERSION_ID="15.6"' 'PRETTY_NAME="openSUSE Leap 15.6"'
+    has "bindhole is not tested on openSUSE Leap 15.6." "openSUSE bind "
     check 0 detect ID=linuxmint 'ID_LIKE="ubuntu debian"' 'VERSION_ID="22"' 'PRETTY_NAME="Linux Mint 22"'
-    has "Nobody has tested bindhole on Linux Mint 22." "Debian bind9 "
+    has "bindhole is not tested on Linux Mint 22." "Debian bind9 "
     check 0 detect 'ID="rocky"' 'ID_LIKE="rhel centos fedora"' 'VERSION_ID="9.5"' 'PRETTY_NAME="Rocky Linux 9.5"'
-    has "Nobody has tested bindhole on Rocky Linux 9.5. It goes on as on Fedora." "Fedora bind "
+    has "bindhole is not tested on Rocky Linux 9.5. It goes on as on Fedora." "Fedora bind "
 
     check 1 detect ID=arch 'PRETTY_NAME="Arch Linux"'
     has "bindhole does not work on Arch Linux, only on Debian, Ubuntu, Fedora and openSUSE."

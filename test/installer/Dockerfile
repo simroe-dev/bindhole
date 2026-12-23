@@ -1,6 +1,6 @@
 # For `make test-installer` and `make e2e`: like a small server, with systemd, but without
 # BIND and the other packages that the installer has to install.
-ARG BASE=docker.io/library/debian:bookworm
+ARG BASE=docker.io/library/debian:trixie
 FROM ${BASE}
 COPY prepare.sh /
 RUN sh /prepare.sh
