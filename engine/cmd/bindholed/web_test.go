@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"crypto/tls"
 	"crypto/x509"
 	"io/fs"
@@ -13,7 +12,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"bindhole/engine/internal/config"
 )
@@ -76,33 +74,9 @@ func startTLS(t *testing.T) (path, plain, secure string) {
 	}
 	path = writeConfig(t, plain)
 	prepend(t, path, "tls = true\ntls_port = "+port+"\n")
-	socket := filepath.Join(t.TempDir(), "notify")
-	systemd, err := net.ListenPacket("unixgram", socket)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { systemd.Close() })
-	t.Setenv("NOTIFY_SOCKET", socket)
-
-	ctx, stop := context.WithCancel(context.Background())
-	done := make(chan error, 1)
-	go func() { done <- run(ctx, path) }()
-	t.Cleanup(func() {
-		stop()
-		select {
-		case err := <-done:
-			if err != nil {
-				t.Errorf("after the stop: %v", err)
-			}
-		case <-time.After(15 * time.Second):
-			t.Error("the server does not stop")
-		}
-	})
-	message := make([]byte, 100)
-	systemd.SetReadDeadline(time.Now().Add(10 * time.Second))
-	if n, _, err := systemd.ReadFrom(message); err != nil || string(message[:n]) != "READY=1" {
-		t.Fatalf("the message for systemd is %q, %v", message[:n], err)
-	}
+	at := testSockets(t)
+	startWorker(t, path, at)
+	startFront(t, at)
 	return path, plain, secure
 }
 
@@ -159,9 +133,13 @@ func TestRunWithHalfACertificate(t *testing.T) {
 	if err := os.WriteFile(cert, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	err := run(t.Context(), path)
+	at := testSockets(t)
+	err := runWorker(t.Context(), path, at)
 	if err == nil || !strings.Contains(err.Error(), "privkey.pem is missing") {
 		t.Errorf("got %v", err)
+	}
+	if err := runFront(t.Context(), at.front); err == nil {
+		t.Error("the web UI starts without the worker")
 	}
 	if conn, err := net.Dial("tcp4", plain); err == nil {
 		conn.Close()

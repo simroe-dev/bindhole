@@ -55,12 +55,24 @@ setup_file() { reinstall; }
     [[ "$(login "correct horse")" == 200 ]]
 }
 
-# The service gives up most of root's rights, so what needs the others has to be tried.
-@test "bindholed keeps only the rights that it needs for zone files of other users" {
-    local pid user file
+@test "The web UI runs without rights of root" {
+    local pid
     pid="$(systemctl show --property MainPID --value bindholed)"
-    # CHOWN, DAC_OVERRIDE, FOWNER and NET_BIND_SERVICE
-    grep -qx $'CapBnd:\t000000000000040b' "/proc/${pid}/status"
+    [[ "$(stat -c %U "/proc/${pid}")" == bindhole-web ]]
+    # Only to listen on a port below 1024.
+    grep -qx $'CapEff:\t0000000000000400' "/proc/${pid}/status"
+    grep -qx $'CapBnd:\t0000000000000400' "/proc/${pid}/status"
+    [[ "$(stat -c '%U:%G %a' /run/bindhole/worker.sock)" == "root:bindhole-web 660" ]]
+    check 1 sudo -u someone test -w /run/bindhole/worker.sock
+}
+
+# The worker gives up most of root's rights, so what needs the others has to be tried.
+@test "The worker keeps only the rights that it needs for zone files of other users" {
+    local pid user file
+    pid="$(systemctl show --property MainPID --value bindholed-worker)"
+    [[ "$(stat -c %U "/proc/${pid}")" == root ]]
+    # CHOWN, DAC_OVERRIDE and FOWNER
+    grep -qx $'CapBnd:\t000000000000000b' "/proc/${pid}/status"
 
     create_zone owned.test
     file="$(bindholed --get bind.zone_dir)/owned.test.zone"
@@ -162,6 +174,7 @@ setup_file() { reinstall; }
     has "permission denied"
 
     usermod -aG bindhole someone
+    check 1 sudo -u someone test -w /run/bindhole/worker.sock
     check 0 sudo -u someone /usr/local/bin/bindhole status
     has "bindholed v0.0.0-test runs." "BIND 9." "1 zone with 3 records"
     has_no "The web UI is at"
@@ -187,8 +200,23 @@ setup_file() { reinstall; }
     check 1 sudo -u someone /usr/local/bin/bindhole status
     has "bindholed does not run."
     systemctl start bindholed
-    systemctl reset-failed bindholed # or later tests restart it too often
+    forget_starts
     gpasswd -d someone bindhole
+}
+
+@test "bindholed works again after its worker has failed" {
+    local old new
+    old="$(systemctl show --property MainPID --value bindholed-worker)"
+    systemctl kill --signal KILL bindholed-worker
+    for _ in {1..100}; do # until systemd has started it again, after RestartSec
+        new="$(systemctl show --property MainPID --value bindholed-worker)"
+        [[ "${new}" != 0 && "${new}" != "${old}" ]] && systemctl is-active --quiet bindholed &&
+            break
+        sleep 0.2
+    done
+    check 0 bindhole status
+    has "bindholed v0.0.0-test runs." "BIND 9."
+    forget_starts
 }
 
 @test "password takes a password from a pipe" {
@@ -308,22 +336,24 @@ TABLE
 @test "A stop lets a running change finish" {
     local config=/etc/bindhole/bindhole.conf request answered=0
     [[ "$(systemctl show --property TimeoutStopUSec --value bindholed)" == "1min 30s" ]]
+    [[ "$(systemctl show --property TimeoutStopUSec --value bindholed-worker)" == "1min 30s" ]]
 
     save "${config}"
-    printf '#!/bin/sh\ntouch /tmp/checking\nsleep 3\nexec %s "$@"\n' "$(bindholed --get bind.checkzone)" \
+    # Not in /tmp, which the worker has for itself.
+    printf '#!/bin/sh\ntouch /run/checking\nsleep 3\nexec %s "$@"\n' "$(bindholed --get bind.checkzone)" \
         >/usr/local/bin/slow-checkzone
     chmod 755 /usr/local/bin/slow-checkzone
     sed -i 's|^\[bind\]$|&\ncheckzone = "/usr/local/bin/slow-checkzone"|' "${config}"
     systemctl restart bindholed
-    rm -f /tmp/checking
+    rm -f /run/checking
 
     api POST zones/example.com/records '{"name": "slow", "type": "A", "data": ["192.0.2.81"]}' >/dev/null 3>&- &
     request=$!
     for _ in {1..100}; do # until bindholed checks the zone
-        [[ ! -e /tmp/checking ]] || break
+        [[ ! -e /run/checking ]] || break
         sleep 0.1
     done
-    [[ -e /tmp/checking ]]
+    [[ -e /run/checking ]]
     systemctl stop bindholed
     wait "${request}" || answered=$?
     restore "${config}"

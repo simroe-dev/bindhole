@@ -20,13 +20,17 @@ import (
 
 	"bindhole/engine/internal/config"
 	"bindhole/engine/internal/tlscert"
+	"bindhole/engine/internal/worker"
 )
 
-// Through this socket, the members of the group run bindhole status and
-// bindhole zones list without sudo. systemd makes its directory.
+// Through socketPath, the members of socketGroup run bindhole status and bindhole zones list
+// without sudo. The process of the web UI, which runs as frontUser, reaches the worker at
+// workerSocket. systemd makes the directory of both.
 const (
-	socketPath  = "/run/bindhole/bindhole.sock"
-	socketGroup = "bindhole"
+	socketPath   = "/run/bindhole/bindhole.sock"
+	socketGroup  = "bindhole"
+	workerSocket = "/run/bindhole/worker.sock"
+	frontUser    = "bindhole-web"
 )
 
 // openSocket returns a server for the socket, or none, and then these two
@@ -40,8 +44,30 @@ func openSocket(path, group string, handler http.Handler) []webServer {
 	return []webServer{newServer(handler, listener)}
 }
 
+// listenFront listens for the process of the web UI, which runs as the user name. The worker
+// does what it is asked there, so only that user and root may connect.
+func listenFront(path, name string) (net.Listener, error) {
+	u, err := user.Lookup(name)
+	if err != nil {
+		return nil, fmt.Errorf("the user of the web UI: %w", err)
+	}
+	uid, err := strconv.ParseUint(u.Uid, 10, 32)
+	if err != nil {
+		return nil, fmt.Errorf("user %s: %w", name, err)
+	}
+	group, err := user.LookupGroupId(u.Gid)
+	if err != nil {
+		return nil, err
+	}
+	listener, err := listenSocket(path, group.Name)
+	if err != nil {
+		return nil, err
+	}
+	return worker.Only(listener, 0, uint32(uid)), nil
+}
+
 // listenSocket listens at path for root and the members of group.
-func listenSocket(path, group string) (net.Listener, error) {
+func listenSocket(path, group string) (*net.UnixListener, error) {
 	g, err := user.LookupGroup(group)
 	if err != nil {
 		return nil, err
@@ -54,7 +80,7 @@ func listenSocket(path, group string) (net.Listener, error) {
 	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return nil, err
 	}
-	listener, err := net.Listen("unix", path)
+	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
 	if err != nil {
 		return nil, err
 	}
@@ -116,9 +142,12 @@ func (s webServer) serve() error {
 	return s.Serve(s.listener)
 }
 
+// getCertificate is the GetCertificate of a tls.Config.
+type getCertificate func(*tls.ClientHelloInfo) (*tls.Certificate, error)
+
 // openWeb opens the ports of the web UI. The first server has the UI. With TLS,
 // a second one redirects from listen to it.
-func openWeb(cfg config.Config, configPath string, handler http.Handler) ([]webServer, error) {
+func openWeb(cfg config.Config, cert getCertificate, handler http.Handler) ([]webServer, error) {
 	listener, err := listen(cfg.Listen)
 	if err != nil {
 		return nil, err
@@ -126,34 +155,14 @@ func openWeb(cfg config.Config, configPath string, handler http.Handler) ([]webS
 	if !cfg.TLS {
 		return []webServer{newServer(handler, listener)}, nil
 	}
-	secure, err := openTLS(cfg, certFiles(configPath), handler)
+	secure, err := listen(cfg.TLSAddress())
 	if err != nil {
 		return nil, errors.Join(err, listener.Close())
 	}
+	server := newServer(handler, secure)
+	server.TLSConfig = &tls.Config{MinVersion: tls.VersionTLS12, GetCertificate: cert}
 	slog.Info("redirecting to HTTPS", "from", listener.Addr())
-	return []webServer{secure, newServer(redirect(cfg.TLSPort), listener)}, nil
-}
-
-// openTLS creates a self-signed certificate first, if there is none.
-func openTLS(cfg config.Config, files tlscert.Files, handler http.Handler) (webServer, error) {
-	created, err := files.Create(certNames(cfg))
-	if err != nil {
-		return webServer{}, fmt.Errorf("TLS certificate: %w", err)
-	}
-	if created {
-		slog.Info("created a self-signed TLS certificate", "file", files.Cert)
-	}
-	loader, err := tlscert.Load(files)
-	if err != nil {
-		return webServer{}, fmt.Errorf("TLS certificate: %w", err)
-	}
-	listener, err := listen(cfg.TLSAddress())
-	if err != nil {
-		return webServer{}, err
-	}
-	server := newServer(handler, listener)
-	server.TLSConfig = &tls.Config{MinVersion: tls.VersionTLS12, GetCertificate: loader.Certificate}
-	return server, nil
+	return []webServer{server, newServer(redirect(cfg.TLSPort), listener)}, nil
 }
 
 // stopWeb stops the web UI before the redirect, which has no running changes.

@@ -7,7 +7,11 @@ bindhole \- manage an authoritative BIND server with a web interface
 .SH DESCRIPTION
 bindhole is a web interface for a BIND server with zones of its own. The service
 .B bindholed
-edits the zone files and the configuration of BIND, and lets
+serves the web interface as the user
+.BR bindhole\-web ,
+without the rights of root. Its worker, the service
+.BR bindholed\-worker ,
+runs as root, edits the zone files and the configuration of BIND, and lets
 .BR named\-checkzone (1)
 and
 .BR named\-checkconf (1)
@@ -193,6 +197,10 @@ if it is not the usual one.
 The name of BIND for
 .BR systemctl (1).
 .SH SECURITY
+The web interface and the logins run without the rights of root. The worker, which has
+them, listens only on sockets of this server and does what the web interface asks of it, so
+someone who takes over that process can do what an admin can, but no more.
+.PP
 Without
 .BR tls ,
 the web interface and the API use plain HTTP, so who can read the network traffic can read
@@ -226,6 +234,9 @@ For TLS: the certificate with its chain,
 .IR fullchain.pem ,
 and its key,
 .IR privkey.pem .
+.TP
+.I /run/bindhole/worker.sock
+Through this socket, the web interface asks its worker for changes.
 .TP
 .I /run/bindhole/bindhole.sock
 Through this socket, the members of the group

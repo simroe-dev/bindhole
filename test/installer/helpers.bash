@@ -91,6 +91,9 @@ with_scripts() {
 
 api() { with_scripts 'api "$@"' "$@"; }
 
+# The tests restart bindholed more often than systemd allows in 10 seconds.
+forget_starts() { systemctl reset-failed bindholed bindholed-worker 2>/dev/null || true; }
+
 # everything: all files that an upgrade must not change.
 everything() {
     local named_conf zone_dir

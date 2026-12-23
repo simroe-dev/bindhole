@@ -1,0 +1,50 @@
+# Each new version of bindhole replaces this file. To change the service:
+# systemctl edit bindholed-worker
+#
+# It changes BIND for the web UI, as root. It listens only on two sockets in /run/bindhole,
+# so nothing from the network reaches it. bindholed.service starts it.
+
+[Unit]
+Description=bindhole, changes BIND for the web interface
+Documentation=man:bindhole(8)
+# A stop or restart of bindholed takes it along.
+PartOf=bindholed.service
+After=network.target named.service
+# For the unit of an older bindhole, which does not say so: what a restart does here, such as
+# removing /run/bindhole, has to be over before that one starts.
+Before=bindholed.service
+
+[Service]
+Type=notify
+# An older bindhole has no worker. After going back to one, nothing starts here.
+ExecCondition=/bin/sh -c 'exec /usr/local/bin/bindholed --worker --version >/dev/null 2>&1'
+ExecStart=/usr/local/bin/bindholed --worker
+Restart=on-failure
+RestartSec=5
+# A stop lets running changes finish: their programs get no SIGTERM, and they have longer
+# than the 45s of Fedora.
+KillMode=mixed
+TimeoutStopSec=90
+# For the sockets of the web UI and of the group bindhole.
+RuntimeDirectory=bindhole
+# It needs root for files in /etc and to restart BIND, but not for these:
+NoNewPrivileges=yes
+ProtectSystem=yes
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectClock=yes
+ProtectControlGroups=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+SystemCallArchitectures=native
+# Root's rights over files of other users, such as zone files that named owns. No others.
+CapabilityBoundingSet=CAP_CHOWN CAP_DAC_OVERRIDE CAP_FOWNER

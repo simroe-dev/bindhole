@@ -140,6 +140,8 @@ detect() {
         check 0 systemctl is-active "${service}"
         check 0 systemctl is-enabled "${service}"
     done
+    check 0 systemctl is-active bindholed-worker
+    [[ "$(getent passwd bindhole-web)" == *:/usr/sbin/nologin ]]
     for key in named_conf zone_conf zone_dir; do
         settings+=" $(bindholed --get "bind.${key}")"
     done
@@ -184,14 +186,15 @@ detect() {
     check 0 systemctl restart bindholed
     check 0 dig @127.0.0.1 +short version.bind TXT CH
     [[ -z "${output}" ]]
-    check 0 systemctl reset-failed bindholed # systemd limits how often it starts
+    forget_starts
 }
 
 @test "An upgrade keeps the configuration, the password and the zones" {
-    local before pid
+    local before pid old
     sed -i 's/^listen = .*/listen = "127.0.0.1:8088"/' /etc/bindhole/bindhole.conf
     before="$(everything)"
     echo >>"${release}/bin/bindholed" # so that cmp tells the new one apart
+    old="$(systemctl show --property MainPID --value bindholed)"
 
     check 0 on_terminal "bash ${release}/installer/install.sh" "Go on?" "yes"
     has "This replaces bindhole" "Kept /etc/bindhole/bindhole.conf" "already includes" \
@@ -200,8 +203,11 @@ detect() {
 
     [[ "$(everything)" == "${before}" ]]
     cmp "${release}/bin/bindholed" /usr/local/bin/bindholed
-    pid="$(systemctl show --property MainPID bindholed)"
-    cmp "${release}/bin/bindholed" "/proc/${pid#*=}/exe"
+    # Both processes started again. Root in a container cannot read the program of the web
+    # UI's process, as that runs as another user.
+    [[ "$(systemctl show --property MainPID --value bindholed)" != "${old}" ]]
+    pid="$(systemctl show --property MainPID --value bindholed-worker)"
+    cmp "${release}/bin/bindholed" "/proc/${pid}/exe"
 }
 
 @test "It shows why bindholed does not start" {
@@ -240,12 +246,23 @@ detect() {
 
 @test "--tls and --system-ports change an installation, unless a port is taken" {
     local config=/etc/bindhole/bindhole.conf tls=/etc/bindhole/tls address before
-    check 0 systemctl reset-failed bindholed # systemd limits how often it starts
+    forget_starts
     sed -i 's/^listen = .*/listen = "0.0.0.0:8080"/; s/^tls_port = .*/tls_port = 53/' "${config}"
     check 1 install --yes --tls # BIND has port 53
     has "${config} is unchanged" "address already in use"
     grep -qx 'tls = false' "${config}"
     sed -i 's/^tls_port = .*/tls_port = 8443/' "${config}"
+
+    # The worker says why it cannot start, and then the web UI does not either.
+    sed -i 's/^tls = .*/tls = true/' "${config}"
+    mkdir "${tls}"
+    echo "no certificate" >"${tls}/fullchain.pem"
+    check 1 install --yes
+    has "privkey.pem is missing" "bindholed does not start"
+    [[ "$(systemctl is-active bindholed)" != active ]]
+    rm -r "${tls}"
+    sed -i 's/^tls = .*/tls = false/' "${config}"
+    forget_starts
 
     check 0 install --yes --tls --system-ports
     has 'Set listen = "0.0.0.0:80", tls = true and tls_port = 443' "Browsers warn while it is self-signed."
@@ -277,7 +294,7 @@ detect() {
     check 0 bindhole status # the command checks the key on disk
 
     before="$(cat "${tls}"/*)"
-    check 0 systemctl reset-failed bindholed
+    forget_starts
     check 0 install --yes
     [[ "$(cat "${tls}"/*)" == "${before}" ]]
     check 0 bash /usr/lib/bindhole/uninstall.sh --purge --yes

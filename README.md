@@ -97,7 +97,8 @@ The installer asks before it changes anything, also when piped, and then it
 - adds one line to BIND's configuration that includes the file with your zones,
 - [closes](docs/features.md#closed-by-default) zone transfers, and BIND telling its version
   and host name, where `named.conf` does not set them,
-- starts the `bindholed` service, now and after every reboot,
+- starts the `bindholed` service, which serves the web UI as the new user `bindhole-web`, and
+  `bindholed-worker`, which changes BIND as root, now and after every reboot,
 - asks for a password for the web UI.
 
 The web UI is then at `http://<address of the server>:8080`. Any machine that can reach the
@@ -176,7 +177,7 @@ next login:
 sudo usermod -aG bindhole "$USER"
 ```
 
-`journalctl -u bindholed` shows the daemon's messages.
+`journalctl --identifier bindholed` shows the messages of both services.
 
 ## Web UI
 
@@ -227,9 +228,14 @@ the last 24 hours. The list of zones and each zone's page then show their counts
 
 ## Security notes
 
-`bindholed` runs as root on the BIND host and listens on `0.0.0.0:8080` by default. Firewall
-the port, or set `listen = "127.0.0.1:8080"` in `/etc/bindhole/bindhole.conf` and restart
-`bindholed`. The hash of the web password and the CLI's bearer token are in `/etc/bindhole/`
+`bindholed` serves the web UI and the logins as the user `bindhole-web`, without rights of
+root. What changes BIND is done by `bindholed-worker`, which runs as root, listens only on
+sockets of the server, and does what `bindholed` asks of it. So someone who takes over
+`bindholed` can do what an admin of the web UI can, but no more.
+
+`bindholed` listens on `0.0.0.0:8080` by default. Firewall the port, or set
+`listen = "127.0.0.1:8080"` in `/etc/bindhole/bindhole.conf` and restart `bindholed`. The
+hash of the web password and the CLI's bearer token are in `/etc/bindhole/`
 (mode 0600, owned by root). Anyone who has the token can do everything that the web UI can,
 so `bindholed` takes it only from the server itself, unless `auth.remote_token` is on.
 Members of the group `bindhole` see the state of BIND and the list of zones without a

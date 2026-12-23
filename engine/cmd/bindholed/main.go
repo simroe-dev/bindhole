@@ -1,4 +1,6 @@
-// Command bindholed manages the local BIND server via a REST API and web UI.
+// Command bindholed manages the local BIND server via a REST API and web UI. It runs as two
+// processes: one serves them as a user without rights, and a worker, which is root, changes
+// BIND for it.
 package main
 
 import (
@@ -18,11 +20,8 @@ import (
 	"syscall"
 	"time"
 
-	"bindhole/engine/internal/api"
-	"bindhole/engine/internal/auth"
 	"bindhole/engine/internal/bind"
 	"bindhole/engine/internal/config"
-	"bindhole/engine/internal/webui"
 )
 
 // version is a var, as the build sets it with -ldflags "-X main.version=...".
@@ -50,6 +49,8 @@ func main() {
 		"move the web UI to port 80, and 443 with TLS, in the config file, and exit")
 	pin := flag.Bool("tls-pin", false, "print the pin of the TLS certificate for curl, and exit")
 	asked := flag.String("ask", "", "print what bindholed answers on its socket for `path`, and exit")
+	asWorker := flag.Bool("worker", false,
+		"change BIND for the web UI, as bindholed-worker.service does as root")
 	flag.Parse()
 	if flag.NArg() > 0 {
 		fmt.Fprintf(os.Stderr, "bindholed: unexpected argument %q\n", flag.Arg(0))
@@ -90,35 +91,20 @@ func main() {
 		}
 		return
 	}
-	if err := run(ctx, *configPath); err != nil {
+	var err error
+	if *asWorker {
+		err = runWorker(ctx, *configPath, sockets{workerSocket, frontUser, socketPath, socketGroup})
+	} else {
+		err = runFront(ctx, workerSocket)
+	}
+	if err != nil {
 		slog.Error("bindholed failed", "error", err)
 		os.Exit(1)
 	}
 }
 
-func run(ctx context.Context, configPath string) error {
-	cfg, err := config.Load(configPath)
-	if err != nil {
-		return err
-	}
-	if cfg.Auth.PasswordHash.IsSet() {
-		if info, err := os.Stat(configPath); err == nil && info.Mode().Perm()&0o077 != 0 {
-			slog.Warn("other users can read the password hash in the config file: run chmod 600 on it", "file", configPath)
-		}
-	} else {
-		slog.Warn("no web password is set, so only the API token works")
-	}
-	traffic := &bind.Traffic{}
-	handler, reader, err := newHandler(cfg, configPath, traffic)
-	if err != nil {
-		return err
-	}
-	servers, err := openWeb(cfg, configPath, handler)
-	if err != nil {
-		return err
-	}
-	servers = append(servers, openSocket(socketPath, socketGroup, reader)...)
-	applyDefaults(ctx, cfg) // before the API can change named.conf
+// serve tells systemd that the servers listen, and runs them until ctx is done or one fails.
+func serve(ctx context.Context, servers []webServer) error {
 	if err := notifyReady(); err != nil {
 		for _, s := range servers {
 			s.listener.Close()
@@ -129,10 +115,6 @@ func run(ctx context.Context, configPath string) error {
 	for _, s := range servers {
 		go func() { failed <- s.serve() }()
 	}
-	defer startSampler(ctx, traffic, namedConf(cfg))()
-	ui := servers[0].listener.Addr()
-	slog.Info("bindholed started", "version", version, "listen", ui, "tls", cfg.TLS)
-
 	select {
 	case err := <-failed:
 		return err
@@ -204,42 +186,6 @@ func readStatistics(conf *bind.NamedConf) func(context.Context) (bind.Statistics
 		}
 		return bind.ReadStatistics(ctx, port)
 	}
-}
-
-// newHandler returns what the web ports serve, and what the socket serves.
-func newHandler(
-	cfg config.Config, configPath string, traffic *bind.Traffic,
-) (web, reader http.Handler, err error) {
-	token, err := auth.LoadToken(cfg.Auth.TokenFile)
-	if err != nil {
-		return nil, nil, err
-	}
-	conf := namedConf(cfg)
-	options := api.Options{
-		Version: version,
-		Named: named{
-			bind.Rndc{Path: cfg.Bind.Rndc, Key: cfg.Bind.RndcKey},
-			bind.Service{Systemctl: "/usr/bin/systemctl", Unit: cfg.Bind.Service},
-		},
-		Conf:     conf,
-		Zones:    newZones(cfg, conf),
-		Journal:  bind.Journal{Path: "/usr/bin/journalctl", Unit: cfg.Bind.Service},
-		Traffic:  traffic,
-		Token:    token,
-		Password: cfg.Auth.PasswordHash,
-		SavePassword: func(hash auth.Hash) error {
-			return config.SavePasswordHash(configPath, hash)
-		},
-		SessionTimeout: cfg.Auth.SessionTimeout,
-		Hosts:          serverNames(cfg),
-		StatisticsPort: cfg.Bind.StatisticsPort,
-		RemoteToken:    cfg.Auth.RemoteToken,
-		Dig:            bind.Dig{Path: cfg.Bind.Dig},
-	}
-	mux := http.NewServeMux()
-	mux.Handle("/", webui.Handler())
-	mux.Handle("/api/", api.New(options))
-	return mux, api.NewReader(options), nil
 }
 
 func namedConf(cfg config.Config) *bind.NamedConf {

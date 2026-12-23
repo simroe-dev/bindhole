@@ -42,8 +42,6 @@ setup_file() {
     fi
 }
 
-# The updates restart bindholed more often than systemd allows in 10 seconds.
-forget_starts() { systemctl reset-failed bindholed 2>/dev/null || true; }
 
 setup() { forget_starts; }
 

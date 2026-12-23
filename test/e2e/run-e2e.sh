@@ -46,7 +46,7 @@ address="$("${container[@]}" inspect -f '{{range .NetworkSettings.Networks}}{{.I
 if ! "${container[@]}" run --rm --name "${client}" --network "${network}" -v "${src}/test/e2e":/e2e:ro,z \
     -e SERVER="${address}" -e PASSWORD="${password}" "${client}" bats /e2e/client.bats; then
     echo "==> the messages of bindholed, and the warnings of BIND"
-    on_server journalctl --no-pager --unit bindholed
+    on_server journalctl --no-pager --unit bindholed --unit bindholed-worker
     on_server journalctl --no-pager --unit named --priority warning
     exit 1
 fi

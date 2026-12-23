@@ -15,9 +15,10 @@ PULL ?= --pull
 # The system of the server for `make test-installer` and `make e2e`. The installer also
 # supports ubuntu, fedora, opensuse/leap and opensuse/tumbleweed.
 TEST_IMAGE ?= docker.io/library/debian:trixie
-# For systemd in the container; the capability is for sudo on Fedora, which reads
-# /etc/shadow. Docker does not know --systemd and needs other options.
-TEST_OPTIONS ?= --systemd=always --cap-add=DAC_READ_SEARCH
+# For systemd in the container. Like on a server, it has SYS_ADMIN, which it needs for the
+# sandbox of a service with a user of its own. DAC_READ_SEARCH is for sudo on Fedora, which
+# reads /etc/shadow. Docker does not know --systemd and needs other options.
+TEST_OPTIONS ?= --systemd=always --cap-add=DAC_READ_SEARCH --cap-add=SYS_ADMIN
 
 # The version that bindholed reports. To set it: make build VERSION=v1.2.3
 VERSION ?= $(shell git describe --tags --match 'v[0-9]*' --dirty 2>/dev/null || echo dev)
@@ -166,8 +167,11 @@ dev-engine:
 		sh -c 'trap "exit 130" INT TERM; \
 			install -m 600 /src/dev/bindhole.dev.toml /tmp/bindhole.conf; \
 			cp /src/dev/named.conf /tmp/; touch /tmp/named.conf.bindhole; \
-			go build -o /tmp/bindholed ./cmd/bindholed & wait $$! && \
-			exec /tmp/bindholed --config /tmp/bindhole.conf'
+			useradd --system bindhole-web; mkdir -p /run/bindhole; \
+			go build -o /tmp/bindholed ./cmd/bindholed & wait $$! && { \
+			/tmp/bindholed --worker --config /tmp/bindhole.conf & worker=$$!; \
+			while [ ! -S /run/bindhole/worker.sock ] && kill -0 $$worker; do sleep 0.1; done; \
+			exec /tmp/bindholed; }'
 
 dev-web:
 	@$(CREATE_DEV_NETWORK)

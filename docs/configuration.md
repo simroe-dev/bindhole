@@ -53,5 +53,16 @@ include it. The installer adds this line, on Debian and Ubuntu to
 `/etc/bind/named.conf.local`. If you change `zone_conf`, change the line as well.
 
 The installer makes `zone_dir`. It has to belong to root, and only root may write in it, or
-bindhole changes no zones there: bindholed writes them as root, so nobody else may be able to
-swap a file under its hands.
+bindhole changes no zones there: it writes them as root, so nobody else may be able to swap
+a file under its hands.
+
+## Services
+
+bindhole runs as two services. `bindholed` serves the web UI and the logins as the user
+`bindhole-web`. `bindholed-worker` changes BIND as root, and only `bindholed` asks it to,
+through `/run/bindhole/worker.sock`. `systemctl restart bindholed` restarts both. To change
+how one of them runs, use `systemctl edit` with its name.
+
+If bindhole runs in a container, the container needs the capability `SYS_ADMIN`. Without it,
+systemd cannot sandbox a service that runs as a user of its own, and `bindholed` does not
+start.

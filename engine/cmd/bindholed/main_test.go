@@ -10,13 +10,14 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/user"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
 
-	"bindhole/engine/internal/bind"
 	"bindhole/engine/internal/config"
 )
 
@@ -83,6 +84,7 @@ func request(t *testing.T, method, url, token, body string) (int, string) {
 		t.Fatal(err)
 	}
 	req.Header.Set("Content-Type", "application/json")
+	req.Close = true // a process that has stopped leaves its connections behind
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
@@ -98,55 +100,132 @@ func request(t *testing.T, method, url, token, body string) (int, string) {
 	return res.StatusCode, string(data)
 }
 
-// A new install has no password: the token sets one, and both survive a
-// restart.
-func TestFirstStartAndRestart(t *testing.T) {
-	path := writeConfig(t, "127.0.0.1:8087")
-	start := func() *httptest.Server {
-		cfg, err := config.Load(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		handler, _, err := newHandler(cfg, path, &bind.Traffic{})
-		if err != nil {
-			t.Fatal(err)
-		}
-		return httptest.NewServer(handler)
-	}
-	const body = `{"password":"battery staple"}`
-
-	srv := start()
-	data, err := os.ReadFile(filepath.Join(filepath.Dir(path), "token"))
+// testSockets are in a directory of the test, for the user who runs it.
+func testSockets(t *testing.T) sockets {
+	t.Helper()
+	me, err := user.Current()
 	if err != nil {
 		t.Fatal(err)
 	}
-	token := strings.TrimSpace(string(data))
-	if status, text := request(t, "POST", srv.URL+"/api/auth", "", body); status != 403 {
+	group, err := user.LookupGroupId(me.Gid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	return sockets{
+		front: filepath.Join(dir, "worker.sock"), frontUser: me.Username,
+		reader: filepath.Join(dir, "bindhole.sock"), readerGroup: group.Name,
+	}
+}
+
+// start runs one of the processes of bindholed, and returns once it has told systemd that it
+// is ready. It runs until stop, or else until the test ends.
+func start(t *testing.T, run func(context.Context) error) (stop func()) {
+	t.Helper()
+	socket := filepath.Join(t.TempDir(), "notify")
+	systemd, err := net.ListenPacket("unixgram", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { systemd.Close() })
+	t.Setenv("NOTIFY_SOCKET", socket)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- run(ctx) }()
+	stop = sync.OnceFunc(func() {
+		cancel()
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Errorf("after the stop: %v", err)
+			}
+		case <-time.After(15 * time.Second):
+			t.Error("the server does not stop")
+		}
+	})
+	t.Cleanup(stop)
+	message := make([]byte, 100)
+	systemd.SetReadDeadline(time.Now().Add(10 * time.Second))
+	if n, _, err := systemd.ReadFrom(message); err != nil || string(message[:n]) != "READY=1" {
+		t.Fatalf("the message for systemd is %q, %v", message[:n], err)
+	}
+	return stop
+}
+
+func startWorker(t *testing.T, path string, at sockets) (stop func()) {
+	t.Helper()
+	return start(t, func(ctx context.Context) error { return runWorker(ctx, path, at) })
+}
+
+func startFront(t *testing.T, at sockets) (stop func()) {
+	t.Helper()
+	return start(t, func(ctx context.Context) error { return runFront(ctx, at.front) })
+}
+
+// readToken reads the token that the worker has made next to the config file.
+func readToken(t *testing.T, configPath string) string {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(filepath.Dir(configPath), "token"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.TrimSpace(string(data))
+}
+
+// A new install has no password: the token sets one, and both survive a
+// restart.
+func TestFirstStartAndRestart(t *testing.T) {
+	address, at := freeAddress(t), testSockets(t)
+	path := writeConfig(t, address)
+	url := "http://" + address
+	const body = `{"password":"battery staple"}`
+
+	stopWorker := startWorker(t, path, at)
+	stopFront := startFront(t, at)
+	token := readToken(t, path)
+	if status, text := request(t, "POST", url+"/api/auth", "", body); status != 403 {
 		t.Errorf("login without a password set: got %d %s", status, text)
 	}
-	if status, text := request(t, "PUT", srv.URL+"/api/auth/password", token, body); status != 204 {
+	if status, text := request(t, "PUT", url+"/api/auth/password", token, body); status != 204 {
 		t.Fatalf("setting the password: got %d %s", status, text)
 	}
-	srv.Close()
+	// The process of the web UI may start again while the worker goes on.
+	stopFront()
+	stopFront = startFront(t, at)
+	if status, text := request(t, "POST", url+"/api/auth", "", body); status != 200 {
+		t.Errorf("login after the web UI started again: got %d %s", status, text)
+	}
+	stopFront()
+	stopWorker()
 
-	srv = start()
-	defer srv.Close()
-	if status, text := request(t, "POST", srv.URL+"/api/auth", "", body); status != 200 {
+	startWorker(t, path, at)
+	startFront(t, at)
+	if status, text := request(t, "POST", url+"/api/auth", "", body); status != 200 {
 		t.Errorf("login after the restart: got %d %s", status, text)
 	}
-	status, text := request(t, "GET", srv.URL+"/api/info", token, "")
+	status, text := request(t, "GET", url+"/api/info", token, "")
 	if status != 200 || !strings.Contains(text, `"version":"dev"`) || !strings.Contains(text, "/nonexistent/rndc") {
 		t.Errorf("info: got %d %s", status, text)
 	}
+}
 
-	// The API must use the paths and programs of the config file.
+// What the web UI's process passes on, the worker does with the paths and programs of the
+// config file.
+func TestWorkerChangesBind(t *testing.T) {
+	address, at := freeAddress(t), testSockets(t)
+	path := writeConfig(t, address)
+	startWorker(t, path, at)
+	startFront(t, at)
+	url, token := "http://"+address, readToken(t, path)
+
 	dir := filepath.Dir(path)
-	if status, text := request(t, "POST", srv.URL+"/api/zones", token,
+	if status, text := request(t, "POST", url+"/api/zones", token,
 		`{"name": "example.test", "records": [{"name": "@", "type": "NS", "data": ["ns.example.net."]}]}`); status != 201 {
 		t.Fatalf("creating a zone: got %d %s", status, text)
 	}
 	first := files(t, filepath.Join(dir, "zones", "example.test.zone"))
-	if status, text := request(t, "POST", srv.URL+"/api/zones/example.test/records", token,
+	if status, text := request(t, "POST", url+"/api/zones/example.test/records", token,
 		`{"name": "www", "type": "A", "data": ["192.0.2.1"]}`); status != 201 {
 		t.Errorf("adding a record: got %d %s", status, text)
 	}
@@ -161,22 +240,24 @@ func TestFirstStartAndRestart(t *testing.T) {
 		t.Errorf("the zone statements are\n%s", got)
 	}
 
-	if status, text := request(t, "PUT", srv.URL+"/api/config/named", token, `{"options": {"recursion": true}}`); status != 200 {
+	status, text := request(t, "PUT", url+"/api/config/named", token, `{"options": {"recursion": true}}`)
+	if status != 200 {
 		t.Errorf("changing an option: got %d %s", status, text)
 	}
 	if got := files(t, filepath.Join(dir, "named.conf")); !strings.Contains(got, "recursion yes;") {
 		t.Errorf("named.conf is\n%s", got)
 	}
-	if status, text := request(t, "POST", srv.URL+"/api/bind/reconfig", token, ""); status != 502 || !strings.Contains(text, "/nonexistent/rndc") {
+	status, text = request(t, "POST", url+"/api/bind/reconfig", token, "")
+	if status != 502 || !strings.Contains(text, "/nonexistent/rndc") {
 		t.Errorf("reconfig: got %d %s", status, text)
 	}
-	if status, text := request(t, "POST", srv.URL+"/api/bind/restart", token, ""); status != 502 {
+	if status, text := request(t, "POST", url+"/api/bind/restart", token, ""); status != 502 {
 		t.Errorf("restart: got %d %s", status, text) // there is no such unit, and maybe no systemctl
 	}
 
 	// Outside /api/ is the web UI, which may not be built: check only its
 	// header.
-	res, err := http.Get(srv.URL + "/")
+	res, err := http.Get(url + "/")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -186,56 +267,48 @@ func TestFirstStartAndRestart(t *testing.T) {
 	}
 }
 
+func TestWithoutWorker(t *testing.T) {
+	address, at := freeAddress(t), testSockets(t)
+	path := writeConfig(t, address)
+	if err := runFront(t.Context(), at.front); err == nil || !strings.Contains(err.Error(), "worker") {
+		t.Errorf("starting without a worker: got %v", err)
+	}
+	stopWorker := startWorker(t, path, at)
+	startFront(t, at)
+	stopWorker()
+	status, text := request(t, "GET", "http://"+address+"/api/info", readToken(t, path), "")
+	if status != 502 || !strings.Contains(text, `"no_worker"`) {
+		t.Errorf("once the worker is gone: got %d %s", status, text)
+	}
+}
+
 func TestRun(t *testing.T) {
 	free, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
 	address := free.Addr().String()
-	path := writeConfig(t, address)
-	if err := run(t.Context(), path); !errors.Is(err, syscall.EADDRINUSE) {
-		t.Errorf("with a busy port: got %v", err)
-	}
-	free.Close()
-
-	socket := filepath.Join(t.TempDir(), "notify")
-	systemd, err := net.ListenPacket("unixgram", socket)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer systemd.Close()
-	t.Setenv("NOTIFY_SOCKET", socket)
+	path, at := writeConfig(t, address), testSockets(t)
 	// The installer creates the included file before anything else.
 	zoneConf := filepath.Join(filepath.Dir(path), "zones.conf")
 	if err := os.WriteFile(zoneConf, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-
-	ctx, stop := context.WithCancel(t.Context())
-	done := make(chan error, 1)
-	go func() { done <- run(ctx, path) }()
-	// From this message on, the port has to be open.
-	message := make([]byte, 100)
-	systemd.SetReadDeadline(time.Now().Add(10 * time.Second))
-	if n, _, err := systemd.ReadFrom(message); err != nil || string(message[:n]) != "READY=1" {
-		t.Fatalf("the message for systemd is %q, %v", message[:n], err)
-	}
+	startWorker(t, path, at)
 	// Closed before the API answers.
 	named := filepath.Join(filepath.Dir(path), "named.conf")
 	if data, err := os.ReadFile(named); err != nil || !strings.Contains(string(data), "version none;") {
 		t.Errorf("%v, named.conf is\n%s", err, data)
 	}
+	if err := runFront(t.Context(), at.front); !errors.Is(err, syscall.EADDRINUSE) {
+		t.Errorf("with a busy port: got %v", err)
+	}
+	free.Close()
+
+	// From the message to systemd on, the port has to be open.
+	startFront(t, at)
 	if status, text := request(t, "GET", "http://"+address+"/api/auth/session", "", ""); status != 200 {
 		t.Errorf("got %d %s", status, text)
-	}
-	stop()
-	select {
-	case err := <-done:
-		if err != nil {
-			t.Errorf("after the stop: %v", err)
-		}
-	case <-time.After(15 * time.Second):
-		t.Error("the server does not stop")
 	}
 }
 
@@ -288,22 +361,35 @@ func TestJobs(t *testing.T) {
 
 // systemd waits for the message, so bindholed must not go on without it.
 func TestRunWithoutNotify(t *testing.T) {
-	t.Setenv("NOTIFY_SOCKET", filepath.Join(t.TempDir(), "missing"))
-	free, err := net.Listen("tcp4", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
+	at := testSockets(t)
+	path := writeConfig(t, freeAddress(t))
+	check := func(what string, err error) {
+		t.Helper()
+		failed, ok := errors.AsType[*net.OpError](err)
+		if !ok || failed.Net != "unixgram" || !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("%s: got %v", what, err)
+		}
 	}
-	free.Close()
-	err = run(t.Context(), writeConfig(t, free.Addr().String()))
-	failed, ok := errors.AsType[*net.OpError](err)
-	if !ok || failed.Net != "unixgram" || !errors.Is(err, fs.ErrNotExist) {
-		t.Errorf("got %v", err)
-	}
+	missing := filepath.Join(t.TempDir(), "missing")
+	t.Setenv("NOTIFY_SOCKET", missing)
+	check("the worker", runWorker(t.Context(), path, at))
+
+	startWorker(t, path, at)
+	t.Setenv("NOTIFY_SOCKET", missing)
+	check("the web UI", runFront(t.Context(), at.front))
 }
 
 func TestRunWithoutConfig(t *testing.T) {
-	if err := run(t.Context(), "/nonexistent/bindhole.conf"); err == nil {
+	if err := runWorker(t.Context(), "/nonexistent/bindhole.conf", testSockets(t)); err == nil {
 		t.Error("no error")
+	}
+}
+
+func TestListenFrontWithoutUser(t *testing.T) {
+	at := testSockets(t)
+	if l, err := listenFront(at.front, "no-such-user"); err == nil {
+		l.Close()
+		t.Error("there is a socket without its user")
 	}
 }
 

@@ -20,9 +20,9 @@ in_bind() { rndc zonestatus "$1"; }
 nothing_left() {
     local found
     found="$(
-        # group- and gshadow- are copies from before the group was removed.
+        # group-, passwd- and the like are copies from before these were removed.
         grep -rl bindhole /etc --exclude=hosts --exclude-dir=sudoers.d \
-            --exclude=group- --exclude=gshadow-
+            --exclude=group- --exclude=gshadow- --exclude=passwd- --exclude=shadow-
         find /etc /usr /var -xdev -name "*bindhole*"
     )"
     printf 'This is left:\n%s\n' "${found}"
@@ -53,6 +53,9 @@ nothing_left() {
     has "Removed bindhole" "/named.conf.bindhole" "${zone_dir}" "/var/lib/bindhole" "/etc/bindhole"
 
     check 4 systemctl status bindholed
+    check 4 systemctl status bindholed-worker
+    check 2 getent passwd bindhole-web
+    check 2 getent group bindhole-web
     [[ -z "$(command -v bindhole bindholed)" && ! -e /usr/lib/bindhole ]]
     [[ -s /etc/bindhole/token && -n "$(ls /var/lib/bindhole/backups)" ]]
     systemctl restart named

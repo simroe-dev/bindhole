@@ -47,6 +47,9 @@ type Options struct {
 	SessionTimeout time.Duration
 	Hosts          []string // the server's names, which logins may use
 	Dig            bind.Dig // asks named what it answers
+	// Worker, if set, answers everything but logins, once a request is authorized.
+	// Without one, this handler does it all itself.
+	Worker http.Handler
 }
 
 type server struct {
@@ -88,12 +91,21 @@ type route struct {
 	handler http.HandlerFunc
 }
 
-func (s *server) routes() []route {
+func (s *server) routes() []route { return append(s.loginRoutes(), s.dataRoutes()...) }
+
+// loginRoutes are answered by the process that has the web ports.
+func (s *server) loginRoutes() []route {
 	return []route{
 		{"POST /api/auth", anyone, s.login},
 		{"DELETE /api/auth", admin, s.logout},
 		{"GET /api/auth/session", anyone, s.getSession},
 		{"PUT /api/auth/password", admin, s.setPassword},
+	}
+}
+
+// dataRoutes are answered by the worker, where there is one.
+func (s *server) dataRoutes() []route {
+	return []route{
 		{"GET /api/info", admin, s.info},
 		{"GET /api/zones", admin, s.listZones},
 		{"POST /api/zones", admin, s.createZone},
@@ -143,7 +155,30 @@ func NewReader(o Options) http.Handler {
 }
 
 func newServer(o Options) *server {
-	s := &server{
+	s := newState(o)
+	for _, rt := range s.loginRoutes() {
+		s.handle(rt)
+	}
+	for _, rt := range s.dataRoutes() {
+		if o.Worker != nil {
+			rt.handler = o.Worker.ServeHTTP
+		}
+		s.handle(rt)
+	}
+	return s
+}
+
+func (s *server) handle(rt route) {
+	s.mux.HandleFunc(rt.pattern, func(w http.ResponseWriter, r *http.Request) {
+		if s.authorize(w, r, rt.access) {
+			rt.handler(w, r)
+		}
+	})
+}
+
+// newState is a server that has no routes yet.
+func newState(o Options) *server {
+	return &server{
 		version:        o.Version,
 		named:          o.Named,
 		conf:           o.Conf,
@@ -159,14 +194,6 @@ func newServer(o Options) *server {
 		password:       o.Password,
 		savePassword:   o.SavePassword,
 	}
-	for _, rt := range s.routes() {
-		s.mux.HandleFunc(rt.pattern, func(w http.ResponseWriter, r *http.Request) {
-			if s.authorize(w, r, rt.access) {
-				rt.handler(w, r)
-			}
-		})
-	}
-	return s
 }
 
 func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {

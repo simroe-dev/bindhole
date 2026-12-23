@@ -1,8 +1,8 @@
 # Security policy
 
 bindhole is a web UI and REST API for managing an authoritative BIND DNS server. Its daemon,
-`bindholed`, runs as root and edits BIND's files. bindhole was written with AI and is not
-intended for production use.
+`bindholed`, serves them as a user without rights, and a worker that runs as root edits
+BIND's files for it. bindhole was written with AI and is not intended for production use.
 
 ## Reporting a vulnerability
 
@@ -28,6 +28,8 @@ Only the latest version, currently 1.2.3, gets fixes.
 For example:
 
 - a way around the login or CSRF protection,
+- a way to reach the worker without a login, or for the web UI's process to get more from it
+  than an admin of the web UI can,
 - input that runs commands, or writes files that bindhole should not write,
 - a way around the `named-checkzone` or `named-checkconf` validation,
 - secrets that other users of the server can read,
@@ -48,6 +50,8 @@ These are not vulnerabilities:
   it only works with `auth.remote_token`, or through a reverse proxy on the server.
 - Members of the group `bindhole` see the state of BIND and the list of zones without a
   password.
+- The worker does what the web UI's process asks of it. Someone who takes over that process
+  can do what an admin of the web UI can.
 - The one-line install and `bindhole update` run a release from GitHub as root. The checksum
   comes from the same release, so it finds damaged downloads, not a changed release. Releases
   cannot be changed once published, but whoever can publish one can run code on the servers

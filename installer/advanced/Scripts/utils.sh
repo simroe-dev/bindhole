@@ -4,6 +4,9 @@
 readonly BINDHOLED="/usr/local/bin/bindholed"
 # bindholed answers members of the group bindhole there, without sudo.
 readonly SOCKET="/run/bindhole/bindhole.sock"
+# The web UI runs as this user, which has no rights.
+# shellcheck disable=SC2034 # install.sh and uninstall.sh use it
+readonly WEB_USER="bindhole-web"
 
 ok() { printf '  %s %s\n' "${TICK}" "$*"; }
 info() { printf '  %s %s\n' "${INFO}" "$*"; }
@@ -66,7 +69,9 @@ url_at() {
     printf 'https://%s:%s\n' "${host}" "${port}"
 }
 
-not_running() { fail "bindholed does not run. To see why: systemctl status bindholed"; }
+not_running() {
+    fail "bindholed does not run. To see why: systemctl status bindholed bindholed-worker"
+}
 
 # ask_socket PATH: asks bindholed through its socket, and prints the answer and
 # the HTTP status.

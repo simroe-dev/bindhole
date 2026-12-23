@@ -11,7 +11,8 @@ it safely edits zone files and `named.conf`, validates and applies changes via
 
 - `Makefile` — the container entry point; every target runs in an OCI image via `$(CONTAINER)` (default podman)
 - `Dockerfile` — multi-stage production build (web → engine with embedded dist → runtime image)
-- `engine/cmd/bindholed/` — daemon entry point, one-time jobs for the installer (`--get`, `--add-include`, `--remove-include`), and `--ask` for the `bindhole` command
+- `engine/cmd/bindholed/` — daemon entry point: the web UI's process and, with `--worker`, the root worker; one-time jobs for the installer (`--get`, `--add-include`, `--remove-include`), and `--ask` for the `bindhole` command
+- `engine/internal/worker/` — the socket between these two processes: settings, TLS certificate, password changes, and who may connect
 - `engine/internal/config/` — TOML config loading + validation
 - `engine/internal/api/` — REST handlers, one file per area
 - `engine/internal/auth/` — argon2id password hash, sessions + CSRF, bearer API token
@@ -55,14 +56,15 @@ it safely edits zone files and `named.conf`, validates and applies changes via
 
 ## Security considerations
 
-- `bindholed` runs as root on the BIND host and edits files under `/etc/bind`; quote and validate everything, and treat all API input as untrusted.
+- `bindholed` is two processes. The one with the web ports runs as `bindhole-web` and checks every login, session and token. The worker (`--worker`) runs as root and edits files under `/etc/bind`; quote and validate everything, and treat all API input as untrusted.
+- The worker takes what comes from the web UI's process for authorized, so it answers only on `/run/bindhole/worker.sock` (`root:bindhole-web`, 0660, and the user is checked). API routes go into `api.dataRoutes`, so that the worker answers them; only logins are in `api.loginRoutes`. The worker hands over the settings, the token, the password hash and the TLS certificate with its key, so that no file has to be readable for `bindhole-web`: add nothing there that this process must not have.
 - Zone and `named.conf` writes are gated: temp file → `named-check*` → atomic rename, with timestamped backups in `/var/lib/bindhole/backups/`. Never write a zone file in place, and never skip the validation gate.
 - `named` is not trusted with root's files: on Fedora and openSUSE it can create files next to the zone directory. Set owner, mode and attributes of a new file through the open file (`writeTemp`), never by its path, and refuse a zone directory that others than root can change (`checkDir`).
 - At start, `bindholed` closes zone transfers and BIND's CHAOS answers where `named.conf`
   does not set them (`bind.insecure_defaults`). Never change a value that is set.
 - Secrets live in `/etc/bindhole/` (config with the argon2id password hash + bearer API token, mode 0600, root-owned). The web UI defaults to `0.0.0.0:8080` — keep the README's firewall/localhost-bind warning accurate.
 - The TLS certificate and key are in `/etc/bindhole/tls/`, where ACME clients may own them:
-  `bindholed` creates a pair only if neither file exists and never writes over one. With
+  the worker creates a pair only if neither file exists and never writes over one. With
   `tls = true` it never falls back to plain HTTP.
 - `installer/online-install.sh` is piped into `bash` and installs as root, with `sudo` for a user who is not root: its code stays in functions that only the last lines run, so that a cut-off download does nothing, and only a version that looks like one goes into a URL. `BINDHOLE_RELEASES` is for the tests.
 - All users of a system can see the arguments of its processes. In the scripts, the API token and passwords go through pipes only.

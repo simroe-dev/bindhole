@@ -131,6 +131,15 @@ install_packages() {
     ok "Installed ${missing[*]}"
 }
 
+create_users() {
+    # Its members may run bindhole status and zones list without sudo.
+    getent group bindhole >/dev/null || groupadd --system bindhole
+    getent group "${WEB_USER}" >/dev/null || groupadd --system "${WEB_USER}"
+    getent passwd "${WEB_USER}" >/dev/null ||
+        useradd --system --gid "${WEB_USER}" --no-create-home \
+            --home-dir /nonexistent --shell /usr/sbin/nologin "${WEB_USER}"
+}
+
 install_files() {
     mkdir -p /usr/local/bin /usr/local/share/man/man8 /usr/local/share/bash-completion/completions
     install -m 755 "${binary}" "${BINDHOLED}"
@@ -143,9 +152,10 @@ install_files() {
         /usr/lib/bindhole/online-install.sh
     install -m 644 "${here}/manpages/bindhole.8" /usr/local/share/man/man8/bindhole.8
     install -m 644 "${here}/advanced/bash-completion/bindhole.bash" /usr/local/share/bash-completion/completions/bindhole
-    install -m 644 "${here}/advanced/Templates/bindholed.service" /etc/systemd/system/bindholed.service
-    # Its members may run bindhole status and zones list without sudo.
-    getent group bindhole >/dev/null || groupadd --system bindhole
+    install -m 644 "${here}/advanced/Templates/bindholed.service" \
+        "${here}/advanced/Templates/bindholed-worker.service" \
+        /etc/systemd/system/
+    create_users
     systemctl daemon-reload
     ok "Installed bindhole ${version}"
 }
@@ -288,10 +298,13 @@ describe() {
     if [[ -x "${BINDHOLED}" ]] && old="$("${BINDHOLED}" --version 2>/dev/null)"; then
         echo "  This replaces bindhole ${old} with ${version}. The configuration, the password"
         echo "  and the zones stay."
+        getent passwd "${WEB_USER}" >/dev/null ||
+            echo "  From now on the web UI runs as the new user ${WEB_USER}, not as root."
     else
         echo "  This installs bindhole ${version} on ${system}:"
         echo
-        echo "    - the service bindholed, which has the web UI"
+        echo "    - the service bindholed, which has the web UI, as the user ${WEB_USER}"
+        echo "    - the service bindholed-worker, which changes BIND for it, as root"
         echo "    - the command bindhole"
         echo "    - a line in ${include_in} that includes your zones"
     fi

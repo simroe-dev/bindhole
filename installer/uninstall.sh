@@ -69,13 +69,26 @@ delete_zones() {
     ok "Deleted the zones"
 }
 
+# Some systems' userdel leaves the group, so it goes separately. A failure does not stop the
+# removal, and quietly shows why.
+remove_web_user() {
+    ! getent passwd "${WEB_USER}" >/dev/null ||
+        quietly userdel "${WEB_USER}" || true
+    ! getent group "${WEB_USER}" >/dev/null ||
+        quietly groupdel "${WEB_USER}" || true
+}
+
 remove_program() {
     quietly systemctl disable --now bindholed || true
-    rm -f /etc/systemd/system/bindholed.service
+    # In case bindholed could not take the worker with it.
+    quietly systemctl stop bindholed-worker || true
+    rm -f /etc/systemd/system/bindholed.service \
+        /etc/systemd/system/bindholed-worker.service
     systemctl daemon-reload
     rm -f /usr/local/bin/bindhole /usr/local/share/man/man8/bindhole.8 \
         /usr/local/share/bash-completion/completions/bindhole
     rm -rf /usr/lib/bindhole
+    remove_web_user
     rm -f "${BINDHOLED}" # at the end, as this script does nothing without it
     ok "Removed bindhole"
 }
