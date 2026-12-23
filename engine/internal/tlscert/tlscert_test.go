@@ -191,6 +191,33 @@ func TestLoaderFollowsRenewals(t *testing.T) {
 	serves(t, loader, second)
 }
 
+func TestLoaderTriesAgain(t *testing.T) {
+	files, next := tempFiles(t), tempFiles(t)
+	create(t, files)
+	create(t, next)
+	loader, err := Load(files)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := tempFiles(t)
+	renew(t, files.Cert, old.Cert, time.Now())
+	renew(t, files.Key, old.Key, time.Now())
+	later := time.Now().Add(time.Hour)
+	renew(t, next.Cert, files.Cert, later)
+	renew(t, next.Key, files.Key, later)
+	// As after a failed attempt to read these very files.
+	if loader.seen, err = files.stat(); err != nil {
+		t.Fatal(err)
+	}
+	loader.failed = time.Now()
+	serves(t, loader, old)
+	loader.failed = time.Now().Add(-retryAfter)
+	serves(t, loader, next)
+	if !loader.failed.IsZero() {
+		t.Error("the failure is not forgotten")
+	}
+}
+
 func TestPin(t *testing.T) {
 	files := tempFiles(t)
 	create(t, files)

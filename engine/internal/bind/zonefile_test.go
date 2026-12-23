@@ -425,12 +425,66 @@ func TestDeleteFails(t *testing.T) {
 	_, err = s.Delete(t.Context(), "example.test")
 	wantError(t, "a change by someone else", err, Busy, "Someone else has just changed "+s.Conf.ZoneConf)
 	check("a change by someone else")
+	wantBackups(t, s.StateDir, map[string]string{})
 
 	s.Conf.Checkconf.Path = script(t, "echo '; by hand' >> '"+path+"'").Path
 	_, err = s.Delete(t.Context(), "example.test")
 	wantError(t, "a new record by someone else", err, Busy, "Someone else has just changed "+path)
 	if got := read(t, path); got != head+"; by hand\n" {
 		t.Errorf("the zone is\n%s", got)
+	}
+	wantBackups(t, s.StateDir, map[string]string{})
+}
+
+func TestCommitRemoval(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "zone")
+	writeFile(t, file, "x")
+	busy := errors.New("busy")
+	reverted := false
+	ok := func() error { return nil }
+	revert := func() error { reverted = true; return nil }
+
+	fail := func() error { return busy }
+	if err := commitRemoval(fail, revert, file); !errors.Is(err, busy) || reverted {
+		t.Errorf("a failed commit: got %v, reverted: %t", err, reverted)
+	}
+	if got := read(t, file); got != "x" {
+		t.Errorf("the file is %q", got)
+	}
+
+	// A directory with a file in it cannot be removed, not even by root.
+	if err := commitRemoval(ok, revert, dir); !errors.Is(err, syscall.ENOTEMPTY) || !reverted {
+		t.Errorf("a failed removal: got %v, reverted: %t", err, reverted)
+	}
+	err := commitRemoval(ok, fail, dir)
+	if !errors.Is(err, busy) || !strings.Contains(err.Error(), "directory not empty") {
+		t.Errorf("a failed revert: got %v", err)
+	}
+}
+
+func TestRevert(t *testing.T) {
+	s := testZones(t)
+	unlock, err := s.StateDir.lock(t.Context()) // makes the state directory
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unlock()
+	const statement = "zone \"example.test\" { file \"x\"; };\n"
+	writeFile(t, s.Conf.ZoneConf, statement)
+	change, err := s.Conf.removeZone(t.Context(), "example.test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer change.discard()
+	if err := change.commit(); err != nil {
+		t.Fatal(err)
+	}
+	if err := change.revert(); err != nil {
+		t.Fatal(err)
+	}
+	if got := read(t, s.Conf.ZoneConf); got != statement {
+		t.Errorf("the statements are\n%s", got)
 	}
 }
 

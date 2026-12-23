@@ -105,14 +105,18 @@ func (f Files) stat() ([2]os.FileInfo, error) {
 	return infos, nil
 }
 
+// retryAfter spaces the attempts to read files that could not be read.
+const retryAfter = time.Minute
+
 // Loader serves the certificate of Files, and reads it again once they change,
 // so that a renewal needs no restart.
 type Loader struct {
 	files Files
 
-	mu   sync.Mutex
-	cert *tls.Certificate
-	seen [2]os.FileInfo // the files at the last attempt to load them
+	mu     sync.Mutex
+	cert   *tls.Certificate
+	seen   [2]os.FileInfo // the files at the last attempt to load them
+	failed time.Time      // when reading them failed, zero once it works
 }
 
 // Load reads the certificate for the first time.
@@ -134,21 +138,39 @@ func Load(f Files) (*Loader, error) {
 func (l *Loader) Certificate(*tls.ClientHelloInfo) (*tls.Certificate, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	l.reload()
+	return l.cert, nil
+}
+
+// reload reads changed files. After a failure the old certificate stays, and it
+// tries again later, or at once when the files change.
+func (l *Loader) reload() {
+	waiting := time.Since(l.failed) < retryAfter
 	seen, err := l.files.stat()
-	if err != nil || !changed(l.seen, seen) {
-		return l.cert, nil
+	if err != nil {
+		if !waiting {
+			l.fail(err)
+		}
+		return
+	}
+	if !changed(l.seen, seen) && (l.failed.IsZero() || waiting) {
+		return
 	}
 	l.seen = seen
 	cert, err := l.files.load()
 	if err != nil {
 		// A renewal may have replaced only one of the files so far.
-		slog.Warn("cannot read the new TLS certificate, so the old one stays", "error", err)
-		return l.cert, nil
+		l.fail(err)
+		return
 	}
-	l.cert = cert
+	l.cert, l.failed = cert, time.Time{}
 	slog.Info("read the new TLS certificate")
 	warnExpired(l.files.Cert, cert.Leaf)
-	return l.cert, nil
+}
+
+func (l *Loader) fail(err error) {
+	l.failed = time.Now()
+	slog.Warn("cannot read the new TLS certificate, so the old one stays", "error", err)
 }
 
 func changed(old, now [2]os.FileInfo) bool {

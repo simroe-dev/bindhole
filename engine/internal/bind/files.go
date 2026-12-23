@@ -27,7 +27,7 @@ const lockTimeout = 20 * time.Second
 // rely on it.
 const stampLayout = "20060102T150405.000000Z"
 
-// lock keeps others, even other processes, from changing a file meanwhile.
+// lock keeps other changes by bindhole out meanwhile, from other processes too.
 func (d StateDir) lock(ctx context.Context) (unlock func(), err error) {
 	if err := os.MkdirAll(d.Dir, 0o755); err != nil {
 		return nil, err
@@ -193,12 +193,21 @@ func (d StateDir) backup(name string, old file) (stamp string, err error) {
 		return "", err
 	}
 	stamp = time.Now().UTC().Format(stampLayout)
-	f, err := os.OpenFile(d.backupPath(name, stamp), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	path := d.backupPath(name, stamp)
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return "", err
 	}
+	defer func() {
+		if err != nil {
+			_ = os.Remove(path) // if it stays, the history only lists one change too many
+		}
+	}()
 	_, err = f.WriteString(old.text)
 	if err := errors.Join(err, f.Sync(), f.Close()); err != nil {
+		return "", err
+	}
+	if err := SyncDir(filepath.Dir(path)); err != nil {
 		return "", err
 	}
 	now, err := os.ReadFile(old.path)

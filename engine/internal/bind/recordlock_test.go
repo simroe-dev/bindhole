@@ -234,6 +234,15 @@ func TestCreateForgetsLocks(t *testing.T) {
 	if err := os.Remove(s.File("example.test")); err != nil {
 		t.Fatal(err)
 	}
+	config := read(t, s.Conf.Path)
+	writeFile(t, s.Conf.Path, config+"reject me;\n")
+	if _, err := s.Create(t.Context(), "example.test", testSOA, 3600, testRecords); err == nil {
+		t.Fatal("named-checkconf did not reject it")
+	}
+	if len(lockList(t, s, z)) != 1 {
+		t.Error("a failed create removed the lock")
+	}
+	writeFile(t, s.Conf.Path, config)
 	if _, err := s.Create(t.Context(), "example.test", testSOA, 3600, testRecords); err != nil {
 		t.Fatal(err)
 	}

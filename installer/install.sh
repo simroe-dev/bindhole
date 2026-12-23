@@ -11,6 +11,7 @@ readonly binary="${here%/*}/bin/bindholed"
 readonly config="/etc/bindhole/bindhole.conf"
 unattended=""  # set by --yes
 web_options=() # what --tls and --system-ports ask of bindholed
+bind_failed="" # set if the new BIND does not start
 
 # shellcheck source=installer/advanced/Scripts/COL_TABLE
 source "${here}/advanced/Scripts/COL_TABLE"
@@ -182,7 +183,9 @@ start_services() {
     local since
     if [[ -n "${new_bind}" ]]; then
         # Debian has already done it.
-        quietly systemctl enable --now named || fail "BIND does not start. To see why: systemctl status named"
+        if ! quietly systemctl enable --now named; then
+            bind_failed=yes # the web UI helps to correct named.conf, so go on
+        fi
     fi
     quietly systemctl enable bindholed
     since="$(date '+%Y-%m-%d %H:%M:%S')"
@@ -326,6 +329,12 @@ main() {
     start_services
     ask_password
     show_result
+    check_bind
+}
+
+# check_bind lets scripts notice that there is no DNS server.
+check_bind() {
+    [[ -z "${bind_failed}" ]] || die "BIND does not start. To see why: systemctl status named"
 }
 
 # The tests source this file to call single functions.

@@ -87,7 +87,8 @@ api() {
     status="${answer##*$'\n'}"
     answer="${answer%$'\n'*}"
     if [[ "${status}" != 2* ]]; then
-        message="$(jq -r '.error.message // empty' <<<"${answer}" 2>/dev/null)" || true
+        # It can quote a zone file, so it must not control the terminal either.
+        message="$(jq -r '.error.message // empty | gsub("[[:cntrl:]]"; " ")' <<<"${answer}" 2>/dev/null)" || true
         fail "${message:-bindholed answers with the HTTP status ${status}.}"
         return 1
     fi

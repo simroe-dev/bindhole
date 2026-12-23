@@ -185,6 +185,19 @@ func (ch *confChange) commit() error {
 	return ch.stateDir.replace(filepath.Base(ch.old.path), ch.old, ch.tmp)
 }
 
+// revert puts back what commit replaced, and refuses if the file has changed
+// since.
+func (ch *confChange) revert() error {
+	tmp, err := writeTemp(filepath.Dir(ch.old.path), ch.old.text)
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp) // it is gone already if all goes well
+	committed := ch.old
+	committed.text = ch.text
+	return ch.stateDir.replace(filepath.Base(ch.old.path), committed, tmp)
+}
+
 // discard is safe after commit, so it can be deferred.
 func (ch *confChange) discard() { os.Remove(ch.tmp) }
 

@@ -133,21 +133,15 @@ func (s *Zones) Create(ctx context.Context, name string, soa SOA, defaultTTL uin
 	if err != nil {
 		return nil, err
 	}
-	serial, err := s.serialAfterBackups(zone, 0)
-	if err != nil {
-		return nil, err
-	}
-	if err := z.setSerial(serial); err != nil {
-		return nil, err
-	}
-	if err := s.createZone(ctx, zone, z); err != nil {
+	if err := s.createZone(ctx, zone, z, 0); err != nil {
 		return nil, err
 	}
 	return z, nil
 }
 
-// createZone serves Create and the revival of a deleted zone.
-func (s *Zones) createZone(ctx context.Context, zone string, z *Zone) error {
+// createZone serves Create, Import and the revival of a deleted zone. highest is
+// a serial of the zone that is known from elsewhere, or 0.
+func (s *Zones) createZone(ctx context.Context, zone string, z *Zone, highest uint32) error {
 	unlock, err := s.StateDir.lock(ctx)
 	if err != nil {
 		return err
@@ -160,8 +154,12 @@ func (s *Zones) createZone(ctx context.Context, zone string, z *Zone) error {
 	if err := checkJournal(s.File(zone)); err != nil { // left over from an earlier zone
 		return err
 	}
-	// Locks of a zone that someone removed by hand do not bind a new one.
-	if err := s.StateDir.saveRecordLocks(zone, nil); err != nil {
+	// Under the lock, so that no delete can add a newer serial meanwhile.
+	serial, err := s.serialAfterBackups(zone, highest)
+	if err != nil {
+		return err
+	}
+	if err := z.setSerial(serial); err != nil {
 		return err
 	}
 	if err := os.MkdirAll(s.Dir, 0o755); err != nil {
@@ -177,6 +175,10 @@ func (s *Zones) createZone(ctx context.Context, zone string, z *Zone) error {
 		return err
 	}
 	defer statement.discard()
+	// Locks of a zone that someone removed by hand do not bind a new one.
+	if err := s.StateDir.saveRecordLocks(zone, nil); err != nil {
+		return err
+	}
 	if err := create(tmp, s.File(zone)); errors.Is(err, fs.ErrExist) {
 		return exists
 	} else if err != nil {
@@ -302,15 +304,30 @@ func (s *Zones) Delete(ctx context.Context, name string) (*Zone, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := statement.commit(); err != nil {
-		return nil, err
-	}
-	if err := os.Remove(s.File(z.Name())); err != nil {
+	if err := commitRemoval(statement.commit, statement.revert, s.File(z.Name())); err != nil {
+		// The history must not list a change that did not happen.
+		_ = os.Remove(s.StateDir.backupPath(z.Name(), stamp))
 		return nil, err
 	}
 	// The zone is gone. Without the mark, the history only calls this a change.
 	_ = s.StateDir.markDeletion(z.Name(), stamp)
 	return z, nil
+}
+
+// commitRemoval takes a zone out of named.conf and removes its file, or neither.
+func commitRemoval(commit, revert func() error, file string) error {
+	if err := commit(); err != nil {
+		return err
+	}
+	err := os.Remove(file)
+	if err == nil {
+		return nil
+	}
+	if left := revert(); left != nil {
+		// %v, not %w: the API does not log an error that wraps a refusal.
+		return fmt.Errorf("%v; cannot put the zone back into named.conf: %w", err, left)
+	}
+	return err
 }
 
 // CheckDelete returns why Delete would refuse a zone, and changes nothing.

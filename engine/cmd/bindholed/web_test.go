@@ -57,8 +57,8 @@ func TestRedirect(t *testing.T) {
 		req.Host = tc.host
 		rec := httptest.NewRecorder()
 		redirect(tc.port).ServeHTTP(rec, req)
-		if got := rec.Header().Get("Location"); rec.Code != 301 || got != tc.want {
-			t.Errorf("%s: got %d to %q, want 301 to %q", tc.host, rec.Code, got, tc.want)
+		if got := rec.Header().Get("Location"); rec.Code != 307 || got != tc.want {
+			t.Errorf("%s: got %d to %q, want 307 to %q", tc.host, rec.Code, got, tc.want)
 		}
 	}
 }
@@ -128,7 +128,7 @@ func TestRunWithTLS(t *testing.T) {
 		t.Errorf("the certificate is %s, want %s", files.Cert, want)
 	}
 	res := get(t, "http://"+plain+"/x", nil)
-	if got := res.Header.Get("Location"); res.StatusCode != 301 || got != "https://"+secure+"/x" {
+	if got := res.Header.Get("Location"); res.StatusCode != 307 || got != "https://"+secure+"/x" {
 		t.Errorf("over plain HTTP: got %d to %q", res.StatusCode, got)
 	}
 

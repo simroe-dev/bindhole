@@ -137,7 +137,7 @@ run `install.sh --tls`, which also works for an upgrade, or set `tls = true` in
 `/etc/bindhole/bindhole.conf` and restart `bindholed`.
 
 - The web UI and the API are then on port 8443, the [`tls_port`](configuration.md), at the
-  same address as `listen`. Port 8080 only answers with a `301` redirect to it, so scripts
+  same address as `listen`. Port 8080 only answers with a `307` redirect to it, so scripts
   should use the `https` address.
 - `install.sh --system-ports` uses port 80 in place of 8080, and with TLS port 443 in place
   of 8443. If another program, like a web server, has one of them, the installer changes

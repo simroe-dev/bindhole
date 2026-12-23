@@ -216,6 +216,10 @@ setup_file() { reinstall; }
         curl() { printf "%s\n200" "{\"zones\": [{\"name\": \"a.example\", \"error\": \"red \\u001b[31m, up \\u009b1A\"}]}"; }
         list_zones'
     has "a.example  red  [31m, up  1A"
+    check 1 with_scripts '
+        curl() { printf "%s\n409" "{\"error\": {\"message\": \"red \\u001b[31m, up \\u009b1A\"}}"; }
+        list_zones'
+    has "red  [31m, up  1A"
 }
 
 @test "It knows the addresses of bindholed" {

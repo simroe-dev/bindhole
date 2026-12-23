@@ -107,7 +107,8 @@ func redirect(port uint16) http.Handler {
 			RawPath:  r.URL.RawPath,
 			RawQuery: r.URL.RawQuery,
 		}
-		http.Redirect(w, r, target.String(), http.StatusMovedPermanently)
+		// Temporary, as browsers cache a permanent one, even after TLS is off again.
+		http.Redirect(w, r, target.String(), http.StatusTemporaryRedirect)
 	})
 }
 

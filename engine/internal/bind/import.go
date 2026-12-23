@@ -23,14 +23,7 @@ func (s *Zones) Import(ctx context.Context, name, text string) (*Zone, error) {
 		return nil, importError(err)
 	}
 	// Past the serial of the file too: secondaries may have that one.
-	serial, err := s.serialAfterBackups(zone, source.SOA().Serial)
-	if err != nil {
-		return nil, err
-	}
-	if err := z.setSerial(serial); err != nil {
-		return nil, err
-	}
-	if err := s.createZone(ctx, zone, z); err != nil {
+	if err := s.createZone(ctx, zone, z, source.SOA().Serial); err != nil {
 		return nil, err
 	}
 	return z, nil

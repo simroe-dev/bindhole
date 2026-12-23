@@ -86,6 +86,16 @@ detect() {
     has_no "plain HTTP"
 }
 
+@test "It goes on, but fails at the end, if the new BIND does not start" {
+    check 1 bash -c 'source "$1"
+        new_bind=yes
+        systemctl() { [[ "$*" != "enable --now named" ]]; }
+        start_services
+        echo "It goes on."
+        check_bind' - "${release}/installer/install.sh"
+    has "Started bindholed" "It goes on." "BIND does not start"
+}
+
 @test "It does nothing if it cannot work" {
     check 2 install --nonsense
     has "Usage:"
@@ -244,7 +254,7 @@ everything() {
     address="${address%/*}"
     check 0 curl --silent --output /dev/null --write-out '%{http_code} %{redirect_url}' \
         "http://${address}/api/info?a=1"
-    [[ "${output}" == "301 https://${address}/api/info?a=1" ]]
+    [[ "${output}" == "307 https://${address}/api/info?a=1" ]]
     # A copy, as AppArmor may let curl read certificates only in some places, like /tmp.
     cp "${tls}/fullchain.pem" /tmp/trusted.pem
     check 0 curl --silent --show-error --cacert /tmp/trusted.pem --dump-header - \

@@ -152,14 +152,7 @@ func putBack(old *Zone) func(*Zone) error {
 
 // revive brings a deleted zone back.
 func (s *Zones) revive(ctx context.Context, zone string, old *Zone) (*Zone, error) {
-	serial, err := s.serialAfterBackups(zone, 0)
-	if err != nil {
-		return nil, err
-	}
-	if err := old.setSerial(serial); err != nil {
-		return nil, err
-	}
-	if err := s.createZone(ctx, zone, old); err != nil {
+	if err := s.createZone(ctx, zone, old, 0); err != nil {
 		return nil, err
 	}
 	return old, nil
