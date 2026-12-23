@@ -160,6 +160,49 @@ func TestCreateRejects(t *testing.T) {
 	}
 }
 
+// bindholed writes zones as root, so only root may be able to change their
+// directory.
+func TestDirOfOthers(t *testing.T) {
+	for name, spoil := range map[string]func(dir string) error{
+		"everyone may write":   func(dir string) error { return os.Chmod(dir, 0o777) },
+		"its group may write":  func(dir string) error { return os.Chmod(dir, 0o775) },
+		"it is another user's": func(dir string) error { return os.Chown(dir, 1, 1) },
+		"another user made the link to it": func(dir string) error {
+			moved := dir + ".moved"
+			return errors.Join(os.Rename(dir, moved), os.Symlink(moved, dir), os.Lchown(dir, 1, 1))
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := testZones(t)
+			if _, err := s.Create(t.Context(), "example.test", testSOA, 3600, testRecords); err != nil {
+				t.Fatal(err)
+			}
+			before := read(t, s.File("example.test"))
+			if err := spoil(s.Dir); errors.Is(err, fs.ErrPermission) {
+				t.Skip("only root can do this")
+			} else if err != nil {
+				t.Fatal(err)
+			}
+
+			_, created := s.Create(t.Context(), "new.test", testSOA, 3600, testRecords)
+			_, updated := s.add(t, "example.test", "www A 192.0.2.1")
+			_, deleted := s.Delete(t.Context(), "example.test")
+			checked := s.CheckDelete(t.Context(), "example.test")
+			for what, err := range map[string]error{
+				"create": created, "update": updated, "delete": deleted, "check": checked,
+			} {
+				if err == nil || !strings.Contains(err.Error(), "changes no zones in "+s.Dir) {
+					t.Errorf("%s: got %v", what, err)
+				}
+			}
+			wantLines(t, "files", files(t, s.Dir), []string{"example.test.zone"})
+			if got := read(t, s.File("example.test")); got != before {
+				t.Errorf("the zone is\n%s", got)
+			}
+		})
+	}
+}
+
 // There is either all of a new zone or nothing.
 func TestCreateFails(t *testing.T) {
 	s := testZones(t)

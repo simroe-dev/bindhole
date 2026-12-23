@@ -51,3 +51,7 @@ zone_dir = "/var/lib/named/bindhole"    # on Fedora: /var/named/bindhole
 bindhole keeps the `zone` statements in a file of its own, `zone_conf`. `named.conf` has to
 include it. The installer adds this line, on Debian and Ubuntu to
 `/etc/bind/named.conf.local`. If you change `zone_conf`, change the line as well.
+
+The installer makes `zone_dir`. It has to belong to root, and only root may write in it, or
+bindhole changes no zones there: bindholed writes them as root, so nobody else may be able to
+swap a file under its hands.

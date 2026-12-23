@@ -166,7 +166,7 @@ type confChange struct {
 // prepare checks a new text for a file of the configuration. The caller commits
 // or discards it.
 func (c *NamedConf) prepare(ctx context.Context, root *confFile, old file, text string) (*confChange, error) {
-	tmp, err := writeTemp(filepath.Dir(old.path), text)
+	tmp, err := writeTemp(filepath.Dir(old.path), text, accessOf(old))
 	if err != nil {
 		return nil, err
 	}
@@ -188,7 +188,7 @@ func (ch *confChange) commit() error {
 // revert puts back what commit replaced, and refuses if the file has changed
 // since.
 func (ch *confChange) revert() error {
-	tmp, err := writeTemp(filepath.Dir(ch.old.path), ch.old.text)
+	tmp, err := writeTemp(filepath.Dir(ch.old.path), ch.old.text, accessOf(ch.old))
 	if err != nil {
 		return err
 	}
@@ -278,7 +278,9 @@ func (c *NamedConf) zoneConf(ctx context.Context) (root, own *confFile, err erro
 }
 
 func (c *NamedConf) createZoneConf(ctx context.Context) error {
-	tmp, err := writeTemp(filepath.Dir(c.ZoneConf), "// bindhole adds a statement here for each new zone, and removes it with the zone.\n")
+	tmp, err := writeTemp(filepath.Dir(c.ZoneConf),
+		"// bindhole adds a statement here for each new zone, and removes it with the zone.\n",
+		readable)
 	if err != nil {
 		return err
 	}

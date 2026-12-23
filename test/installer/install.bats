@@ -145,6 +145,10 @@ detect() {
     done
     check 0 detect "$(</etc/os-release)"
     [[ "${output}" == *":${settings# }" ]]
+    # Made at once, so that named cannot make it first. Debian's is setgid.
+    local dir
+    dir="$(bindholed --get bind.zone_dir)"
+    [[ "$(stat -c '%U %a' "${dir}")" =~ ^root\ 2?755$ ]]
     [[ "$(bindholed --get listen)" == "0.0.0.0:8080" && ! -e /etc/bindhole/tls ]]
     [[ "$(login "correct horse")" == 200 ]]
     check 0 command -v dig # asks BIND for the record test

@@ -57,6 +57,7 @@ it safely edits zone files and `named.conf`, validates and applies changes via
 
 - `bindholed` runs as root on the BIND host and edits files under `/etc/bind`; quote and validate everything, and treat all API input as untrusted.
 - Zone and `named.conf` writes are gated: temp file → `named-check*` → atomic rename, with timestamped backups in `/var/lib/bindhole/backups/`. Never write a zone file in place, and never skip the validation gate.
+- `named` is not trusted with root's files: on Fedora and openSUSE it can create files next to the zone directory. Set owner, mode and attributes of a new file through the open file (`writeTemp`), never by its path, and refuse a zone directory that others than root can change (`checkDir`).
 - At start, `bindholed` closes zone transfers and BIND's CHAOS answers where `named.conf`
   does not set them (`bind.insecure_defaults`). Never change a value that is set.
 - Secrets live in `/etc/bindhole/` (config with the argon2id password hash + bearer API token, mode 0600, root-owned). The web UI defaults to `0.0.0.0:8080` — keep the README's firewall/localhost-bind warning accurate.

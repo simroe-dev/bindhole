@@ -158,6 +158,7 @@ has to include it.
 .BR zone_dir " = \(dq/etc/bind/zones\(dq"
 The directory with the zone files that bindhole manages. Their names are like
 .IR example.com.zone .
+It has to belong to root, and only root may write in it, or bindhole changes no zones there.
 .TP
 .BR statistics_port " = \(dq58053\(dq"
 The port on this server where BIND serves statistics to bindholed, once they are turned on

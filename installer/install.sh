@@ -178,6 +178,14 @@ set_web_options() {
     ok "${output}"
 }
 
+# bindholed would make it with the first zone. But on Fedora and openSUSE named
+# may create files there, and could make a directory of its own first.
+create_zone_dir() {
+    local dir
+    dir="$(setting bind.zone_dir)"
+    [[ -e "${dir}" || -L "${dir}" ]] || (umask 022 && mkdir -p "${dir}")
+}
+
 # bindholed adds the include line, as it checks the result and keeps a backup.
 include_zones() {
     local file output=""
@@ -337,6 +345,7 @@ main() {
     install_files
     install_config
     set_web_options
+    create_zone_dir
     include_zones
     start_services
     ask_password

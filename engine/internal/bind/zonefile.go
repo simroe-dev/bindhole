@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -63,6 +64,48 @@ func (s *Zones) List() ([]string, error) {
 		}
 	}
 	return names, nil
+}
+
+// lock keeps other changes out meanwhile, and refuses a directory of zones that
+// others than root could change.
+func (s *Zones) lock(ctx context.Context) (unlock func(), err error) {
+	unlock, err = s.StateDir.lock(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkDir(s.Dir); err != nil {
+		unlock()
+		return nil, err
+	}
+	return unlock, nil
+}
+
+// checkDir refuses a directory that others than root can change, or that they
+// made. bindholed writes there as root, and on Fedora and openSUSE named may
+// create files next to it. A directory that is missing is fine.
+func checkDir(dir string) error {
+	link, err := os.Lstat(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	info, err := os.Stat(dir)
+	if err != nil {
+		return err
+	}
+	if !trustedOwner(link) || !trustedOwner(info) || info.Mode().Perm()&0o022 != 0 {
+		return fmt.Errorf("bindhole changes no zones in %s, as others than root can change it: it has to belong to root, with no write access for group or others (see ls -ld %s)", dir, dir)
+	}
+	return nil
+}
+
+// trustedOwner reports whether a file belongs to root, or to the user that runs
+// bindholed.
+func trustedOwner(info fs.FileInfo) bool {
+	owner, ok := info.Sys().(*syscall.Stat_t)
+	return ok && (owner.Uid == 0 || int(owner.Uid) == os.Geteuid())
 }
 
 // Get reads a zone.
@@ -165,7 +208,10 @@ func (s *Zones) createZone(ctx context.Context, zone string, z *Zone, highest ui
 	if err := os.MkdirAll(s.Dir, 0o755); err != nil {
 		return err
 	}
-	tmp, err := s.writeChecked(ctx, zone, s.Dir, z)
+	if err := checkDir(s.Dir); err != nil {
+		return err
+	}
+	tmp, err := s.writeChecked(ctx, zone, s.Dir, z, readable)
 	if err != nil {
 		return err
 	}
@@ -242,7 +288,7 @@ func newZone(name string, soa SOA, defaultTTL uint32, records []Record) (*Zone, 
 // Update applies change to a zone. A changed text gets a new serial and
 // replaces the file, once named-checkzone accepts it.
 func (s *Zones) Update(ctx context.Context, name string, change func(*Zone) error) (*Zone, error) {
-	unlock, err := s.StateDir.lock(ctx)
+	unlock, err := s.lock(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -269,7 +315,7 @@ func (s *Zones) Update(ctx context.Context, name string, change func(*Zone) erro
 	if err := z.setSerial(s.nextSerial(z.SOA().Serial)); err != nil {
 		return nil, err
 	}
-	tmp, err := s.writeChecked(ctx, z.Name(), filepath.Dir(old.path), z)
+	tmp, err := s.writeChecked(ctx, z.Name(), filepath.Dir(old.path), z, accessOf(old))
 	if err != nil {
 		return nil, err
 	}
@@ -283,7 +329,7 @@ func (s *Zones) Update(ctx context.Context, name string, change func(*Zone) erro
 // Delete removes a zone from named.conf, then its file, which stays in the
 // backups. It returns the zone as it was.
 func (s *Zones) Delete(ctx context.Context, name string) (*Zone, error) {
-	unlock, err := s.StateDir.lock(ctx)
+	unlock, err := s.lock(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -332,7 +378,7 @@ func commitRemoval(commit, revert func() error, file string) error {
 
 // CheckDelete returns why Delete would refuse a zone, and changes nothing.
 func (s *Zones) CheckDelete(ctx context.Context, name string) error {
-	unlock, err := s.StateDir.lock(ctx)
+	unlock, err := s.lock(ctx)
 	if err != nil {
 		return err
 	}
@@ -354,8 +400,10 @@ func (s *Zones) CheckDelete(ctx context.Context, name string) error {
 
 // writeChecked writes the zone to a temporary file in dir, ready to rename, if
 // named-checkzone accepts it. The caller renames or removes it.
-func (s *Zones) writeChecked(ctx context.Context, zone, dir string, z *Zone) (path string, err error) {
-	tmp, err := writeTemp(dir, join(z.entries))
+func (s *Zones) writeChecked(
+	ctx context.Context, zone, dir string, z *Zone, set access,
+) (path string, err error) {
+	tmp, err := writeTemp(dir, join(z.entries), set)
 	if err != nil {
 		return "", err
 	}

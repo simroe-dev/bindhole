@@ -104,7 +104,7 @@ func TestReplaceKeepsAccess(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		tmp, err := writeTemp(dir, "new")
+		tmp, err := writeTemp(dir, "new", accessOf(old))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -130,12 +130,65 @@ func TestReplaceKeepsAccess(t *testing.T) {
 	}
 }
 
+// Whoever can change the directory could swap a temporary file for a link before
+// it gets its place. Root must not change the target of the link then.
+func TestSwappedTempFile(t *testing.T) {
+	dir := t.TempDir()
+	victim := filepath.Join(dir, "secret")
+	writeFile(t, victim, "secret")
+	if err := os.Chmod(victim, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	zone := filepath.Join(dir, "zone")
+	writeFile(t, zone, "old")
+	// Only root can give it away. Then the victim must not change its owner either.
+	if err := os.Chown(zone, 1, 2); err != nil && !errors.Is(err, fs.ErrPermission) {
+		t.Fatal(err)
+	}
+	old, err := readFile(zone)
+	if err != nil {
+		t.Fatal(err)
+	}
+	swapped := func(set access) string {
+		t.Helper()
+		tmp, err := writeTemp(dir, "new", set)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := errors.Join(os.Remove(tmp), os.Symlink(victim, tmp)); err != nil {
+			t.Fatal(err)
+		}
+		return tmp
+	}
+
+	state := StateDir{Dir: t.TempDir()}
+	if err := state.replace("x", old, swapped(accessOf(old))); err != nil {
+		t.Fatal(err)
+	}
+	created := filepath.Join(dir, "created")
+	if err := create(swapped(readable), created); err != nil {
+		t.Fatal(err)
+	}
+	// link(2) takes the link itself, not its target.
+	if info, err := os.Lstat(created); err != nil || info.Mode()&fs.ModeSymlink == 0 {
+		t.Errorf("created is no link: %v", err)
+	}
+
+	info, err := os.Stat(victim)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if owner := info.Sys().(*syscall.Stat_t); info.Mode() != 0o600 || int(owner.Uid) != os.Geteuid() {
+		t.Errorf("the target has the mode %v and belongs to %d", info.Mode(), owner.Uid)
+	}
+}
+
 // Nothing is lost if two processes create the same file.
 func TestCreateDoesNotReplace(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "x")
 	for i, want := range []error{nil, fs.ErrExist} {
-		tmp, err := writeTemp(dir, []string{"first", "second"}[i])
+		tmp, err := writeTemp(dir, []string{"first", "second"}[i], readable)
 		if err != nil {
 			t.Fatal(err)
 		}

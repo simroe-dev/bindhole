@@ -12,6 +12,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 // StateDir holds the lock and the backups; every change to a file of BIND goes
@@ -82,13 +84,43 @@ func readFile(path string) (file, error) {
 	return file{path, info, string(data)}, err
 }
 
+// access sets who may use a new file. It works on the open file, never on its
+// name: named can change some of the directories that bindholed writes in, and
+// could make the name a link to any file.
+type access func(*os.File) error
+
+// private leaves the file to root alone, as os.CreateTemp made it.
+func private(*os.File) error { return nil }
+
+// readable is for a new file that named, another user, has to read.
+func readable(f *os.File) error { return f.Chmod(0o644) }
+
+// accessOf is for a file that replaces old: named must not lose its access to
+// it, and nobody must gain any.
+func accessOf(old file) access {
+	return func(f *os.File) error {
+		if owner, ok := old.info.Sys().(*syscall.Stat_t); ok {
+			if err := f.Chown(int(owner.Uid), int(owner.Gid)); err != nil {
+				return err
+			}
+		}
+		if err := f.Chmod(old.info.Mode().Perm()); err != nil {
+			return err
+		}
+		return copyAttributes(old.path, f)
+	}
+}
+
 // writeTemp leaves renaming or removing the file to the caller.
-func writeTemp(dir, text string) (path string, err error) {
+func writeTemp(dir, text string, set access) (path string, err error) {
 	tmp, err := os.CreateTemp(dir, ".bindhole-*")
 	if err != nil {
 		return "", err
 	}
 	_, err = tmp.WriteString(text)
+	if err == nil {
+		err = set(tmp)
+	}
 	if err := errors.Join(err, tmp.Sync(), tmp.Close()); err != nil {
 		os.Remove(tmp.Name())
 		return "", err
@@ -106,7 +138,7 @@ func writeState(path string, v any) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
-	tmp, err := writeTemp(dir, string(data)+"\n")
+	tmp, err := writeTemp(dir, string(data)+"\n", private)
 	if err != nil {
 		return err
 	}
@@ -129,9 +161,6 @@ func SyncDir(dir string) error {
 // create links tmp to path: unlike a rename, that fails if the name was just
 // taken.
 func create(tmp, path string) error {
-	if err := os.Chmod(tmp, 0o644); err != nil { // named is another user
-		return err
-	}
 	if err := os.Link(tmp, path); err != nil {
 		return err
 	}
@@ -141,21 +170,8 @@ func create(tmp, path string) error {
 	return nil
 }
 
-// replace backs up the old file first, and gives the new one its access.
+// replace backs up the old file first. tmp has its access already, see accessOf.
 func (d StateDir) replace(name string, old file, tmp string) error {
-	// named is another user. It must not lose its access to the file, and nobody
-	// must gain any.
-	if owner, ok := old.info.Sys().(*syscall.Stat_t); ok {
-		if err := os.Chown(tmp, int(owner.Uid), int(owner.Gid)); err != nil {
-			return err
-		}
-	}
-	if err := os.Chmod(tmp, old.info.Mode().Perm()); err != nil {
-		return err
-	}
-	if err := copyAttributes(old.path, tmp); err != nil {
-		return err
-	}
 	if _, err := d.backup(name, old); err != nil {
 		return err
 	}
@@ -167,21 +183,22 @@ func (d StateDir) replace(name string, old file, tmp string) error {
 
 // copyAttributes keeps the access that owner and mode do not cover: ACL and
 // SELinux label.
-func copyAttributes(from, to string) error {
+func copyAttributes(from string, to *os.File) error {
 	const acl, label = "system.posix_acl_access", "security.selinux"
 	value := make([]byte, 64<<10) // the most that Linux allows
+	fd := int(to.Fd())
 	n, err := syscall.Getxattr(from, acl, value)
 	if err == nil {
-		err = syscall.Setxattr(to, acl, value[:n], 0)
+		err = unix.Fsetxattr(fd, acl, value[:n], 0)
 	} else if err == syscall.ENODATA { // but the new file can have one from its directory
-		err = syscall.Removexattr(to, acl)
+		err = unix.Fremovexattr(fd, acl)
 	}
 	if err != nil && err != syscall.ENODATA && err != syscall.ENOTSUP {
 		return fmt.Errorf("cannot copy the access control list of %s: %w", from, err)
 	}
 	// Where bindhole may not set the label, the file has the one of its directory.
 	if n, err := syscall.Getxattr(from, label, value); err == nil {
-		syscall.Setxattr(to, label, value[:n], 0)
+		unix.Fsetxattr(fd, label, value[:n], 0)
 	}
 	return nil
 }
