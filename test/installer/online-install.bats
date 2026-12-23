@@ -171,6 +171,19 @@ newer() {
     [[ "$(login "correct horse")" == 200 ]]
 }
 
+@test "bindhole update needs root only to install" {
+    # setsid leaves sudo no terminal to ask for a password on.
+    local -a as_someone=(sudo -u someone setsid -w env
+        "BINDHOLE_RELEASES=file://${someone_releases}"
+        /usr/local/bin/bindhole update)
+    copy_releases_for_someone
+    check 0 "${as_someone[@]}"
+    has "bindhole v9.9.9-test is the newest release."
+    check 1 "${as_someone[@]}" --version v0.0.0-test
+    has "Run this as root, or as a user who may use sudo."
+    has_no "Downloading"
+}
+
 @test "It does not update without a newer release" {
     check 0 env "BINDHOLE_RELEASES=file://${releases}" bindhole -up
     has "bindhole v9.9.9-test is the newest release."

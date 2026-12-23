@@ -65,8 +65,8 @@ case "$*" in
         ;;
     version | -v | --version) show_version ;;
     update | "update "* | -up | "-up "*) # -up, as in `pihole -up`
-        [[ " $* " == *" --check "* ]] || as_root "$@"
         shift
+        # No as_root: the script takes root only to install.
         exec bash "${scripts}/online-install.sh" --update "$@"
         ;;
     help | -h | --help) usage ;;

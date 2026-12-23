@@ -57,9 +57,10 @@ Update bindhole to its newest release on GitHub.
 .B \-up
 is another name for it. It downloads the release, checks it against the checksums of the
 release and runs its installer, which keeps the configuration, the password and the zones
-and asks before it changes anything.
+and asks before it changes anything. It takes the rights of root only to install a
+release, not to look for one.
 .B \-\-check
-only shows the installed and the newest version, and needs no rights of root.
+only shows the installed and the newest version.
 .B \-\-version
 installs that release, also an older one, down to 1.2.1.
 .B \-\-yes

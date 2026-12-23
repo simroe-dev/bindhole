@@ -43,8 +43,8 @@ usage() {
     cat <<'TEXT'
 Usage: bash online-install.sh [OPTIONS], or bindhole update [OPTIONS]
 
-Installs bindhole from a release on GitHub, or updates it. A user who is not
-root is asked for sudo. --check needs no root.
+Installs bindhole from a release on GitHub, or updates it. To install, a user
+who is not root is asked for sudo.
 
   --check         only show the installed and the newest version
   --version V     install release V, such as v1.2.1, also an older one
@@ -90,10 +90,13 @@ require_system() {
     for command in tar gzip sha256sum; do
         command -v "${command}" >/dev/null || die "${command} is missing. Install it first."
     done
+}
+
+# Asks for sudo's password now, not after the download.
+require_root() {
     [[ "${EUID}" -ne 0 ]] || return 0
     command -v sudo >/dev/null || die "Run this as root: sudo is not installed."
     info "Installing needs root, so sudo may ask for your password."
-    # Asks for the password now, not after the download.
     sudo true || die "Run this as root, or as a user who may use sudo."
 }
 
@@ -209,6 +212,7 @@ main() {
     if [[ -n "${check}" ]]; then
         show_versions
     elif ! is_done; then
+        require_root
         download
         if ! run_installer; then
             explain_failure
