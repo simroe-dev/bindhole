@@ -1,8 +1,8 @@
 # Contributing to bindhole
 
-Thanks for your interest in bindhole, which manages an authoritative BIND DNS server
-through a web UI and a REST API. **Forks and pull requests are welcome.** You need no
-permission to fork bindhole and take it in your own direction.
+Thanks for your interest in bindhole, a web UI and REST API for managing an authoritative
+BIND DNS server. Forks and pull requests are welcome. You do not need permission to fork
+bindhole and take it in your own direction.
 
 As the [README](README.md) warns, bindhole was written with AI and is not intended for
 production use.
@@ -11,7 +11,7 @@ production use.
 
 bindhole is free software under the [GNU Affero General Public License](LICENSE), version 3
 or (at your option) any later version (`AGPL-3.0-or-later`). By contributing, you agree
-that your contribution is licensed under the same terms. You keep the copyright of your
+that your contribution is licensed under the same terms. You keep the copyright to your
 work.
 
 Only send code that you have the right to submit, under terms that are compatible with
@@ -22,12 +22,12 @@ license requires that you offer them its source code. This applies to forks as w
 
 ## Pull requests
 
-For a large change, please open an issue first, so that we can talk about the approach.
+For a large change, please open an issue first so we can talk about the approach.
 
-Version 1 is limited to zones and records with their history, locks and zone files, the
+Version 1 is limited to zones and records (with their history, locks and zone files), the
 options in `named.conf`, control through `rndc`, query statistics and the query log. TSIG,
 ACLs, views, DNSSEC and dynamic updates are out of scope, so a pull request for one of them
-may not be merged here. A fork is free to add them.
+may not be merged here. You are free to add them in a fork.
 
 ## Setup and tests
 
@@ -44,15 +44,15 @@ so please do not add Makefile targets that need toolchains on the host.
 | `make build`          | the full build                          |
 
 Run the ones that concern your change; CI runs all of them. `make test-installer` and
-`make e2e` need podman, and take another distribution as in
+`make e2e` only work with podman. To run them on another distribution, name it, as in
 `make e2e TEST_IMAGE=fedora:latest`. `make help` lists every target, and
-[docs/development.md](docs/development.md) says more.
+[docs/development.md](docs/development.md) has more.
 
 ## Rules for changes
 
-- Add or update tests for every change of behaviour.
-- Stability comes before features. Every write of a zone file or of `named.conf` is
-  validated before it replaces the file.
+- Add or update tests for every change in behaviour.
+- Stability comes before features. Every new version of a zone file or `named.conf` has to
+  be validated before it replaces the old one.
 - Never pass user input through a shell.
 - Be slow to add dependencies, especially in `web/`.
 - Add every new setting to `installer/manpages/bindhole.8`.

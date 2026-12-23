@@ -1,62 +1,67 @@
 # bindhole
 
 > [!WARNING]
-> **bindhole is a vibecoded project: its code was written with AI. It is not intended for
-> production use.**
+> bindhole is a vibecoded project: its code was written with AI. It is not intended for
+> production use.
 
-> Manage an **authoritative BIND DNS server** through a web interface.
+bindhole manages an authoritative BIND DNS server through a web interface.
 
-**Status: version 1.0.0,** the first release. It has the daemon with its web UI and REST
-API, the installer, the `bindhole` command and the tests. There are no ready-made binaries,
-so you build bindhole yourself.
+Version 1.0.0 is the first release. It has the daemon with its web UI and REST API, the
+installer, the `bindhole` command and the tests. There are no prebuilt binaries, so you have
+to build bindhole yourself.
 
-| Directory    | What lives here                                              |
-|--------------|--------------------------------------------------------------|
-| `engine/`    | `bindholed` — Go daemon: REST API + embedded web UI          |
-| `web/`       | Vue 3 + TypeScript + Vite + Pinia + Tailwind CSS 4 UI        |
-| `installer/` | bash installer, `bindhole` CLI, systemd unit, manpages       |
-| `test/`      | BATS installer tests + podman end-to-end suite               |
-| `docs/`      | [REST API, features, settings and development](#documentation) |
+| Directory    | Contents                                                             |
+|--------------|----------------------------------------------------------------------|
+| `engine/`    | `bindholed`, the Go daemon with the REST API and the embedded web UI |
+| `web/`       | the web UI: Vue 3, TypeScript, Vite, Pinia and Tailwind CSS 4        |
+| `installer/` | the bash installer, `bindhole` CLI, systemd unit and manpages        |
+| `test/`      | BATS tests for the installer, and end-to-end tests in podman         |
+| `docs/`      | [REST API, features, settings and development](#documentation)       |
 
 ## What it does
 
-- **Zones & records** — full CRUD over BIND zone files through a conservative
-  tokenizer/editor that preserves comments and layout, auto-bumps the SOA
-  serial, validates every change with `named-checkzone`, and writes atomically
-  with timestamped backups. It edits `A`, `AAAA`, `CAA`, `CNAME`, `DS`, `HTTPS`,
-  `MX`, `NAPTR`, `NS`, `PTR`, `SRV`, `SSHFP`, `SVCB`, `TLSA` and `TXT` records.
-  Several changes can go together in one batch: all of them, or none.
-- **History** — lists the changes of a zone with the records that they added and
-  removed, and restores the zone as it was before any of them, also a deleted zone.
-- **Locks** — keep the records of one name and type as they are, until someone
-  unlocks them.
-- **Zone files** — a new zone can come from an existing zone file, and each zone
-  that bindhole can edit can be downloaded as one.
-- **named.conf** — manages one dedicated include file for zone statements and
-  edits a safe subset of `options` (`listen-on`, `allow-query`,
-  `allow-transfer`, `recursion`, …), gated by `named-checkconf`.
-- **BIND control** — status / reload / reconfig through `rndc`, restart
-  through `systemctl`.
-- **Statistics** — how many queries `named` answers, for which zones, record
-  types and response codes, and per hour for the last day.
-- **Query log** — turns the query log of `named` on and off, and shows the newest
-  queries, also those of one zone.
-- **Web UI + REST API** — session-cookie auth with CSRF protection for the
-  browser; bearer-token auth for the CLI (`bindhole status`, `zones list`, …).
-- **Installer** — installs BIND if it is missing, sets up everything, and upgrades
-  bindhole later. For Debian 12+, Ubuntu 22.04+, Fedora and openSUSE.
+With bindhole you can:
 
-Explicitly **not** in v1: TSIG keys, ACL management, BIND views, DNSSEC,
-dynamic updates (nsupdate).
+- Create, edit and delete zones and records. bindhole edits BIND's zone files with a
+  conservative tokenizer that keeps their comments and layout. Every change bumps the SOA
+  serial, has to pass `named-checkzone`, and is written atomically with a timestamped
+  backup. Supported record types are `A`, `AAAA`, `CAA`, `CNAME`, `DS`, `HTTPS`, `MX`,
+  `NAPTR`, `NS`, `PTR`, `SRV`, `SSHFP`, `SVCB`, `TLSA` and `TXT`. Several changes can go
+  into one batch, which is applied as a whole or not at all.
+- Look through the history of a zone, which lists the records that each change added and
+  removed, and restore the zone as it was before any of those changes. This also works for a
+  deleted zone.
+- Lock the records of one name and type, so they stay as they are until someone unlocks
+  them.
+- Create a zone from an existing zone file, and download the file of any zone that bindhole
+  can edit.
+- Edit a safe subset of the `options` in `named.conf`, such as `listen-on`, `allow-query`,
+  `allow-transfer` and `recursion`. bindhole keeps its zone statements in an include file of
+  their own. Every change has to pass `named-checkconf`.
+- See the status of BIND, reload it or reconfigure it through `rndc`, and restart it through
+  `systemctl`.
+- Count the queries that `named` answers, by zone, record type and response code, and per
+  hour for the last day.
+- Turn the query log of `named` on and off, and read the newest queries, for all zones or
+  just one.
+
+The web UI uses session cookies with CSRF protection. The command line (`bindhole status`,
+`bindhole zones list` and so on) talks to the REST API with a bearer token.
+
+The installer adds BIND if it is missing, sets everything up, and upgrades bindhole later.
+It supports Debian 12+, Ubuntu 22.04+, Fedora and openSUSE.
+
+Version 1 does not cover TSIG keys, ACL management, BIND views, DNSSEC or dynamic updates
+(nsupdate).
 
 ## Installation
 
-bindhole runs on a server with systemd and one of these systems: Debian 12 or later,
-Ubuntu 22.04 or later, Fedora, openSUSE Leap or Tumbleweed. BIND may already be installed,
-with zones of its own.
+You need a server with systemd that runs Debian 12 or later, Ubuntu 22.04 or later, Fedora,
+openSUSE Leap or openSUSE Tumbleweed. It is fine if BIND is already installed and has zones
+of its own.
 
-Build it on a machine with podman, and copy it to the server. Both machines need the same
-kind of processor, and only x86-64 has been tested so far:
+Build bindhole on a machine with podman and copy it to the server. Both machines need the
+same kind of processor, and only x86-64 has been tested so far.
 
 ```console
 $ make build
@@ -64,7 +69,7 @@ $ tar -czf bindhole.tar.gz --transform 's,^,bindhole/,' bin/bindholed installer 
 $ scp bindhole.tar.gz ns1.example.com:
 ```
 
-Then start the installer on the server:
+Then run the installer on the server:
 
 ```console
 $ tar -xzf bindhole.tar.gz
@@ -74,87 +79,87 @@ $ sudo bash bindhole/installer/install.sh
 It asks before it changes anything, and then it
 
 - installs BIND, `curl` and `jq` with the package manager, if they are missing,
-- creates `/etc/bindhole/bindhole.conf`, with the paths that the system uses for BIND
+- creates `/etc/bindhole/bindhole.conf` with the paths that your system uses for BIND
   (see [Configuration](docs/configuration.md)),
-- adds one line to the configuration of BIND, which includes the file with your zones,
-- starts the service `bindholed`, now and after every reboot,
+- adds one line to BIND's configuration that includes the file with your zones,
+- starts the `bindholed` service, now and after every reboot,
 - asks for a password for the web UI.
 
-After that, the web UI is at `http://<address of the server>:8087`. Every machine that can
-reach the server can open it, so read the [security notes](#security-notes).
+The web UI is then at `http://<address of the server>:8087`. Any machine that can reach the
+server can open it, so read the [security notes](#security-notes).
 
-The installer does not change a firewall. Where firewalld runs, as on many servers with
-Fedora or openSUSE, it shows the commands that open the ports for DNS and the web UI. On
-Fedora, BIND also only answers queries from the server itself at first. To change that, set
-"Take queries on these IPv4 addresses" and "Answer queries from" to `any` in the web UI,
-under Settings.
+The installer does not touch your firewall. If firewalld is running, as on many Fedora and
+openSUSE servers, it prints the commands that open the ports for DNS and the web UI. On
+Fedora, BIND also starts out answering queries only from the server itself. To change that,
+go to Settings in the web UI and set "Take queries on these IPv4 addresses" and "Answer
+queries from" to `any`.
 
-For an **upgrade**, do the same with the new version. The configuration, the password and
-the zones stay. In a script, `install.sh --yes` asks no questions, and
-`bindhole password < file` sets the password.
+To upgrade, do the same with the new version. The configuration, the password and the zones
+stay. In a script, `install.sh --yes` asks no questions, and `bindhole password < file` sets
+the password.
 
-To **remove** bindhole:
+To remove bindhole:
 
 ```console
 $ sudo bash /usr/lib/bindhole/uninstall.sh
 ```
 
-BIND keeps serving all zones then, and [statistics](docs/features.md#statistics) and the
-[query log](docs/features.md#query-log) stay on if they are. With `--purge`, the script
-also deletes the zones of bindhole, its backups, its configuration and the line in
-`named.conf`; for that, `bindholed` has to be running, and no zone may have a
-[lock](docs/features.md#locks). It never removes BIND, nor zones that you have added to
-`named.conf` yourself.
+BIND goes on serving all zones, and if [statistics](docs/features.md#statistics) or the
+[query log](docs/features.md#query-log) were on, they stay on. With `--purge`, the script
+also deletes bindhole's zones, backups and configuration, and the line in `named.conf`. For
+that, `bindholed` has to be running and no zone can have a [lock](docs/features.md#locks).
+It never removes BIND itself, or zones that you added to `named.conf` yourself.
 
 ## The bindhole command
 
 | Command               | What it does                                                         |
 |-----------------------|----------------------------------------------------------------------|
 | `bindhole status`     | shows whether `bindholed` and BIND work                              |
-| `bindhole reload`     | lets BIND read its configuration and all zones again                 |
+| `bindhole reload`     | makes BIND read its configuration and all zones again                |
 | `bindhole reconfig`   | the same, but only for the configuration and new zones; this is fast |
-| `bindhole restart`    | restarts BIND, after a check of the configuration and all zones      |
+| `bindhole restart`    | restarts BIND after checking the configuration and all zones         |
 | `bindhole zones list` | lists the zones that bindhole manages                                |
-| `bindhole password`   | sets the password of the web UI                                      |
+| `bindhole password`   | sets the password for the web UI                                     |
 | `bindhole version`    | shows the versions of bindhole and BIND                              |
 
-The command calls `sudo` itself if it needs it. (`sudo bindhole` does not work on openSUSE,
-where `sudo` does not look into `/usr/local/bin`.) For more, see `man bindhole`.
+The command calls `sudo` by itself when it needs to. (`sudo bindhole` does not work on
+openSUSE, because `sudo` there does not look in `/usr/local/bin`.) See `man bindhole` for
+more.
 
-`journalctl -u bindholed` shows the messages of the daemon.
+`journalctl -u bindholed` shows the daemon's messages.
 
 ## Web UI
 
-`bindholed` serves the UI on port 8087. There is no login without a password. If you
-skipped it in the installer, or forgot it, set one with `bindhole password`.
+`bindholed` serves the UI on port 8087. Nobody can log in until a password is set. If you
+skipped that in the installer, or forgot the password, set one with `bindhole password`.
 
-The UI saves every change at once, but `named` serves it only after **Apply
-changes**. This button appears after a change that you made in the same browser. For
-other changes, for example those of a script, there is **Reload** on the dashboard.
+The UI saves every change right away, but `named` only serves it after you click **Apply
+changes**. That button appears after a change that you made in the same browser. For other
+changes, such as those made by a script, use **Reload** on the dashboard.
 
-To delete several records at once, or to give them another TTL, select them with the
-boxes on the left, and use the buttons that then appear at the bottom. Either all of
-them change, or none.
+To delete several records at once or give them another TTL, select them with the boxes on
+the left and use the buttons that appear at the bottom. Either all of them change or none
+do.
 
-**History** on the page of a zone lists its changes, the newest first. Each of them can
-be undone, together with all that came after it. Deleted zones are on the Zones page.
+**History** on a zone's page lists its changes, newest first. You can undo any of them,
+which also undoes everything that came after it. Deleted zones are on the Zones page.
 
 In a reverse zone you can enter addresses: bindhole turns the network `192.0.2.0/24`
 into the zone `2.0.192.in-addr.arpa`, and `192.0.2.25` into the name `25` in it.
 
-**Lock** on a record keeps all records of its name and type as they are, for example
-those that your mail depends on, until you **Unlock** them. A lock can say why, and
-whoever it stops sees that. See [Locks](docs/features.md#locks) for what it stops.
+**Lock** on a record keeps all records of its name and type as they are, for example the
+ones that your mail depends on, until you **Unlock** them. You can give a reason, and anyone
+who runs into the lock will see it. See [Locks](docs/features.md#locks) for what a lock
+prevents.
 
-**New zone** can make a zone **from a zone file**, such as one of another server.
-**Export** on the page of a zone downloads its file, with comments. See
-[Zone files](docs/features.md#zone-files) for what an import takes.
+To import a zone, for example from another server, choose **From a zone file** under **New
+zone**. **Export** on a zone's page downloads its file, comments included. See
+[Zone files](docs/features.md#zone-files) for what an import accepts.
 
-**Count queries** on the dashboard turns on the
-[statistics](docs/features.md#statistics): totals since `named` started, the busiest zones,
-record types and answers, and a chart of the last 24 hours. The list of zones and the page
-of a zone then show their counts. **Queries** shows the
-[query log](docs/features.md#query-log), of all zones or of one.
+**Count queries** on the dashboard turns on the [statistics](docs/features.md#statistics):
+totals since `named` started, the busiest zones, record types and answers, and a chart of
+the last 24 hours. The list of zones and each zone's page then show their counts too.
+**Queries** shows the [query log](docs/features.md#query-log), for all zones or just one.
 
 ## Documentation
 
@@ -167,32 +172,31 @@ of a zone then show their counts. **Queries** shows the
 
 ## Security notes
 
-`bindholed` runs as root on the BIND host and listens on `0.0.0.0:8087` by
-default. Firewall the port or set `listen = "127.0.0.1:8087"` in
-`/etc/bindhole/bindhole.conf`, and then restart `bindholed`. The web password hash and the
-CLI bearer token live in `/etc/bindhole/` (mode 0600, root-owned). Whoever has the token
-can do everything that the web UI can do. After five wrong passwords, a client has only one
-attempt every ten seconds.
+`bindholed` runs as root on the BIND host and listens on `0.0.0.0:8087` by default. Firewall
+the port, or set `listen = "127.0.0.1:8087"` in `/etc/bindhole/bindhole.conf` and restart
+`bindholed`. The hash of the web password and the CLI's bearer token are in `/etc/bindhole/`
+(mode 0600, owned by root). Anyone who has the token can do everything that the web UI can.
+After five wrong passwords, a client gets only one attempt every ten seconds.
 
-Browsers may only log in under the server's IP address, its host name, or a local name like
-`ns1.local`. This keeps other websites from guessing the password through your browser. For
-another name, such as one of a reverse proxy, add `allowed_hosts = ["dns.example.com"]` at
-the top of `bindhole.conf`, before `[auth]`, and restart `bindholed`.
+Browsers can only log in under the server's IP address, its host name, or a local name like
+`ns1.local`. This keeps other websites from guessing the password through your browser. To
+use another name, such as that of a reverse proxy, add `allowed_hosts = ["dns.example.com"]`
+at the top of `bindhole.conf`, before `[auth]`, and restart `bindholed`.
 
-With [statistics](docs/features.md#statistics) on, every user of the server can read the
-counts, which include the names of your zones, on `127.0.0.1`. The
+While [statistics](docs/features.md#statistics) are on, every user of the server can read
+the counts on `127.0.0.1`, and those include the names of your zones. The
 [query log](docs/features.md#query-log) puts the addresses of clients, and what they asked
-for, into the journal of the server.
+for, into the server's journal.
 
-`bindholed` speaks plain HTTP. Outside a trusted network, use an SSH tunnel or
-a reverse proxy with TLS, and keep port 8087 closed for others. A tunnel is
-`ssh -L 8087:localhost:8087 ns1.example.com`, and then the web UI is at
-http://localhost:8087. A proxy has to serve bindhole at the root of its host name, not
-under a path like `/bindhole/`. Behind a proxy, all clients share one login limit.
+`bindholed` speaks plain HTTP. Outside a trusted network, use an SSH tunnel or a reverse
+proxy with TLS, and keep port 8087 closed to everyone else. For a tunnel, run
+`ssh -L 8087:localhost:8087 ns1.example.com` and open http://localhost:8087. A proxy has to
+serve bindhole at the root of its host name, not under a path like `/bindhole/`. Behind a
+proxy, all clients share one login limit.
 
-Every zone-file and `named.conf` write is validate-before-commit: temp file →
-`named-checkzone`/`named-checkconf` → atomic rename, with timestamped backups
-in `/var/lib/bindhole/backups/`.
+Every change to a zone file or `named.conf` is written to a temporary file first. If
+`named-checkzone` or `named-checkconf` accepts it, an atomic rename puts it in place of the
+old file. Timestamped backups go to `/var/lib/bindhole/backups/`.
 
 ## License
 
@@ -205,4 +209,5 @@ section 13 of the license requires that you offer them your source code.
 
 ---
 
-bindhole is an independent project — not affiliated with, derived from, or endorsed by Pi-hole.
+bindhole is an independent project. It is not affiliated with, derived from, or endorsed by
+Pi-hole.

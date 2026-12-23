@@ -1,14 +1,14 @@
 # Security policy
 
-bindhole is a web UI and REST API that manages an authoritative BIND DNS server. Its
-daemon, `bindholed`, runs as root and edits BIND's files. It was written with AI and is
-not intended for production use.
+bindhole is a web UI and REST API for managing an authoritative BIND DNS server. Its daemon,
+`bindholed`, runs as root and edits BIND's files. bindhole was written with AI and is not
+intended for production use.
 
 ## Reporting a vulnerability
 
 Report security problems privately through GitHub: open the repository, go to the
-**Security** tab, and choose **Report a vulnerability**. Never report a security problem
-in a public issue or pull request.
+**Security** tab, and choose **Report a vulnerability**. Never use a public issue or pull
+request for this.
 
 Please include:
 
@@ -21,8 +21,7 @@ Leave out real passwords, API tokens and private zone data.
 
 ## Supported versions
 
-Only the latest version gets fixes. The current version is 1.0.0. There are no ready-made
-binaries.
+Only the latest version, currently 1.0.0, gets fixes. There are no prebuilt binaries.
 
 ## What to report
 
@@ -40,7 +39,7 @@ These are not vulnerabilities:
 - `bindholed` listens on `0.0.0.0:8087` by default. Firewall the port, or set `listen` to
   `127.0.0.1:8087`.
 - It speaks plain HTTP. Use an SSH tunnel or a reverse proxy with TLS.
-- Whoever has the API token can do everything that the web UI can do.
-- The password of the development setup under `dev/` is public.
+- Anyone who has the API token can do everything that the web UI can.
+- The password for the development setup under `dev/` is public.
 
 The [README](README.md#security-notes) has more on running bindhole safely.
