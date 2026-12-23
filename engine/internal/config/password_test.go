@@ -146,3 +146,55 @@ func TestSavePasswordHashFollowsSymlink(t *testing.T) {
 		t.Error("the target of the link did not change")
 	}
 }
+
+func TestSaveWeb(t *testing.T) {
+	for name, tc := range map[string]struct{ before, after string }{
+		"the values, and not a comment": {
+			"listen = \"0.0.0.0:8087\"  # web\ntls = false\ntls_port = 8443\n\n[auth]\npassword_hash = \"\"\n",
+			"listen = \"0.0.0.0:80\"  # web\ntls = true\ntls_port = 443\n\n[auth]\npassword_hash = \"\"\n",
+		},
+		"missing keys go after listen": {
+			"# c\nlisten = \"0.0.0.0:8087\"\n\n[bind]\nserial = \"date\"\n",
+			"# c\nlisten = \"0.0.0.0:80\"\ntls = true\ntls_port = 443\n\n[bind]\nserial = \"date\"\n",
+		},
+		"without listen, before the first table": {
+			"[auth]\npassword_hash = \"\"\n",
+			"listen = \"0.0.0.0:80\"\ntls = true\ntls_port = 443\n[auth]\npassword_hash = \"\"\n",
+		},
+		"an empty file": {"", "listen = \"0.0.0.0:80\"\ntls = true\ntls_port = 443\n"},
+		"no newline at the end": {
+			"listen = \"0.0.0.0:8087\"",
+			"listen = \"0.0.0.0:80\"\ntls = true\ntls_port = 443\n",
+		},
+		"a commented out key stays": {
+			"# tls = true\nlisten = '[::]:8087'\n",
+			"# tls = true\nlisten = \"0.0.0.0:80\"\ntls = true\ntls_port = 443\n",
+		},
+	} {
+		path := writeConfig(t, tc.before)
+		cfg, err := Load(path)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		cfg.Listen, cfg.TLS, cfg.TLSPort = "0.0.0.0:80", true, 443
+		if err := SaveWeb(path, cfg); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+		if got, err := os.ReadFile(path); err != nil || string(got) != tc.after {
+			t.Errorf("%s: got %q, %v, want %q", name, got, err, tc.after)
+		}
+	}
+}
+
+// A layout that the edit cannot handle stays as it is.
+func TestSaveWebRefuses(t *testing.T) {
+	const text = "\"listen\" = \"0.0.0.0:8087\"\n" // a quoted key, which a new line would repeat
+	path := writeConfig(t, text)
+	err := SaveWeb(path, Config{Listen: "0.0.0.0:80", TLS: true, TLSPort: 443})
+	if err == nil || !strings.Contains(err.Error(), "cannot change the web settings") {
+		t.Errorf("got %v", err)
+	}
+	if got, err := os.ReadFile(path); err != nil || string(got) != text {
+		t.Errorf("the file is now %q, %v", got, err)
+	}
+}

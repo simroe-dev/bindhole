@@ -58,7 +58,10 @@ it safely edits zone files and `named.conf`, validates and applies changes via
 - Zone and `named.conf` writes are gated: temp file → `named-check*` → atomic rename, with timestamped backups in `/var/lib/bindhole/backups/`. Never write a zone file in place, and never skip the validation gate.
 - At start, `bindholed` closes zone transfers and BIND's CHAOS answers where `named.conf`
   does not set them (`bind.insecure_defaults`). Never change a value that is set.
-- Secrets live in `/etc/bindhole/` (config with the argon2id password hash + bearer API token, mode 0600, root-owned). The web UI defaults to `0.0.0.0:8087` — keep the README's firewall/localhost-bind warning accurate.
+- Secrets live in `/etc/bindhole/` (config with the argon2id password hash + bearer API token, mode 0600, root-owned). The web UI defaults to `0.0.0.0:8080` — keep the README's firewall/localhost-bind warning accurate.
+- The TLS certificate and key are in `/etc/bindhole/tls/`, where ACME clients may own them:
+  `bindholed` creates a pair only if neither file exists and never writes over one. With
+  `tls = true` it never falls back to plain HTTP.
 - All users of a system can see the arguments of its processes. In the scripts, the API token and passwords go through pipes only.
 - Login is rate-limited and only answers known host names (against DNS rebinding); browser sessions use a cookie + `X-CSRF-Token` header; CLI/automation uses the bearer token.
 - Zone files containing `$GENERATE`/`$INCLUDE` or other unsupported syntax must be rejected for editing with a clear error, never guessed at.
@@ -76,4 +79,4 @@ it safely edits zone files and `named.conf`, validates and applies changes via
 - Reading `bindhole.conf` or editing `named.conf` with bash. The scripts let `bindholed` do both, so that there is one parser and one validation gate.
 - Adding a setting without adding it to `installer/manpages/bindhole.8` (a test of the engine compares them).
 - Using a colour of Tailwind like `bg-black`: `web/src/style.css` defines all colours that exist, and a class for another one does nothing, without any error.
-- Publishing privileged host ports — rootless podman constraints mean e2e/dev stay on high ports (8087/5173) or inside podman networks.
+- Publishing privileged host ports — rootless podman constraints mean e2e/dev stay on high ports (8080/8443/5173) or inside podman networks.

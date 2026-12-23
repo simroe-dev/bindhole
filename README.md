@@ -41,6 +41,8 @@ With bindhole you can:
   their own. Every change has to pass `named-checkconf`.
 - Keep zone transfers, and BIND's version and host name, [closed by
   default](docs/features.md#closed-by-default).
+- Use [TLS](docs/features.md#tls), with a self-signed certificate at first, which an ACME
+  client can replace.
 - See the status of BIND, reload it or reconfigure it through `rndc`, and restart it through
   `systemctl`.
 - Count the queries that `named` answers, by zone, record type and response code, and per
@@ -90,8 +92,12 @@ It asks before it changes anything, and then it
 - starts the `bindholed` service, now and after every reboot,
 - asks for a password for the web UI.
 
-The web UI is then at `http://<address of the server>:8087`. Any machine that can reach the
+The web UI is then at `http://<address of the server>:8080`. Any machine that can reach the
 server can open it, so read the [security notes](#security-notes).
+
+With `install.sh --tls`, the web UI uses [TLS](docs/features.md#tls) on port 8443, and port
+8080 redirects there. With `install.sh --system-ports`, port 80 takes the place of 8080, and
+with TLS, port 443 that of 8443. Both options also work for an upgrade.
 
 The installer does not touch your firewall. If firewalld is running, as on many Fedora and
 openSUSE servers, it prints the commands that open the ports for DNS and the web UI. On
@@ -100,7 +106,8 @@ go to Settings in the web UI and set "Take queries on these IPv4 addresses" and 
 queries from" to `any`.
 
 To upgrade, do the same with the new version. The configuration, the password and the zones
-stay. An upgrade closes zone transfers too, so [allow your secondary name
+stay, and so do the ports: an installation on port 8087 keeps it until you change `listen`.
+An upgrade closes zone transfers too, so [allow your secondary name
 servers](docs/features.md#closed-by-default) afterwards. In a script, `install.sh --yes` asks
 no questions, and `bindhole password < file` sets the password.
 
@@ -136,8 +143,9 @@ more.
 
 ## Web UI
 
-`bindholed` serves the UI on port 8087. Nobody can log in until a password is set. If you
-skipped that in the installer, or forgot the password, set one with `bindhole password`.
+`bindholed` serves the UI on port 8080, or with TLS on port 8443. Nobody can log in until a
+password is set. If you skipped that in the installer, or forgot the password, set one with
+`bindhole password`.
 
 The UI saves every change right away, but `named` only serves it after you click **Apply
 changes**. That button appears after a change that you made in the same browser. For other
@@ -181,8 +189,8 @@ the last 24 hours. The list of zones and each zone's page then show their counts
 
 ## Security notes
 
-`bindholed` runs as root on the BIND host and listens on `0.0.0.0:8087` by default. Firewall
-the port, or set `listen = "127.0.0.1:8087"` in `/etc/bindhole/bindhole.conf` and restart
+`bindholed` runs as root on the BIND host and listens on `0.0.0.0:8080` by default. Firewall
+the port, or set `listen = "127.0.0.1:8080"` in `/etc/bindhole/bindhole.conf` and restart
 `bindholed`. The hash of the web password and the CLI's bearer token are in `/etc/bindhole/`
 (mode 0600, owned by root). Anyone who has the token can do everything that the web UI can.
 After five wrong passwords, a client gets only one attempt every ten seconds.
@@ -200,11 +208,14 @@ the counts on `127.0.0.1`, and those include the names of your zones. The
 [query log](docs/features.md#query-log) puts the addresses of clients, and what they asked
 for, into the server's journal.
 
-`bindholed` speaks plain HTTP. Outside a trusted network, use an SSH tunnel or a reverse
-proxy with TLS, and keep port 8087 closed to everyone else. For a tunnel, run
-`ssh -L 8087:localhost:8087 ns1.example.com` and open http://localhost:8087. A proxy has to
-serve bindhole at the root of its host name, not under a path like `/bindhole/`. Behind a
-proxy, all clients share one login limit.
+Without [TLS](docs/features.md#tls), `bindholed` speaks plain HTTP. Outside a trusted
+network, turn TLS on. Or keep port 8080 closed to everyone else, and use an SSH tunnel or a
+reverse proxy with TLS. For a tunnel, run `ssh -L 8080:localhost:8080 ns1.example.com` and
+open http://localhost:8080. A proxy has to serve bindhole at the root of its host name, not
+under a path like `/bindhole/`. Behind a proxy, all clients share one login limit.
+
+A self-signed certificate keeps others from reading along. But until browsers trust the
+certificate, they cannot tell your server from someone who poses as it.
 
 Every change to a zone file or `named.conf` is written to a temporary file first. If
 `named-checkzone` or `named-checkconf` accepts it, an atomic rename puts it in place of the

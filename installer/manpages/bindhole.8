@@ -15,9 +15,10 @@ check every change before BIND can see it. The command
 .B bindhole
 controls it and BIND from the command line.
 .PP
-The web interface listens on port 8087. Zones and records can only be changed there, or
-with the API that it uses. It can also let BIND count queries and log them, and shows the
-counts and the newest queries. The query log is in the journal of
+The web interface listens on port 8080, or with TLS on port 8443, to which port 8080 then
+redirects. Zones and records can only be changed there, or with the API that it uses. It
+can also let BIND count queries and log them, and shows the counts and the newest queries.
+The query log is in the journal of
 .BR named .
 .SH COMMANDS
 Most of these need the rights of root. If another user starts them, they use
@@ -61,9 +62,30 @@ when it starts. After a change, run
 All settings are optional. The paths here are those for Debian and Ubuntu. On other
 systems, the installer has written the right ones into the file.
 .TP
-.BR listen " = \(dq0.0.0.0:8087\(dq"
+.BR listen " = \(dq0.0.0.0:8080\(dq"
 Address and port of the web interface and the API. 0.0.0.0 stands for all IPv4 addresses,
-[::] adds those of IPv6, and with 127.0.0.1, only this machine can use them.
+[::] adds those of IPv6, and with 127.0.0.1, only this machine can use them. With
+.BR tls ,
+it only redirects to
+.BR tls_port .
+The installer option
+.B \-\-system\-ports
+moves it to port 80, and
+.B tls_port
+to 443.
+.TP
+.BR tls " = \(dqfalse\(dq"
+With \(dqtrue\(dq, the web interface and the API use TLS on
+.BR tls_port ,
+with the certificate in
+.IR /etc/bindhole/tls .
+If there is none, bindholed creates a self\-signed one. The installer option
+.B \-\-tls
+sets it.
+.TP
+.BR tls_port " = \(dq8443\(dq"
+The port for TLS, on the address of
+.BR listen .
 .TP
 .BR allowed_hosts " = []"
 Names under which browsers may log in, like [\(dqns1.example.com\(dq]. IP addresses, the
@@ -139,10 +161,25 @@ if it is not the usual one.
 The name of BIND for
 .BR systemctl (1).
 .SH SECURITY
-The web interface and the API use plain HTTP, so who can read the network traffic can read
-the password. Outside a trusted network, set
+Without
+.BR tls ,
+the web interface and the API use plain HTTP, so who can read the network traffic can read
+the password. Outside a trusted network, turn on
+.BR tls ,
+or set
 .B listen
-to 127.0.0.1:8087, and then use an SSH tunnel, or a reverse proxy with TLS on this server.
+to 127.0.0.1:8080, and then use an SSH tunnel, or a reverse proxy with TLS on this server.
+.PP
+A browser warns about the self\-signed certificate, and cannot tell it from the one of
+someone in the middle. For a certificate that browsers trust, an ACME client can replace
+.I fullchain.pem
+and
+.I privkey.pem
+in
+.IR /etc/bindhole/tls ,
+for example with a deploy hook that copies both there. bindholed reads them again on its
+own. Logins under the name in such a certificate need that name in
+.BR allowed_hosts .
 .PP
 While the statistics are on, every user of this server can read them on
 .BR statistics_port ,
@@ -151,6 +188,12 @@ with the names of the zones.
 .TP
 .I /etc/bindhole/bindhole.conf
 The configuration of bindholed. Only root can read it.
+.TP
+.I /etc/bindhole/tls/
+For TLS: the certificate with its chain,
+.IR fullchain.pem ,
+and its key,
+.IR privkey.pem .
 .TP
 .I /var/lib/bindhole/backups/
 Every file of BIND that bindhole has changed, as it was before the change. bindhole never

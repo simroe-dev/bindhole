@@ -24,7 +24,7 @@ api_url() {
         "" | 0.0.0.0) host="127.0.0.1" ;; # bindholed listens on all addresses
         "[::]") host="[::1]" ;;
     esac
-    printf 'http://%s:%s\n' "${host}" "${listen##*:}"
+    url_at "${host}" "${listen##*:}"
 }
 
 # web_url: where other machines reach bindholed, if it lets them.
@@ -39,7 +39,19 @@ web_url() {
             host="${host%/*}"
             ;;
     esac
-    printf 'http://%s:%s\n' "${host:-${HOSTNAME}}" "${listen##*:}"
+    url_at "${host:-${HOSTNAME}}" "${listen##*:}"
+}
+
+# url_at HOST PORT: the web UI at HOST, where PORT is that of listen.
+url_at() {
+    local host="$1" port="$2" tls
+    tls="$(setting tls)" || return
+    if [[ "${tls}" != true ]]; then
+        printf 'http://%s:%s\n' "${host}" "${port}"
+        return
+    fi
+    port="$(setting tls_port)" || return
+    printf 'https://%s:%s\n' "${host}" "${port}"
 }
 
 # api METHOD PATH [JSON]: prints the answer, or why it failed to stderr.
@@ -47,8 +59,8 @@ web_url() {
 # The token and the JSON, which can hold a password, reach curl through pipes: all users see
 # the arguments of processes. --disable and --noproxy keep them off proxies.
 api() {
-    local method="$1" path="$2" json="${3:-}" url token_file answer status message
-    local body=()
+    local method="$1" path="$2" json="${3:-}" url token_file answer status message pin
+    local options=()
     url="$(api_url)" || return
     token_file="$(setting auth.token_file)" || return
     # While bindholed does not run, its port is free for all users, and one of them could
@@ -58,10 +70,15 @@ api() {
         return 1
     fi
     if [[ -n "${json}" ]]; then
-        body=(--header 'Content-Type: application/json' --data-binary @-)
+        options=(--header 'Content-Type: application/json' --data-binary @-)
+    fi
+    if [[ "${url}" == https://* ]]; then
+        # The certificate need not be for this address, so curl checks its key instead.
+        pin="$("${BINDHOLED}" --tls-pin)" || return
+        options+=(--insecure --pinnedpubkey "${pin}")
     fi
     if ! answer="$(printf '%s' "${json}" | curl --disable --noproxy '*' --silent --show-error \
-        --connect-timeout 5 --max-time 200 --request "${method}" "${body[@]}" \
+        --connect-timeout 5 --max-time 200 --request "${method}" "${options[@]}" \
         --header @<(printf 'Authorization: Bearer %s\n' "$(<"${token_file}")") \
         --write-out '\n%{http_code}' "${url}/api/${path}" 2>&1)"; then
         fail "bindholed does not answer at ${url}: ${answer%%$'\n'*}"

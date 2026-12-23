@@ -32,7 +32,8 @@ func TestLoadDefaults(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := Config{
-		Listen:   "0.0.0.0:8087",
+		Listen:   "0.0.0.0:8080",
+		TLSPort:  8443,
 		StateDir: "/var/lib/bindhole",
 		Auth:     Auth{TokenFile: "/etc/bindhole/token", SessionTimeout: 30 * time.Minute},
 		Bind: Bind{
@@ -57,6 +58,8 @@ func TestLoadDefaults(t *testing.T) {
 func TestLoad(t *testing.T) {
 	got, err := Load(writeConfig(t, `
 listen = "127.0.0.1:80"
+tls = true
+tls_port = 443
 allowed_hosts = ["ns1.example.com"]
 state_dir = "/srv/bindhole"
 keep_versions = 50
@@ -86,6 +89,8 @@ statistics_port = 8053
 	got.Auth.PasswordHash = auth.Hash{}
 	want := Config{
 		Listen:       "127.0.0.1:80",
+		TLS:          true,
+		TLSPort:      443,
 		AllowedHosts: []string{"ns1.example.com"},
 		StateDir:     "/srv/bindhole",
 		KeepVersions: 50,
@@ -117,6 +122,8 @@ func TestGet(t *testing.T) {
 	}
 	for key, want := range map[string]string{
 		"listen":               "[::1]:80",
+		"tls":                  "false",
+		"tls_port":             "8443",
 		"allowed_hosts":        "[]",
 		"state_dir":            "/var/lib/bindhole", // the default
 		"keep_versions":        "0",
@@ -179,6 +186,9 @@ func TestLoadRejects(t *testing.T) {
 		{`listen = "127.0.0.1:65536"`, "listen: "},
 		{`listen = "127.0.0.1:http"`, "listen: "},
 		{`listen = 8087`, "listen"},
+		{`tls_port = 0`, "tls_port: "},
+		{`tls_port = 65536`, "tls_port"},
+		{"listen = \"127.0.0.1:8443\"\ntls = true", "tls_port: must differ"},
 		{"[auth]\nsession_timeout = 1800", "auth.session_timeout: "}, // 1800 ns
 		{"[auth]\nsession_timeout = \"59s\"", "auth.session_timeout: "},
 		{"[auth]\nsession_timeout = \"25h\"", "auth.session_timeout: "},

@@ -9,6 +9,8 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 readonly here
 readonly binary="${here%/*}/bin/bindholed"
 readonly config="/etc/bindhole/bindhole.conf"
+unattended=""  # set by --yes
+web_options=() # what --tls and --system-ports ask of bindholed
 
 # shellcheck source=installer/advanced/Scripts/COL_TABLE
 source "${here}/advanced/Scripts/COL_TABLE"
@@ -21,11 +23,13 @@ source "${here}/advanced/Scripts/password.sh"
 
 usage() {
     cat <<'TEXT'
-Usage: bash install.sh [--yes]
+Usage: bash install.sh [--yes] [--tls] [--system-ports]
 
 Installs bindhole on this server, or upgrades it. Run it as root.
 
-  --yes    do not ask any questions, not even for a password
+  --yes           do not ask any questions, not even for a password
+  --tls           use TLS: the web UI is at port 8443, and port 8080 redirects there
+  --system-ports  use port 80 in place of 8080, and with TLS 443 in place of 8443
 TEXT
 }
 
@@ -150,6 +154,17 @@ install_config() {
     ok "Created ${config}"
 }
 
+# The options for the web UI go into the config file, on an upgrade too.
+set_web_options() {
+    local output
+    if [[ "${#web_options[@]}" -eq 0 ]]; then
+        return
+    fi
+    output="$("${BINDHOLED}" "${web_options[@]}" 2>&1)" ||
+        die "${output#bindholed: }. Correct this, and then start this again."
+    ok "${output}"
+}
+
 # bindholed adds the include line, as it checks the result and keeps a backup.
 include_zones() {
     local file output=""
@@ -196,27 +211,52 @@ ask_password() {
     fi
 }
 
+show_firewall() {
+    local listen
+    listen="$(setting listen)"
+    info "The firewall may keep other machines out. To let them use DNS and the web UI:"
+    echo "      firewall-cmd --permanent --add-service=dns"
+    echo "      firewall-cmd --permanent --add-port=${listen##*:}/tcp"
+    if [[ "$(setting tls)" == true ]]; then
+        echo "      firewall-cmd --permanent --add-port=$(setting tls_port)/tcp"
+    fi
+    echo "      firewall-cmd --reload"
+}
+
 show_result() {
-    local port listen
+    local listen
     echo
     api GET info >/dev/null || exit 1
     show_status || true # BIND may be off for a reason
     if systemctl is-active --quiet firewalld; then
-        port="$(setting listen)"
-        info "The firewall may keep other machines out. To let them use DNS and the web UI:"
-        echo "      firewall-cmd --permanent --add-service=dns"
-        echo "      firewall-cmd --permanent --add-port=${port##*:}/tcp"
-        echo "      firewall-cmd --reload"
+        show_firewall
     fi
     if [[ "$(setting bind.insecure_defaults)" == false ]]; then
         info "Only servers that named.conf allows can copy zones. Add secondaries under Settings."
     fi
-    listen="$(setting listen)"
-    case "${listen%:*}" in
-        127.* | "[::1]" | localhost) ;;
-        *) info "The web UI uses plain HTTP: others on the network may read the password." ;;
-    esac
+    if [[ "$(setting tls)" == true ]]; then
+        info "The certificate is in ${config%/*}/tls. Browsers warn while it is self-signed."
+    else
+        listen="$(setting listen)"
+        case "${listen%:*}" in
+            127.* | "[::1]" | localhost) ;;
+            *) info "The web UI uses plain HTTP: others on the network may read the password." ;;
+        esac
+    fi
     info "For more, see: man bindhole"
+}
+
+describe_web_options() {
+    local option
+    for option in "${web_options[@]}"; do
+        echo
+        case "${option}" in
+            --enable-tls)
+                echo "  It turns on TLS for the web UI, with a self-signed certificate if there is none."
+                ;;
+            --system-ports) echo "  It moves the web UI to port 80, or with TLS to port 443." ;;
+        esac
+    done
 }
 
 describe() {
@@ -232,6 +272,7 @@ describe() {
         echo "    - the command bindhole"
         echo "    - a line in ${include_in} that includes your zones"
     fi
+    describe_web_options
     echo
     echo "  It stops zone transfers, and BIND telling its version and host name, where"
     echo "  named.conf does not set them. Secondary name servers then cannot copy your"
@@ -244,20 +285,27 @@ describe() {
     echo
 }
 
+parse_arguments() {
+    local argument
+    for argument in "$@"; do
+        case "${argument}" in
+            --yes) unattended=yes ;;
+            --tls) web_options+=(--enable-tls) ;;
+            --system-ports) web_options+=(--system-ports) ;;
+            -h | --help)
+                usage
+                exit
+                ;;
+            *)
+                usage >&2
+                exit 2
+                ;;
+        esac
+    done
+}
+
 main() {
-    unattended=""
-    case "$*" in
-        "") ;;
-        --yes) unattended=yes ;;
-        -h | --help)
-            usage
-            exit
-            ;;
-        *)
-            usage >&2
-            exit 2
-            ;;
-    esac
+    parse_arguments "$@"
     [[ "${EUID}" -eq 0 ]] || die "Run this as root, for example with sudo."
     [[ -d /run/systemd/system ]] || die "bindhole needs a system that runs with systemd."
     [[ -f "${binary}" ]] || die "There is no ${binary}. Build it first, with: make build"
@@ -273,6 +321,7 @@ main() {
     install_packages
     install_files
     install_config
+    set_web_options
     include_zones
     start_services
     ask_password

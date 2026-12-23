@@ -35,7 +35,7 @@ zone can also remove its locks.
 ```console
 $ curl -H "Authorization: Bearer $token" -H "Content-Type: application/json" \
     -d '{"name": "@", "type": "MX", "comment": "the mail of the company"}' \
-    http://localhost:8087/api/zones/example.com/locks
+    http://localhost:8080/api/zones/example.com/locks
 ```
 
 - A locked name and type does not need to have records. Then nobody can add some, so a
@@ -59,7 +59,7 @@ nothing else:
 ```console
 $ jq -n --rawfile file example.com.zone '{name: "example.com", $file}' |
     curl -H "Authorization: Bearer $token" -H "Content-Type: application/json" \
-    -d @- http://localhost:8087/api/zones
+    -d @- http://localhost:8080/api/zones
 ```
 
 bindhole reads the SOA record, the default TTL and the records, checks them like those
@@ -130,6 +130,49 @@ and a plain uninstall leaves BIND closed. An option that `bindholed` cannot edit
 example because of an `include` that it cannot read, stays as it is, with a warning in its
 log.
 
+## TLS
+
+TLS is off at first: the web UI and the API use plain HTTP, on port 8080. To turn it on,
+run `install.sh --tls`, which also works for an upgrade, or set `tls = true` in
+`/etc/bindhole/bindhole.conf` and restart `bindholed`.
+
+- The web UI and the API are then on port 8443, the [`tls_port`](configuration.md), at the
+  same address as `listen`. Port 8080 only answers with a `301` redirect to it, so scripts
+  should use the `https` address.
+- `install.sh --system-ports` uses port 80 in place of 8080, and with TLS port 443 in place
+  of 8443. If another program, like a web server, has one of them, the installer changes
+  nothing in `bindhole.conf` and stops.
+- A firewall has to allow both ports.
+
+The certificate is `/etc/bindhole/tls/fullchain.pem`, with its chain, and its key is
+`/etc/bindhole/tls/privkey.pem`. If neither file exists, `bindholed` creates a self-signed
+certificate that is valid for 825 days, for the host name, the names in `allowed_hosts`,
+`localhost` and the addresses of the server. Browsers warn about it. With only one of the
+two files, `bindholed` does not start, and leaves that file as it is.
+
+An ACME client can replace both files. With certbot, link them to its live files:
+
+```console
+$ sudo ln -sf /etc/letsencrypt/live/ns1.example.com/fullchain.pem /etc/bindhole/tls/
+$ sudo ln -sf /etc/letsencrypt/live/ns1.example.com/privkey.pem /etc/bindhole/tls/
+```
+
+With acme.sh, give `--install-cert` these two paths as `--fullchain-file` and `--key-file`.
+
+- `bindholed` reads changed files at the next connection, without a restart. While only one
+  of them fits, it keeps the old pair.
+- Browsers can only log in under names that `bindholed` knows. So add the name of the
+  certificate to `bindhole.conf`, before `[auth]`, like
+  `allowed_hosts = ["ns1.example.com"]`, and restart `bindholed`.
+- With the ports 80 and 443, `bindholed` holds port 80, so an ACME client cannot listen
+  there for an HTTP challenge. Use a DNS challenge then, or stop `bindholed` while the client
+  renews, for example with certbot's `--pre-hook` and `--post-hook`. BIND goes on answering.
+- An expired certificate stays in use, with a warning in the log. For a new self-signed
+  one, delete both files and restart `bindholed`.
+
+With TLS, the session cookie is `Secure`. The `bindhole` command checks the key of the
+server against the one on disk, so it works with any certificate.
+
 ## Rate limiting
 
 Anyone can send an authoritative server queries with someone else's address, so that its
@@ -139,7 +182,7 @@ network more often than `responses_per_second` in a second.
 ```console
 $ curl -X PUT -H "Authorization: Bearer $token" -H "Content-Type: application/json" \
     -d '{"options": {"rate-limit": {"responses_per_second": 10}}}' \
-    http://localhost:8087/api/config/named
+    http://localhost:8080/api/config/named
 $ bindhole reconfig
 ```
 
@@ -162,8 +205,8 @@ removes it again, with every `zone-statistics yes` in that file. Other values, l
 
 ```console
 $ curl -X PUT -H "Authorization: Bearer $token" -H "Content-Type: application/json" \
-    -d '{"enabled": true}' http://localhost:8087/api/statistics
-$ curl -H "Authorization: Bearer $token" http://localhost:8087/api/statistics
+    -d '{"enabled": true}' http://localhost:8080/api/statistics
+$ curl -H "Authorization: Bearer $token" http://localhost:8080/api/statistics
 ```
 
 ```json

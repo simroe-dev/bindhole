@@ -228,15 +228,21 @@ setup_file() { reinstall; }
             echo "$(api_url) $(web_url)"' "${listen}"
         [[ "${output}" == "${api} ${web}" ]]
     done <<'TABLE'
-0.0.0.0:8087      http://127.0.0.1:8087    http://192.0.2.7:8087
-:8087             http://127.0.0.1:8087    http://192.0.2.7:8087
-[::]:8087         http://[::1]:8087        http://192.0.2.7:8087
+0.0.0.0:8080      http://127.0.0.1:8080    http://192.0.2.7:8080
+:8080             http://127.0.0.1:8080    http://192.0.2.7:8080
+[::]:8080         http://[::1]:8080        http://192.0.2.7:8080
 127.0.0.1:8088    http://127.0.0.1:8088    http://127.0.0.1:8088
-[::1]:8087        http://[::1]:8087        http://[::1]:8087
+[::1]:8080        http://[::1]:8080        http://[::1]:8080
 192.0.2.8:80      http://192.0.2.8:80      http://192.0.2.8:80
 TABLE
-    check 0 with_scripts 'setting() { echo ":8087"; }; ip() { return 1; }; HOSTNAME=ns1; web_url'
-    [[ "${output}" == "http://ns1:8087" ]]
+    check 0 with_scripts 'setting() { echo ":8080"; }; ip() { return 1; }; HOSTNAME=ns1; web_url'
+    [[ "${output}" == "http://ns1:8080" ]]
+    check 0 with_scripts '
+        setting() { case "$1" in listen) echo "[::]:80" ;; tls) echo true ;; tls_port) echo 443 ;; esac; }
+        ip() { return 1; }
+        HOSTNAME=ns1
+        echo "$(api_url) $(web_url)"'
+    [[ "${output}" == "https://[::1]:443 https://ns1:443" ]]
 }
 
 # systemd would also stop named-checkzone at once, and give Fedora's stops only 45s.

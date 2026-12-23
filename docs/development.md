@@ -11,8 +11,8 @@ $ make test-web         # eslint + prettier + vue-tsc + vitest in a node contain
 $ make lint-shell       # shellcheck over the installer and its tests
 $ make test-installer   # installs, upgrades and removes bindhole in a container
 $ make e2e              # installs it in a container, and uses it from another one
-$ make dev-engine       # engine alone on http://localhost:8087, password: bindhole
-$ make dev              # engine :8087 + Vite dev server :5173 for the browser
+$ make dev-engine       # engine alone on http://localhost:8080, password: bindhole
+$ make dev              # engine :8080 + Vite dev server :5173 for the browser
 ```
 
 Override the runtime with `make CONTAINER=docker <target>`. That works for all targets but

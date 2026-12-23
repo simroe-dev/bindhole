@@ -36,9 +36,10 @@ For example:
 
 These are not vulnerabilities:
 
-- `bindholed` listens on `0.0.0.0:8087` by default. Firewall the port, or set `listen` to
-  `127.0.0.1:8087`.
-- It speaks plain HTTP. Use an SSH tunnel or a reverse proxy with TLS.
+- `bindholed` listens on `0.0.0.0:8080` by default. Firewall the port, or set `listen` to
+  `127.0.0.1:8080`.
+- It speaks plain HTTP unless [TLS](docs/features.md#tls) is on. Turn it on, or use an SSH
+  tunnel or a reverse proxy with TLS.
 - Anyone who has the API token can do everything that the web UI can.
 - The password for the development setup under `dev/` is public.
 

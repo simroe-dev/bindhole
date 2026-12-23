@@ -68,8 +68,8 @@ help:
 	@echo "  make lint-shell      shellcheck over the installer and its tests"
 	@echo "  make test-installer  installs, upgrades and removes bindhole in $(TEST_IMAGE)"
 	@echo "  make e2e             installs it there, and uses it from another machine"
-	@echo "  make dev-engine      engine alone on :8087 (password: bindhole)"
-	@echo "  make dev             engine :8087 + Vite dev server :5173"
+	@echo "  make dev-engine      engine alone on :8080 (password: bindhole)"
+	@echo "  make dev             engine :8080 + Vite dev server :5173"
 	@echo "  make clean           remove build artifacts (bin/, web/dist, embed staging)"
 	@echo "  make distclean       clean + remove cache volumes, image and dev network"
 
@@ -135,7 +135,7 @@ CREATE_DEV_NETWORK = $(CONTAINER) network create "$(DEV_NETWORK)" >/dev/null 2>&
 # Stop the containers by name: PID 1 in a container ignores signals it has no
 # handler for, so forwarding Ctrl-C alone leaves them running after make exits.
 dev:
-	@echo "==> starting engine (:8087) + web dev server (:5173) on network $(DEV_NETWORK); Ctrl-C stops both"
+	@echo "==> starting engine (:8080) + web dev server (:5173) on network $(DEV_NETWORK); Ctrl-C stops both"
 	@$(CREATE_DEV_NETWORK)
 	@trap 'kill $$engine $$web 2>/dev/null; $(CONTAINER) rm -f $(DEV_ENGINE) $(DEV_WEB) >/dev/null 2>&1; exit 130' HUP INT TERM; \
 	$(MAKE) --no-print-directory dev-engine & engine=$$!; \
@@ -151,7 +151,7 @@ dev-engine:
 	@-$(CONTAINER) rm -f $(DEV_ENGINE) >/dev/null 2>&1
 	$(CONTAINER) run --rm $(ENGINE_MOUNTS) $(ENGINE_ENV) \
 		--network "$(DEV_NETWORK)" --name $(DEV_ENGINE) --stop-timeout 2 \
-		-p "$(DEV_BIND):8087:8087" -w /src/engine "$(GO_IMAGE)" \
+		-p "$(DEV_BIND):8080:8080" -w /src/engine "$(GO_IMAGE)" \
 		sh -c 'trap "exit 130" INT TERM; \
 			install -m 600 /src/dev/bindhole.dev.toml /tmp/bindhole.conf; \
 			cp /src/dev/named.conf /tmp/; touch /tmp/named.conf.bindhole; \
@@ -161,7 +161,7 @@ dev-engine:
 dev-web:
 	@$(CREATE_DEV_NETWORK)
 	@-$(CONTAINER) rm -f $(DEV_WEB) >/dev/null 2>&1
-	$(CONTAINER) run --rm $(WEB_MOUNTS) -e BINDHOLE_API="http://$(DEV_ENGINE):8087" \
+	$(CONTAINER) run --rm $(WEB_MOUNTS) -e BINDHOLE_API="http://$(DEV_ENGINE):8080" \
 		--network "$(DEV_NETWORK)" --name $(DEV_WEB) --stop-timeout 2 \
 		-p "$(DEV_BIND):5173:5173" -w /src/web "$(NODE_IMAGE)" \
 		sh -c '$(NPM_CI) && npm run dev -- --host 0.0.0.0'

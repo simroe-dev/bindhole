@@ -55,7 +55,7 @@ func (s *server) login(w http.ResponseWriter, r *http.Request) {
 		s.sessions.End(old.ID)
 	}
 	sess := s.sessions.Start()
-	setCookie(w, sess.ID, 0)
+	setCookie(w, r, sess.ID, 0)
 	slog.Info("web login", "client", client)
 	writeSession(w, sess)
 }
@@ -80,7 +80,7 @@ func (s *server) logout(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.sessions.End(sess.ID)
-	setCookie(w, "", -1)
+	setCookie(w, r, "", -1)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -142,15 +142,16 @@ func (s *server) session(r *http.Request) (auth.Session, bool) {
 	return s.sessions.Use(cookie.Value)
 }
 
-// setCookie deletes the cookie if maxAge is negative. It cannot be Secure, as
-// bindholed speaks plain HTTP.
-func setCookie(w http.ResponseWriter, id string, maxAge int) {
+// setCookie deletes the cookie if maxAge is negative. It is Secure only with
+// TLS, as a browser would not keep such a cookie from plain HTTP.
+func setCookie(w http.ResponseWriter, r *http.Request, id string, maxAge int) {
 	http.SetCookie(w, &http.Cookie{
 		Name:     cookieName,
 		Value:    id,
 		Path:     "/api/",
 		MaxAge:   maxAge,
 		HttpOnly: true,
+		Secure:   r.TLS != nil,
 		SameSite: http.SameSiteStrictMode,
 	})
 }

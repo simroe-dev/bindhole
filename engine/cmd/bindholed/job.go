@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
+	"slices"
 	"strings"
 
 	"bindhole/engine/internal/config"
@@ -67,6 +69,73 @@ func removeDefaults(ctx context.Context, cfg config.Config, out io.Writer) error
 	}
 	_, err = fmt.Fprintf(out, "%s: %s\n", cfg.Bind.NamedConf, strings.Join(changes, "; "))
 	return err
+}
+
+// webOptions are the options of install.sh for the web UI.
+type webOptions struct{ tls, systemPorts bool }
+
+// apply keeps the host of listen, so that a UI for this server only stays one.
+func (o webOptions) apply(cfg config.Config) config.Config {
+	if o.systemPorts {
+		host, _, _ := net.SplitHostPort(cfg.Listen) // Load has checked it
+		cfg.Listen, cfg.TLSPort = net.JoinHostPort(host, "80"), 443
+	}
+	cfg.TLS = cfg.TLS || o.tls
+	return cfg
+}
+
+// setUpWeb writes the options into the config file.
+func setUpWeb(configPath string, options webOptions) job {
+	return func(_ context.Context, cfg config.Config, out io.Writer) error {
+		next := options.apply(cfg)
+		if err := portsFree(cfg, next); err != nil {
+			return fmt.Errorf("%s is unchanged: %w", configPath, err)
+		}
+		if err := config.SaveWeb(configPath, next); err != nil {
+			return err
+		}
+		_, err := fmt.Fprintf(out, "Set listen = %q, tls = %t and tls_port = %d in %s\n",
+			next.Listen, next.TLS, next.TLSPort, configPath)
+		return err
+	}
+}
+
+// portsFree fails if another program has a port that the web UI is to get, as
+// bindholed could then not start.
+func portsFree(now, next config.Config) error {
+	own := webAddresses(now)
+	for _, address := range webAddresses(next) {
+		if slices.Contains(own, address) {
+			continue // bindholed itself may listen there
+		}
+		l, err := listen(address)
+		if err != nil {
+			return err
+		}
+		if err := l.Close(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func webAddresses(cfg config.Config) []string {
+	if !cfg.TLS {
+		return []string{cfg.Listen}
+	}
+	return []string{cfg.Listen, cfg.TLSAddress()}
+}
+
+// printPin gives the bindhole command what curl needs to know the certificate.
+func printPin(configPath string) job {
+	return func(_ context.Context, _ config.Config, out io.Writer) error {
+		pin, err := certFiles(configPath).Pin()
+		if err != nil {
+			return err
+		}
+		_, err = fmt.Fprintln(out, pin)
+		return err
+	}
 }
 
 // checkDelete lets uninstall.sh --purge see every refusal before it deletes the

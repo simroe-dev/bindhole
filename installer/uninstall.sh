@@ -98,6 +98,11 @@ delete_state() {
     fi
     rm -f "${state_dir}/lock" "${state_dir}/defaults.json" "${token_file}" \
         /etc/bindhole/bindhole.conf
+    # The certificate and key, or an ACME client's links to them.
+    if [[ -d /etc/bindhole/tls ]]; then
+        rm -f /etc/bindhole/tls/fullchain.pem /etc/bindhole/tls/privkey.pem
+        rmdir --ignore-fail-on-non-empty /etc/bindhole/tls
+    fi
     rmdir --ignore-fail-on-non-empty "${state_dir}" /etc/bindhole
     ok "Deleted the backups and the configuration"
 }

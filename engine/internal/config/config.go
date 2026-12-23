@@ -1,4 +1,4 @@
-// Package config loads bindhole.conf and stores a changed web password in it.
+// Package config loads bindhole.conf and saves changes of it.
 package config
 
 import (
@@ -26,6 +26,8 @@ const DefaultPath = "/etc/bindhole/bindhole.conf"
 // Config is bindhole.conf; keys that it leaves out keep their defaults.
 type Config struct {
 	Listen       string   `toml:"listen"`        // host:port of the web UI and the API
+	TLS          bool     `toml:"tls"`           // serve them with TLS, at tls_port
+	TLSPort      uint16   `toml:"tls_port"`      // listen then only redirects to it
 	AllowedHosts []string `toml:"allowed_hosts"` // more names that logins may use
 	StateDir     string   `toml:"state_dir"`     // has the backups of changed files
 	KeepVersions int      `toml:"keep_versions"` // newest backups of each file that stay; 0: all
@@ -62,7 +64,8 @@ type Bind struct {
 
 func defaults() Config {
 	return Config{
-		Listen:   "0.0.0.0:8087",
+		Listen:   "0.0.0.0:8080",
+		TLSPort:  8443,
 		StateDir: "/var/lib/bindhole",
 		Auth: Auth{
 			TokenFile:      "/etc/bindhole/token",
@@ -148,13 +151,32 @@ func (c Config) settings() map[string]string {
 
 var unitName = regexp.MustCompile(`^[A-Za-z0-9_.@:][A-Za-z0-9_.@:-]*$`)
 
-func (c Config) validate() error {
+// TLSAddress is where the web UI is with TLS: the host of listen, at tls_port.
+func (c Config) TLSAddress() string {
+	host, _, _ := net.SplitHostPort(c.Listen) // validate has checked listen
+	return net.JoinHostPort(host, strconv.Itoa(int(c.TLSPort)))
+}
+
+func (c Config) validateWeb() error {
 	_, port, err := net.SplitHostPort(c.Listen)
 	if err != nil {
 		return fmt.Errorf("listen: %w", err)
 	}
 	if n, err := strconv.ParseUint(port, 10, 16); err != nil || n == 0 {
 		return fmt.Errorf("listen: %q is not a port number", port)
+	}
+	if c.TLSPort == 0 {
+		return errors.New("tls_port: 0 is not a port number")
+	}
+	if c.TLS && port == strconv.Itoa(int(c.TLSPort)) {
+		return errors.New("tls_port: must differ from the port of listen, which redirects to it")
+	}
+	return nil
+}
+
+func (c Config) validate() error {
+	if err := c.validateWeb(); err != nil {
+		return err
 	}
 	// The lower limit also catches a bare number, which means nanoseconds.
 	if t := c.Auth.SessionTimeout; t < time.Minute || t > auth.MaxSessionAge {

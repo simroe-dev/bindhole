@@ -9,7 +9,7 @@ export default defineConfig(({ mode }) => ({
     strictPort: true, // the Makefile publishes this one port
     proxy: {
       "/api":
-        loadEnv(mode, ".", "BINDHOLE_").BINDHOLE_API || "http://localhost:8087",
+        loadEnv(mode, ".", "BINDHOLE_").BINDHOLE_API || "http://localhost:8080",
     },
   },
   build: {

@@ -61,6 +61,12 @@ detect() {
         systemctl() { [[ "$*" == "is-active --quiet firewalld" ]]; }
         show_result' - "${release}/installer/install.sh"
     has "firewall-cmd --permanent --add-service=dns" "firewall-cmd --permanent --add-port=8088/tcp" "firewall-cmd --reload"
+    has_no "add-port=443"
+
+    check 0 bash -c 'source "$1"
+        setting() { case "$1" in listen) echo "0.0.0.0:80" ;; tls) echo true ;; tls_port) echo 443 ;; esac; }
+        show_firewall' - "${release}/installer/install.sh"
+    has "add-port=80/tcp" "add-port=443/tcp"
 }
 
 @test "It warns about plain HTTP, unless only this machine can reach the web UI" {
@@ -68,12 +74,15 @@ detect() {
     local result='source "$1"
         api() { :; }
         show_status() { :; }
-        setting() { echo "${LISTEN}"; }
+        setting() { if [[ "$1" == tls ]]; then echo "${TLS:-false}"; else echo "${LISTEN}"; fi; }
         systemctl() { return 1; }
         show_result'
-    LISTEN="0.0.0.0:8087" check 0 bash -c "${result}" - "${release}/installer/install.sh"
+    LISTEN="0.0.0.0:8080" check 0 bash -c "${result}" - "${release}/installer/install.sh"
     has "plain HTTP"
-    LISTEN="127.0.0.1:8087" check 0 bash -c "${result}" - "${release}/installer/install.sh"
+    LISTEN="127.0.0.1:8080" check 0 bash -c "${result}" - "${release}/installer/install.sh"
+    has_no "plain HTTP"
+    LISTEN="0.0.0.0:8080" TLS=true check 0 bash -c "${result}" - "${release}/installer/install.sh"
+    has "Browsers warn while it is self-signed."
     has_no "plain HTTP"
 }
 
@@ -124,6 +133,7 @@ detect() {
     done
     check 0 detect "$(</etc/os-release)"
     [[ "${output}" == *":${settings# }" ]]
+    [[ "$(bindholed --get listen)" == "0.0.0.0:8080" && ! -e /etc/bindhole/tls ]]
     [[ "$(login "correct horse")" == 200 ]]
     check 0 command -v dig # asks BIND for the record test
     check 0 bindhole version
@@ -213,4 +223,50 @@ everything() {
     restore "${named_conf}"
     restore "${config}"
     check 0 install --yes
+}
+
+@test "--tls and --system-ports change an installation, unless a port is taken" {
+    local config=/etc/bindhole/bindhole.conf tls=/etc/bindhole/tls address before
+    check 0 systemctl reset-failed bindholed # systemd limits how often it starts
+    sed -i 's/^listen = .*/listen = "0.0.0.0:8080"/; s/^tls_port = .*/tls_port = 53/' "${config}"
+    check 1 install --yes --tls # BIND has port 53
+    has "${config} is unchanged" "address already in use"
+    grep -qx 'tls = false' "${config}"
+    sed -i 's/^tls_port = .*/tls_port = 8443/' "${config}"
+
+    check 0 install --yes --tls --system-ports
+    has 'Set listen = "0.0.0.0:80", tls = true and tls_port = 443' "Browsers warn while it is self-signed."
+    has_no "plain HTTP"
+    [[ "$(stat -c '%a %U' "${tls}/privkey.pem")" == "600 root" ]]
+
+    # Plain HTTP only redirects, and the certificate is for the addresses of the server.
+    read -r _ _ _ address _ < <(ip -4 -oneline address show scope global)
+    address="${address%/*}"
+    check 0 curl --silent --output /dev/null --write-out '%{http_code} %{redirect_url}' \
+        "http://${address}/api/info?a=1"
+    [[ "${output}" == "301 https://${address}/api/info?a=1" ]]
+    # A copy, as AppArmor may let curl read certificates only in some places, like /tmp.
+    cp "${tls}/fullchain.pem" /tmp/trusted.pem
+    check 0 curl --silent --show-error --cacert /tmp/trusted.pem --dump-header - \
+        --header 'Content-Type: application/json' --data-binary @- "https://${address}/api/auth" \
+        <<<'{"password": "correct horse"}'
+    has "bindhole_session=" "HttpOnly; Secure" '"valid":true'
+    check 0 bindhole status
+    has "The web UI is at https://${address}:443" "1 zone with 2 records"
+
+    # An ACME client replaces the certificate, without a restart.
+    openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 1 \
+        -subj /CN=acme.example -addext "subjectAltName=DNS:acme.example" \
+        -keyout "${tls}/privkey.pem" -out "${tls}/fullchain.pem" 2>/dev/null
+    cp "${tls}/fullchain.pem" /tmp/trusted.pem
+    check 0 curl --silent --show-error --cacert /tmp/trusted.pem \
+        --resolve acme.example:443:127.0.0.1 https://acme.example/api/auth/session
+    check 0 bindhole status # the command checks the key on disk
+
+    before="$(cat "${tls}"/*)"
+    check 0 systemctl reset-failed bindholed
+    check 0 install --yes
+    [[ "$(cat "${tls}"/*)" == "${before}" ]]
+    check 0 bash /usr/lib/bindhole/uninstall.sh --purge --yes
+    [[ ! -e /etc/bindhole ]]
 }

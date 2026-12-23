@@ -3,7 +3,7 @@
 
 # All interfaces of the container. The Makefile decides who can reach it: only
 # this machine, unless you set DEV_BIND.
-listen = "0.0.0.0:8087"
+listen = "0.0.0.0:8080"
 # Everything in /tmp is gone when the container stops.
 state_dir = "/tmp/bindhole-state"
 

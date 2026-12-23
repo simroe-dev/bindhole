@@ -27,7 +27,9 @@ func TestLoginAndLogout(t *testing.T) {
 		t.Fatalf("got cookies %v, want one", cookies)
 	}
 	cookie := cookies[0]
-	if !cookie.HttpOnly || cookie.SameSite != http.SameSiteStrictMode || cookie.Path != "/api/" || cookie.Domain != "" {
+	// Over plain HTTP a browser would not keep a Secure cookie.
+	if !cookie.HttpOnly || cookie.Secure || cookie.SameSite != http.SameSiteStrictMode ||
+		cookie.Path != "/api/" || cookie.Domain != "" {
 		t.Errorf("the cookie is %s", cookie)
 	}
 	if strings.Contains(res.body, cookie.Value) {
@@ -51,6 +53,20 @@ func TestLoginAndLogout(t *testing.T) {
 	c.expect(400, "no_session", "DELETE", "/api/auth", "", "Authorization", "Bearer "+testToken)
 	// The browser has dropped the cookie, but a thief of it would not.
 	c.expect(401, "unauthorized", "GET", "/api/info", "", "Cookie", cookieName+"="+cookie.Value)
+}
+
+// With TLS, a browser must never send the cookie over plain HTTP.
+func TestCookieIsSecureWithTLS(t *testing.T) {
+	srv := httptest.NewTLSServer(New(options(t)))
+	t.Cleanup(srv.Close)
+	c := newClient(t, srv)
+	c.http.Transport = srv.Client().Transport
+	res := c.login(testPassword)
+	cookies := (&http.Response{Header: res.header}).Cookies()
+	if len(cookies) != 1 || !cookies[0].Secure {
+		t.Fatalf("got %d %v", res.status, cookies)
+	}
+	c.expect(200, "", "GET", "/api/info", "") // the cookie comes back over TLS
 }
 
 func TestLoginRejects(t *testing.T) {

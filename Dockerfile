@@ -25,5 +25,5 @@ RUN CGO_ENABLED=0 go build -trimpath \
 
 FROM docker.io/library/debian:bookworm-slim
 COPY --from=engine /usr/local/bin/bindholed /usr/local/bin/bindholed
-EXPOSE 8087
+EXPOSE 8080 8443
 ENTRYPOINT ["/usr/local/bin/bindholed"]

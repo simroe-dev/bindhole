@@ -44,8 +44,12 @@ Scripts send the token from [`token_file`](configuration.md), which only root ca
 
 ```console
 $ token=$(sudo cat /etc/bindhole/token)
-$ curl -H "Authorization: Bearer $token" http://localhost:8087/api/info
+$ curl -H "Authorization: Bearer $token" http://localhost:8080/api/info
 ```
+
+With [TLS](features.md#tls), use `https://localhost:8443` instead. The certificate need not
+be for `localhost`, so let curl check the key of the server instead of its name, with
+`--insecure --pinnedpubkey "$(sudo bindholed --tls-pin)"`.
 
 With [`make dev-engine`](development.md), it is in the container:
 `podman exec bindholed-dev cat /tmp/bindhole-token`.
@@ -66,10 +70,10 @@ $ curl -H "Authorization: Bearer $token" -H "Content-Type: application/json" \
     -d '{"name": "example.com", "records": [
           {"name": "@", "type": "NS", "data": ["ns1"]},
           {"name": "ns1", "type": "A", "data": ["192.0.2.1"]}]}' \
-    http://localhost:8087/api/zones
+    http://localhost:8080/api/zones
 $ curl -H "Authorization: Bearer $token" -H "Content-Type: application/json" \
     -d '{"name": "www", "ttl": 300, "type": "A", "data": ["192.0.2.2"]}' \
-    http://localhost:8087/api/zones/example.com/records
+    http://localhost:8080/api/zones/example.com/records
 ```
 
 A new zone needs an `NS` record for itself. `default_ttl` and the fields of `soa`
@@ -137,7 +141,7 @@ $ curl -H "Authorization: Bearer $token" -H "Content-Type: application/json" \
             {"name": "www", "ttl": 300, "type": "A", "data": ["192.0.2.4"]}]},
           {"action": "create",
            "record": {"name": "shop", "type": "CNAME", "data": ["www"]}}]}' \
-    http://localhost:8087/api/zones/example.com/records:batch
+    http://localhost:8080/api/zones/example.com/records:batch
 ```
 
 | `action`  | Other fields   | What it does                                          |
@@ -190,7 +194,7 @@ removes an option, except for those in `closed_by_default`, which it closes (her
 ```console
 $ curl -X PUT -H "Authorization: Bearer $token" -H "Content-Type: application/json" \
     -d '{"options": {"recursion": false, "allow-transfer": ["none"], "version": null}}' \
-    http://localhost:8087/api/config/named
+    http://localhost:8080/api/config/named
 ```
 
 `named` uses the new values after the next `POST /api/bind/reconfig`. None of these

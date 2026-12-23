@@ -13,7 +13,6 @@ import (
 	"net/netip"
 	"os"
 	"os/signal"
-	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -44,6 +43,11 @@ func main() {
 	remove := flag.Bool("remove-include", false, "remove that line if bindhole has no more zones, and exit")
 	check := flag.Bool("check-delete", false, "fail if bindhole cannot delete all zones, and exit")
 	reopen := flag.Bool("remove-defaults", false, "remove what bindholed closed in named.conf, and exit")
+	var web webOptions
+	flag.BoolVar(&web.tls, "enable-tls", false, "set tls = true in the config file, and exit")
+	flag.BoolVar(&web.systemPorts, "system-ports", false,
+		"move the web UI to port 80, and 443 with TLS, in the config file, and exit")
+	pin := flag.Bool("tls-pin", false, "print the pin of the TLS certificate for curl, and exit")
 	flag.Parse()
 	if flag.NArg() > 0 {
 		fmt.Fprintf(os.Stderr, "bindholed: unexpected argument %q\n", flag.Arg(0))
@@ -57,14 +61,17 @@ func main() {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	if *remove {
+	switch {
+	case *remove:
 		job = removeInclude
-	}
-	if *check {
+	case *check:
 		job = checkDelete
-	}
-	if *reopen {
+	case *reopen:
 		job = removeDefaults
+	case *pin:
+		job = printPin(*configPath)
+	case web != (webOptions{}):
+		job = setUpWeb(*configPath, web)
 	}
 	if job != nil {
 		if err := job.do(ctx, *configPath, os.Stdout); err != nil {
@@ -96,26 +103,24 @@ func run(ctx context.Context, configPath string) error {
 	if err != nil {
 		return err
 	}
-	listener, err := listen(cfg.Listen)
+	servers, err := openWeb(cfg, configPath, handler)
 	if err != nil {
 		return err
 	}
 	applyDefaults(ctx, cfg) // before the API can change named.conf
 	if err := notifyReady(); err != nil {
-		listener.Close()
+		for _, s := range servers {
+			s.listener.Close()
+		}
 		return fmt.Errorf("cannot tell systemd about the start: %w", err)
 	}
-	server := &http.Server{
-		Handler:           handler,
-		ReadHeaderTimeout: 10 * time.Second,
-		ReadTimeout:       30 * time.Second,
-		WriteTimeout:      3 * time.Minute, // a new zone needs up to 20 seconds for the lock, and 120 for four checks
-		IdleTimeout:       2 * time.Minute,
+	failed := make(chan error, len(servers))
+	for _, s := range servers {
+		go func() { failed <- s.serve() }()
 	}
-	failed := make(chan error, 1)
-	go func() { failed <- server.Serve(listener) }()
 	defer startSampler(ctx, traffic, namedConf(cfg))()
-	slog.Info("bindholed started", "version", version, "listen", listener.Addr())
+	ui := servers[0].listener.Addr()
+	slog.Info("bindholed started", "version", version, "listen", ui, "tls", cfg.TLS)
 
 	select {
 	case err := <-failed:
@@ -123,7 +128,7 @@ func run(ctx context.Context, configPath string) error {
 	case <-ctx.Done():
 	}
 	slog.Info("bindholed stops")
-	return shutDown(ctx, server, stopTimeout)
+	return stopWeb(ctx, servers)
 }
 
 // applyDefaults has BIND closed, or opened again, as bindhole.conf says. A
@@ -196,10 +201,6 @@ func newHandler(cfg config.Config, configPath string, traffic *bind.Traffic) (ht
 		return nil, err
 	}
 	conf := namedConf(cfg)
-	hosts := cfg.AllowedHosts
-	if name, err := os.Hostname(); err == nil {
-		hosts = append(slices.Clip(hosts), name)
-	}
 	mux := http.NewServeMux()
 	mux.Handle("/", webui.Handler())
 	mux.Handle("/api/", api.New(api.Options{
@@ -218,7 +219,7 @@ func newHandler(cfg config.Config, configPath string, traffic *bind.Traffic) (ht
 			return config.SavePasswordHash(configPath, hash)
 		},
 		SessionTimeout: cfg.Auth.SessionTimeout,
-		Hosts:          hosts,
+		Hosts:          serverNames(cfg),
 		StatisticsPort: cfg.Bind.StatisticsPort,
 		Dig:            bind.Dig{Path: cfg.Bind.Dig},
 	}))

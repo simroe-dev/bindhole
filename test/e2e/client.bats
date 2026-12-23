@@ -9,7 +9,7 @@ setup() { csrf="$(api 200 GET auth/session | jq -r '.session.csrf // empty')"; }
 load() {
     local path="$1"
     shift
-    curl --silent --show-error --max-time 30 "$@" "http://${SERVER}:8087${path}"
+    curl --silent --show-error --max-time 30 "$@" "http://${SERVER}:8080${path}"
 }
 
 # api STATUS METHOD PATH [JSON]: prints the answer, and fails on another status.
@@ -20,7 +20,7 @@ api() {
     fi
     answer="$(curl --silent --show-error --max-time 120 --request "$2" "${body[@]}" \
         --cookie /tmp/cookies --cookie-jar /tmp/cookies --header "X-CSRF-Token: ${csrf:-}" \
-        --write-out '%{http_code}' "http://${SERVER}:8087/api/$3")"
+        --write-out '%{http_code}' "http://${SERVER}:8080/api/$3")"
     status="${answer: -3}"
     answer="${answer%"${status}"}"
     if [[ "${status}" != "$1" ]]; then

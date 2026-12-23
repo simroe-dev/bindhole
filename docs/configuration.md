@@ -5,7 +5,9 @@
 are the defaults:
 
 ```toml
-listen = "0.0.0.0:8087"             # web UI and REST API; "[::]:8087" adds IPv6
+listen = "0.0.0.0:8080"             # web UI and REST API; "[::]:8080" adds IPv6
+tls = false                         # true: TLS on tls_port, and listen redirects to it
+tls_port = 8443                     # on the address of listen
 state_dir = "/var/lib/bindhole"     # has the backups of changed files, and the locks
 keep_versions = 0                   # backups of each file that stay; 0: all
 
@@ -29,7 +31,8 @@ statistics_port = 58053             # where named serves statistics, on 127.0.0.
 insecure_defaults = false           # true: BIND's defaults for transfers, version and host name
 ```
 
-See [Closed by default](features.md#closed-by-default) for `insecure_defaults`.
+See [TLS](features.md#tls) for `tls`, and [Closed by
+default](features.md#closed-by-default) for `insecure_defaults`.
 
 A misspelled key is an error, so that a typo cannot leave the API open by
 accident.
