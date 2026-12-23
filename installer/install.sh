@@ -131,6 +131,7 @@ install_files() {
     mkdir /usr/lib/bindhole
     install -m 644 "${here}"/advanced/Scripts/* /usr/lib/bindhole/
     install -m 755 "${here}/uninstall.sh" /usr/lib/bindhole/uninstall.sh
+    install -m 755 "${here}/get.sh" /usr/lib/bindhole/get.sh
     install -m 644 "${here}/manpages/bindhole.8" /usr/local/share/man/man8/bindhole.8
     install -m 644 "${here}/advanced/bash-completion/bindhole.bash" /usr/local/share/bash-completion/completions/bindhole
     install -m 644 "${here}/advanced/Templates/bindholed.service" /etc/systemd/system/bindholed.service

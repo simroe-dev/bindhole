@@ -19,9 +19,10 @@ it safely edits zone files and `named.conf`, validates and applies changes via
 - `engine/internal/webui/` — `go:embed` of the built UI
 - `web/src/` — Vue 3 app: typed API client, Pinia stores, router, views, components
 - `web/tests/` — vitest; `helpers.ts` runs the whole UI against a fake `bindholed`
-- `installer/` — install.sh/uninstall.sh, `bindhole` CLI, `advanced/Scripts/`, `advanced/Templates/`, bash completion, manpage
+- `installer/` — get.sh (one-line install and `bindhole update`), install.sh/uninstall.sh, `bindhole` CLI, `advanced/Scripts/`, `advanced/Templates/`, bash completion, manpage
+- `release/` — `package.sh`, which makes the files of a release for `make dist`
 - `test/` — `run.sh` (BATS in distro containers), `installer/` (the tests and the image that they run in), `e2e/` (a server and a client, each in a container)
-- `.github/workflows/ci.yml` — runs the targets of the `Makefile` on GitHub
+- `.github/workflows/` — `ci.yml` runs the targets of the `Makefile`; `release.yml` publishes a release of a `v*` tag, after `ci.yml`
 - `docs/` — the REST API, features in detail, settings and development; keep it in step with the code
 - `.devcontainer/` — dev container: Go + Node 26 + shellcheck + BATS + bind9utils
 - `dev/` — config for `make dev-engine`; its password is public
@@ -45,7 +46,7 @@ it safely edits zone files and `named.conf`, validates and applies changes via
 
 ## PR instructions
 
-- v1 scope is zones + records CRUD, history and restore of zones, record locks, zone file import and export, named.conf options editing, rndc control, record tests, query statistics, and the query log. TSIG, ACLs, views, DNSSEC and dynamic updates are out of scope — do not implement them speculatively.
+- v1 scope is zones + records CRUD, history and restore of zones, record locks, zone file import and export, named.conf options editing, rndc control, record tests, query statistics, the query log, and installing and updating from GitHub releases. TSIG, ACLs, views, DNSSEC and dynamic updates are out of scope — do not implement them speculatively.
 - Stability comes before features: prefer conservative, well-tested changes; every write path is validate-before-commit.
 - Never pass user-supplied strings through a shell. All external calls (`rndc`, `named-checkzone`, `named-checkconf`, `dig`, `systemctl`) go through `exec.Command` argument arrays.
 - Match the existing style of surrounding code: Go via gofmt, bash shellcheck-clean with quoted variables, web via prettier/eslint.
@@ -62,6 +63,7 @@ it safely edits zone files and `named.conf`, validates and applies changes via
 - The TLS certificate and key are in `/etc/bindhole/tls/`, where ACME clients may own them:
   `bindholed` creates a pair only if neither file exists and never writes over one. With
   `tls = true` it never falls back to plain HTTP.
+- `installer/get.sh` is piped into `bash` as root: its code stays in functions that only the last lines run, so that a cut-off download does nothing, and only a version that looks like one goes into a URL. `BINDHOLE_RELEASES` is for the tests.
 - All users of a system can see the arguments of its processes. In the scripts, the API token and passwords go through pipes only.
 - Login is rate-limited and only answers known host names (against DNS rebinding); browser sessions use a cookie + `X-CSRF-Token` header; CLI/automation uses the bearer token.
 - Zone files containing `$GENERATE`/`$INCLUDE` or other unsupported syntax must be rejected for editing with a clear error, never guessed at.

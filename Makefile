@@ -55,13 +55,14 @@ WEB_MOUNTS := -v "$(SRC)":/src:z -v "$(NODEMOD_VOL)":/src/web/node_modules
 NPM_CI := cmp -s package-lock.json node_modules/.installed || \
 	{ npm ci && cp package-lock.json node_modules/.installed; }
 
-.PHONY: help all build assets test-engine test-web lint-shell test-installer \
+.PHONY: help all build dist assets test-engine test-web lint-shell test-installer \
 	e2e dev dev-engine dev-web clean distclean
 
 help:
 	@echo "bindhole — every target runs in a container via $(CONTAINER) (override: CONTAINER=docker)"
 	@echo ""
 	@echo "  make build           multi-stage build, web/dist embedded -> bin/bindholed"
+	@echo "  make dist            build, then make the files of a release -> bin/release"
 	@echo "  make assets          build web/dist and stage it for go:embed"
 	@echo "  make test-engine     gofmt check + go vet + go test in $(GO_IMAGE)"
 	@echo "  make test-web        eslint + prettier + vue-tsc + vitest in $(NODE_IMAGE)"
@@ -86,6 +87,13 @@ build:
 	@$(CONTAINER) rm bindhole-extract >/dev/null
 	@echo "==> $(BIN_DIR)/bindholed"
 
+# What installer/get.sh downloads from a release, in bin/release.
+dist: build
+	@rm -rf "$(BIN_DIR)/release"
+	$(CONTAINER) run --rm -v "$(SRC)":/src:z -w /src "$(GO_IMAGE)" \
+		bash release/package.sh "$(VERSION)" bin/bindholed bin/release
+	@echo "==> $(BIN_DIR)/release"
+
 assets:
 	@echo "==> building web UI in $(NODE_IMAGE), staging dist for go:embed"
 	$(CONTAINER) run --rm $(WEB_MOUNTS) -w /src/web "$(NODE_IMAGE)" \
@@ -108,15 +116,18 @@ test-web:
 lint-shell:
 	$(CONTAINER) run --rm -v "$(SRC)":/src:z -w /src "$(SHELLCHECK_IMAGE)" \
 		installer/install.sh installer/uninstall.sh installer/bindhole \
+		installer/get.sh release/package.sh \
 		installer/advanced/Scripts/* installer/advanced/bash-completion/* \
 		test/run.sh test/installer/*.sh test/installer/*.bash test/installer/*.bats \
 		test/e2e/*.sh test/e2e/*.bats \
 		engine/internal/bind/testdata/*.sh
 
 # Built without `make assets`, so not into bin/, where it would replace one with the UI.
+# The second binary stands for a newer release, to update to.
 test-installer:
 	$(CONTAINER) run --rm $(ENGINE_MOUNTS) $(ENGINE_ENV) -w /src/engine "$(GO_IMAGE)" \
-		go build -ldflags "-X main.version=v0.0.0-test" -o /src/bin/test/bindholed ./cmd/bindholed
+		sh -c 'go build -ldflags "-X main.version=v0.0.0-test" -o /src/bin/test/bindholed ./cmd/bindholed && \
+			go build -ldflags "-X main.version=v9.9.9-test" -o /src/bin/test/newer/bindholed ./cmd/bindholed'
 	$(CONTAINER) build --build-arg BASE="$(TEST_IMAGE)" -t bindhole-test test/installer
 	@-$(CONTAINER) rm -f bindhole-test >/dev/null 2>&1
 	$(CONTAINER) run -d --rm --name bindhole-test $(TEST_OPTIONS) -v "$(SRC)":/src:ro,z bindhole-test

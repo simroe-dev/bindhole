@@ -176,14 +176,6 @@ detect() {
     check 0 systemctl reset-failed bindholed # systemd limits how often it starts
 }
 
-# everything: all files that an upgrade must not change.
-everything() {
-    local named_conf zone_dir
-    named_conf="$(bindholed --get bind.named_conf)"
-    zone_dir="$(bindholed --get bind.zone_dir)"
-    head -n 1000 /etc/bindhole/* "${named_conf}"* "${zone_dir}"/*
-}
-
 @test "An upgrade keeps the configuration, the password and the zones" {
     local before pid
     sed -i 's/^listen = .*/listen = "127.0.0.1:8088"/' /etc/bindhole/bindhole.conf

@@ -29,6 +29,7 @@ Usage: bindhole <command>
   zones list   list the zones that bindhole manages
   password     set the password of the web UI
   version      show the versions of bindhole and BIND
+  update       update bindhole to its newest release, or only --check for one
   help         show this text
 
 See also: man bindhole
@@ -63,6 +64,11 @@ case "$*" in
         change_password
         ;;
     version | -v | --version) show_version ;;
+    update | "update "* | -up | "-up "*) # -up, as in `pihole -up`
+        [[ " $* " == *" --check "* ]] || as_root "$@"
+        shift
+        exec bash "${scripts}/get.sh" --update "$@"
+        ;;
     help | -h | --help) usage ;;
     "")
         usage >&2

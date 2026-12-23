@@ -6,15 +6,16 @@
 
 bindhole manages an authoritative BIND DNS server through a web interface.
 
-Version 1.1.0 is the latest release. It has the daemon with its web UI and REST API, the
-installer, the `bindhole` command and the tests. There are no prebuilt binaries, so you have
-to build bindhole yourself.
+Version 1.2.0 is the latest release. It has the daemon with its web UI and REST API, the
+installer, the `bindhole` command and the tests. Its releases on GitHub come with binaries for
+x86-64.
 
 | Directory    | Contents                                                             |
 |--------------|----------------------------------------------------------------------|
 | `engine/`    | `bindholed`, the Go daemon with the REST API and the embedded web UI |
 | `web/`       | the web UI: Vue 3, TypeScript, Vite, Pinia and Tailwind CSS 4        |
 | `installer/` | the bash installer, `bindhole` CLI, systemd unit and manpages        |
+| `release/`   | the script that packs the files of a release                         |
 | `test/`      | BATS tests for the installer, and end-to-end tests in podman         |
 | `docs/`      | [REST API, features, settings and development](#documentation)       |
 
@@ -65,23 +66,28 @@ You need a server with systemd that runs Debian 12 or later, Ubuntu 22.04 or lat
 openSUSE Leap or openSUSE Tumbleweed. It is fine if BIND is already installed and has zones
 of its own.
 
-Build bindhole on a machine with podman and copy it to the server. Both machines need the
-same kind of processor, and only x86-64 has been tested so far.
+Install bindhole with one command on the server. It needs no copy of the source:
 
-```console
-$ make build
-$ tar -czf bindhole.tar.gz --transform 's,^,bindhole/,' bin/bindholed installer LICENSE
-$ scp bindhole.tar.gz ns1.example.com:
+```bash
+curl -fsSL https://github.com/simroe-dev/bindhole/releases/latest/download/get.sh | sudo bash
 ```
 
-Then run the installer on the server:
+Options go after `sudo bash -s --`: `--tls`, `--system-ports`, `--yes` and `--version v1.2.0`.
+To read the script before you run it:
 
-```console
-$ tar -xzf bindhole.tar.gz
-$ sudo bash bindhole/installer/install.sh
+```bash
+curl -fsSLO https://github.com/simroe-dev/bindhole/releases/latest/download/get.sh
 ```
 
-It asks before it changes anything, and then it
+```bash
+sudo bash get.sh
+```
+
+`get.sh` downloads the newest release, checks it against its checksum and runs the release's
+installer. The binaries are for x86-64 only. For other processors,
+[build bindhole from source](docs/development.md#building-from-source).
+
+The installer asks before it changes anything, also when piped, and then it
 
 - installs BIND, `dig`, `curl` and `jq` with the package manager, if they are missing,
 - creates `/etc/bindhole/bindhole.conf` with the paths that your system uses for BIND
@@ -95,9 +101,9 @@ It asks before it changes anything, and then it
 The web UI is then at `http://<address of the server>:8080`. Any machine that can reach the
 server can open it, so read the [security notes](#security-notes).
 
-With `install.sh --tls`, the web UI uses [TLS](docs/features.md#tls) on port 8443, and port
-8080 redirects there. With `install.sh --system-ports`, port 80 takes the place of 8080, and
-with TLS, port 443 that of 8443. Both options also work for an upgrade.
+With `--tls`, the web UI uses [TLS](docs/features.md#tls) on port 8443, and port 8080
+redirects there. With `--system-ports`, port 80 takes the place of 8080, and with TLS, port
+443 that of 8443. Both options also work for an update.
 
 The installer does not touch your firewall. If firewalld is running, as on many Fedora and
 openSUSE servers, it prints the commands that open the ports for DNS and the web UI. On
@@ -105,11 +111,8 @@ Fedora, BIND also starts out answering queries only from the server itself. To c
 go to Settings in the web UI and set "Take queries on these IPv4 addresses" and "Answer
 queries from" to `any`.
 
-To upgrade, do the same with the new version. The configuration, the password and the zones
-stay, and so do the ports: an installation on port 8087 keeps it until you change `listen`.
-An upgrade closes zone transfers too, so [allow your secondary name
-servers](docs/features.md#closed-by-default) afterwards. In a script, `install.sh --yes` asks
-no questions, and `bindhole password < file` sets the password.
+In a script, `--yes` asks no questions, not even for a password, and
+`bindhole password < file` sets it afterwards.
 
 To remove bindhole:
 
@@ -123,6 +126,29 @@ on, they stay on. With `--purge`, the script also deletes bindhole's zones, back
 configuration, and removes what it added to `named.conf`. For that, `bindholed` has to be
 running and no zone can have a [lock](docs/features.md#locks). It never removes BIND itself, or zones that you added to `named.conf` yourself.
 
+## Updating
+
+```bash
+bindhole update
+```
+
+This installs the newest release, after asking. `bindhole -up` does the same. The
+configuration, the password, the zones and the ports stay. Nothing updates by itself.
+
+- `bindhole update --check` only shows the installed and the newest version.
+- `bindhole update --version v1.2.0` installs that release, also an older one. Releases
+  before 1.2.0 have no files to install.
+- `bindhole update --yes` asks no questions.
+
+A server with bindhole 1.1.0 or older has no `update` command yet: run the one-line command
+of [Installation](#installation) once. An update from 1.0.0 also closes zone transfers, so
+[allow your secondary name servers](docs/features.md#closed-by-default) afterwards. An
+installation on port 8087 keeps it until you change `listen`.
+
+An update trusts GitHub. The checksum finds damaged downloads, not a changed release, and
+whoever can publish a release of this repository can run code as root on the servers that
+update.
+
 ## The bindhole command
 
 | Command               | What it does                                                         |
@@ -134,6 +160,7 @@ running and no zone can have a [lock](docs/features.md#locks). It never removes 
 | `bindhole zones list` | lists the zones that bindhole manages                                |
 | `bindhole password`   | sets the password for the web UI                                     |
 | `bindhole version`    | shows the versions of bindhole and BIND                              |
+| `bindhole update`     | updates bindhole to its newest release                               |
 
 The command calls `sudo` by itself when it needs to. (`sudo bindhole` does not work on
 openSUSE, because `sudo` there does not look in `/usr/local/bin`.) See `man bindhole` for
@@ -185,7 +212,8 @@ the last 24 hours. The list of zones and each zone's page then show their counts
 - [Features in detail](docs/features.md): history and backups, locks, zone files,
   statistics and the query log.
 - [Configuration](docs/configuration.md): the settings in `/etc/bindhole/bindhole.conf`.
-- [Development](docs/development.md): how to build and test bindhole, all in containers.
+- [Development](docs/development.md): how to build, test and release bindhole, all in
+  containers.
 
 ## Security notes
 

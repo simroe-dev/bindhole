@@ -91,6 +91,14 @@ with_scripts() {
 
 api() { with_scripts 'api "$@"' "$@"; }
 
+# everything: all files that an upgrade must not change.
+everything() {
+    local named_conf zone_dir
+    named_conf="$(bindholed --get bind.named_conf)"
+    zone_dir="$(bindholed --get bind.zone_dir)"
+    head -n 1000 /etc/bindhole/* "${named_conf}"* "${zone_dir}"/*
+}
+
 create_zone() {
     api POST zones '{"name": "'"$1"'", "records": [
         {"name": "@", "type": "NS", "data": ["ns1"]},

@@ -6,6 +6,7 @@ shellcheck and BATS all run in containers via the Makefile:
 ```console
 $ make help             # list every target
 $ make build            # web/dist embedded into bin/bindholed
+$ make dist             # build, then the files of a release into bin/release
 $ make test-engine      # gofmt + go vet + go test in a golang container
 $ make test-web         # eslint + prettier + vue-tsc + vitest in a node container
 $ make lint-shell       # shellcheck over the installer and its tests
@@ -31,3 +32,42 @@ restart. There is no BIND in the container, so you can edit zones, but not apply
 changes. The servers are reachable from this machine only, unless you use
 `make DEV_BIND=0.0.0.0 dev`. From another machine, open the IP address of this one,
 as Vite refuses other host names than `localhost`.
+
+## Building from source
+
+To install your own build, make it on a machine with podman and copy it to the server. Both
+machines need the same kind of processor, and only x86-64 has been tested so far.
+
+```console
+$ make build
+$ tar -czf bindhole.tar.gz --transform 's,^,bindhole/,' bin/bindholed installer LICENSE
+$ scp bindhole.tar.gz ns1.example.com:
+```
+
+On the server:
+
+```console
+$ tar -xzf bindhole.tar.gz
+$ sudo bash bindhole/installer/install.sh
+```
+
+## Releasing
+
+A tag makes the release. [`release.yml`](../.github/workflows/release.yml) runs all tests,
+builds with `make dist` and publishes the files that
+[`installer/get.sh`](../installer/get.sh) downloads. Do not create the release by hand.
+
+1. Set the new version in `README.md`, `SECURITY.md`, `web/package.json` and
+   `web/package-lock.json`, and commit.
+2. Tag and push:
+
+   ```console
+   $ git tag v1.2.0
+   $ git push origin main v1.2.0
+   ```
+
+A tag like `v1.2.0-rc1` makes a prerelease, which servers do not update to. To try one, run
+its own `get.sh`, from `releases/download/v1.2.0-rc1/`, with `--version v1.2.0-rc1`.
+
+The repository has to be public, or servers cannot download from it. With immutable releases
+turned on in its settings, nobody can change the files of a published release.

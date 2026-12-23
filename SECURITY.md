@@ -21,7 +21,7 @@ Leave out real passwords, API tokens and private zone data.
 
 ## Supported versions
 
-Only the latest version, currently 1.1.0, gets fixes. There are no prebuilt binaries.
+Only the latest version, currently 1.2.0, gets fixes.
 
 ## What to report
 
@@ -30,7 +30,9 @@ For example:
 - a way around the login or CSRF protection,
 - input that runs commands, or writes files that bindhole should not write,
 - a way around the `named-checkzone` or `named-checkconf` validation,
-- secrets that other users of the server can read.
+- secrets that other users of the server can read,
+- a way to make `get.sh` or `bindhole update` run something that is not a release of this
+  repository.
 
 ## Known and documented
 
@@ -41,6 +43,10 @@ These are not vulnerabilities:
 - It speaks plain HTTP unless [TLS](docs/features.md#tls) is on. Turn it on, or use an SSH
   tunnel or a reverse proxy with TLS.
 - Anyone who has the API token can do everything that the web UI can.
+- The one-line install and `bindhole update` run a release from GitHub as root. The checksum
+  comes from the same release, so it finds damaged downloads, not a changed release. Releases
+  cannot be changed once published, but whoever can publish one can run code on the servers
+  that update. Nothing updates by itself.
 - The password for the development setup under `dev/` is public.
 
 The [README](README.md#security-notes) has more on running bindhole safely.

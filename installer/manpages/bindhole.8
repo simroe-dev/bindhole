@@ -52,6 +52,21 @@ It needs at least 8 characters. All browsers have to log in again after that.
 .B version
 Show the versions of bindhole and BIND.
 .TP
+.BR update " [\fB\-\-check\fR] [\fB\-\-version\fR \fIversion\fR] [\fB\-\-yes\fR]"
+Update bindhole to its newest release on GitHub.
+.B \-up
+is another name for it. It downloads the release, checks it against the checksums of the
+release and runs its installer, which keeps the configuration, the password and the zones
+and asks before it changes anything.
+.B \-\-check
+only shows the installed and the newest version, and needs no rights of root.
+.B \-\-version
+installs that release, also an older one, down to 1.2.0.
+.B \-\-yes
+asks no questions. Without
+.BR \-\-version ,
+it never goes back to an older release.
+.TP
 .B help
 List all commands.
 .SH CONFIGURATION
@@ -208,6 +223,11 @@ Removes bindhole, and leaves BIND and its zones alone. With
 .BR \-\-purge ,
 it also deletes the zones, the backups and the configuration of bindhole. It deletes
 nothing if a zone has locks.
+.TP
+.I /usr/lib/bindhole/get.sh
+What
+.B bindhole update
+runs. The same file installs bindhole with one command, without a copy of its source.
 .SH EXIT STATUS
 0 if the command worked, 1 if it did not, and 2 if there is no such command.
 .SH EXAMPLES

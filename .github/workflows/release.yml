@@ -1,0 +1,41 @@
+# Makes the GitHub release of a tag like v1.2.0, with the files that installer/get.sh
+# downloads. A tag like v1.2.0-rc1 makes a prerelease, which servers do not update to.
+name: Release
+
+on:
+  push:
+    tags:
+      - "v[0-9]+.[0-9]+.[0-9]+"
+      - "v[0-9]+.[0-9]+.[0-9]+-rc[0-9]+"
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    uses: ./.github/workflows/ci.yml
+
+  release:
+    needs: checks
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    permissions:
+      contents: write # to make the release
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # With sudo, as podman without root needs a user who is logged in for these.
+      - run: sudo make dist VERSION="${GITHUB_REF_NAME}"
+      # A draft first, as the files of a published release cannot change.
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          kind=()
+          if [[ "${GITHUB_REF_NAME}" == *-* ]]; then
+            kind+=(--prerelease)
+          fi
+          gh release create "${GITHUB_REF_NAME}" --verify-tag --draft \
+            --generate-notes "${kind[@]}" bin/release/*
+          gh release edit "${GITHUB_REF_NAME}" --draft=false
