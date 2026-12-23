@@ -89,7 +89,8 @@ release's installer. The binaries are for x86-64 only. For other processors,
 
 The installer asks before it changes anything, also when piped, and then it
 
-- installs BIND, `dig`, `curl` and `jq` with the package manager, if they are missing,
+- installs BIND, `dig`, `curl`, `jq` and CA certificates with the package manager, if they are
+  missing,
 - creates `/etc/bindhole/bindhole.conf` with the paths that your system uses for BIND
   (see [Configuration](docs/configuration.md)),
 - adds one line to BIND's configuration that includes the file with your zones,

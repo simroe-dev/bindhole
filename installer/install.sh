@@ -84,6 +84,11 @@ detect_system() {
     fi
 }
 
+# Debian's curl only recommends them, and `bindhole update` needs them.
+lacks_ca_certificates() {
+    [[ "${family}" == Debian && ! -s /etc/ssl/certs/ca-certificates.crt ]]
+}
+
 # new_bind: BIND is new here, so start_services has to start it.
 find_missing() {
     missing=()
@@ -95,6 +100,9 @@ find_missing() {
     command -v dig >/dev/null || missing+=("${dig_package}")
     command -v curl >/dev/null || missing+=(curl)
     command -v jq >/dev/null || missing+=(jq)
+    if lacks_ca_certificates; then
+        missing+=(ca-certificates)
+    fi
 }
 
 install_packages() {
@@ -118,6 +126,8 @@ install_packages() {
     for command in named dig curl jq; do
         command -v "${command}" >/dev/null || die "${command} is still missing. Install it, and then start this again."
     done
+    ! lacks_ca_certificates ||
+        die "ca-certificates is still missing. Install it, and then start this again."
     ok "Installed ${missing[*]}"
 }
 

@@ -151,6 +151,11 @@ detect() {
     check 0 bindhole version
 }
 
+@test "curl can check certificates, as bindhole update needs" {
+    [[ -e /etc/debian_version ]] || skip "only Debian's curl comes without them"
+    [[ -s /etc/ssl/certs/ca-certificates.crt ]]
+}
+
 @test "BIND uses the zones of bindhole" {
     create_zone example.com
     check 0 bindhole reconfig
