@@ -29,7 +29,7 @@ zone_conf = "/etc/bind/named.conf.bindhole"  # gets a statement for each new zon
 zone_dir = "/etc/bind/zones"        # has a file example.com.zone for example.com
 serial = "date"                     # like 2026121500; or "increment": 1, 2, 3, ...
 statistics_port = 58053             # where named serves statistics, on 127.0.0.1
-insecure_defaults = false           # true: BIND's defaults for transfers, version and host name
+insecure_defaults = false           # true: BIND's defaults for transfers, version, host name and recursion
 ```
 
 See [TLS](features.md#tls) for `tls`, and [Closed by
@@ -58,10 +58,11 @@ a file under its hands.
 
 ## Services
 
-bindhole runs as two services. `bindholed` serves the web UI and the logins as the user
-`bindhole-web`. `bindholed-worker` changes BIND as root, and only `bindholed` asks it to,
-through `/run/bindhole/worker.sock`. `systemctl restart bindholed` restarts both. To change
-how one of them runs, use `systemctl edit` with its name.
+bindhole runs as two services. `bindholed` serves the web UI as the user `bindhole-web`, and
+passes on what the UI and the API ask for. `bindholed-worker` checks the logins and changes
+BIND, as root. Only `bindholed` reaches it, through `/run/bindhole/worker.sock`. `systemctl
+restart bindholed` restarts both. To change how one of them runs, use `systemctl edit` with
+its name.
 
 If bindhole runs in a container, the container needs the capability `SYS_ADMIN`. Without it,
 systemd cannot sandbox a service that runs as a user of its own, and `bindholed` does not

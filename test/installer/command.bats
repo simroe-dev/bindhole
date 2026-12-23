@@ -64,6 +64,9 @@ setup_file() { reinstall; }
     grep -qx $'CapBnd:\t0000000000000400' "/proc/${pid}/status"
     [[ "$(stat -c '%U:%G %a' /run/bindhole/worker.sock)" == "root:bindhole-web 660" ]]
     check 1 sudo -u someone test -w /run/bindhole/worker.sock
+    # What the worker checks logins against.
+    check 1 sudo -u bindhole-web test -r /etc/bindhole/token
+    check 1 sudo -u bindhole-web test -r /etc/bindhole/bindhole.conf
 }
 
 # The worker gives up most of root's rights, so what needs the others has to be tried.

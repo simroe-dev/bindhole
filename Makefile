@@ -17,8 +17,9 @@ PULL ?= --pull
 TEST_IMAGE ?= docker.io/library/debian:trixie
 # For systemd in the container. Like on a server, it has SYS_ADMIN, which it needs for the
 # sandbox of a service with a user of its own. DAC_READ_SEARCH is for sudo on Fedora, which
-# reads /etc/shadow. Docker does not know --systemd and needs other options.
-TEST_OPTIONS ?= --systemd=always --cap-add=DAC_READ_SEARCH --cap-add=SYS_ADMIN
+# reads /etc/shadow, and NET_ADMIN for a client in another network. Docker does not know
+# --systemd and needs other options.
+TEST_OPTIONS ?= --systemd=always --cap-add=DAC_READ_SEARCH --cap-add=SYS_ADMIN --cap-add=NET_ADMIN
 
 # The version that bindholed reports. To set it: make build VERSION=v1.2.3
 VERSION ?= $(shell git describe --tags --match 'v[0-9]*' --dirty 2>/dev/null || echo dev)

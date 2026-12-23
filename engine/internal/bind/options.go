@@ -29,6 +29,8 @@ type Options struct {
 	// ClosedByDefault has the options for which unset means closed, not BIND's
 	// default.
 	ClosedByDefault []string `json:"closed_by_default"`
+
+	openBy string // the option that lets everyone use recursion, or ""
 }
 
 // Listen is the value of listen-on and listen-on-v6.
@@ -71,6 +73,7 @@ var knownOptions = []option{
 	{"server-id", textKind, 0},
 	{"querylog", boolKind, 0},
 	{"rate-limit", rateKind, 0},
+	{allowRecursion, addressKind, 0}, // the last one, as closedValue goes by the others
 }
 
 // Options returns the options as they are in the file. named may still work with
@@ -108,19 +111,19 @@ func (c *NamedConf) SetOptions(ctx context.Context, values map[string]json.RawMe
 	if err != nil {
 		return nil, err
 	}
-	return c.writeOptions(ctx, root, values, c.closed())
+	return c.writeOptions(ctx, root, values)
 }
 
 // writeOptions changes the options in the loaded configuration, while the lock
 // is held.
 func (c *NamedConf) writeOptions(
-	ctx context.Context, root *confFile, values map[string]json.RawMessage, defaults map[string]any,
+	ctx context.Context, root *confFile, values map[string]json.RawMessage,
 ) ([]string, error) {
 	f, block, err := root.options()
 	if err != nil {
 		return nil, err
 	}
-	next, changes, err := f.changeOptions(block, values, defaults)
+	next, changes, err := f.changeOptions(block, values, c.closed())
 	if err != nil || changes == nil {
 		return nil, err
 	}
@@ -156,18 +159,15 @@ func isOptions(st statement) bool { return st.keyword() == "options" }
 // in an included file, or maybe in an include that bindhole cannot follow.
 func (c *confFile) readOptions(block part) *Options {
 	o := &Options{File: c.path, Values: map[string]any{}, ReadOnly: map[string]string{}, Warnings: []string{}}
-	list := block.block
+	included, missed := c.inside(block)
+	list := slices.Concat(block.block, included)
 	var unseen []string // the includes that bindhole cannot follow, as they are written
-	for _, inc := range c.includes {
-		if inc.path.start < block.start || inc.path.start > block.end {
-			continue
-		}
-		statements, missed := inc.contents()
-		list = slices.Concat(list, statements)
-		for _, m := range missed {
-			o.Warnings = append(o.Warnings, m.err.Error())
-			unseen = append(unseen, "include "+m.path.text+";")
-		}
+	for _, m := range missed {
+		o.Warnings = append(o.Warnings, m.err.Error())
+		unseen = append(unseen, "include "+m.path.text+";")
+	}
+	if o.openBy = openBy(list); o.openBy != "" {
+		o.Warnings = append(o.Warnings, openWarning)
 	}
 	for _, opt := range knownOptions {
 		var value any
@@ -196,60 +196,125 @@ func (c *confFile) readOptions(block part) *Options {
 	return o
 }
 
-// changeOptions returns the text with the new values. defaults stand in for
-// null.
+// inside returns what the files say that a block includes, and the includes that bindhole
+// cannot follow.
+func (c *confFile) inside(block part) (list []statement, missed []include) {
+	for _, inc := range c.includes {
+		if inc.path.start < block.start || inc.path.start > block.end {
+			continue
+		}
+		statements, more := inc.contents()
+		list = slices.Concat(list, statements)
+		missed = append(missed, more...)
+	}
+	return list, missed
+}
+
+// optionEdit is a change of the options in the making.
+type optionEdit struct {
+	have     *Options
+	included []statement
+	closed   map[string]any // stand in for null; nil to keep BIND's defaults
+	text     string         // the file with the changes so far
+	want     map[string]any // the new values
+	changes  []string       // for the log
+}
+
+// changeOptions returns the text with the new values. closed has the values that
+// stand in for null, or is nil to keep BIND's defaults.
 func (c *confFile) changeOptions(
-	block part, values map[string]json.RawMessage, defaults map[string]any,
+	block part, values map[string]json.RawMessage, closed map[string]any,
 ) (next string, changes []string, err error) {
+	if err := checkNames(values); err != nil {
+		return "", nil, err
+	}
+	included, _ := c.inside(block) // readOptions tells what is missing
+	e := &optionEdit{have: c.readOptions(block), included: included, closed: closed,
+		text: c.text, want: map[string]any{}}
+	for _, opt := range knownOptions {
+		raw, ok := values[opt.name]
+		if !ok && opt.name == allowRecursion && e.have.isUnset(opt.name) {
+			raw, ok = json.RawMessage("null"), true // unset is only safe with some values of the others
+		}
+		if !ok {
+			continue
+		}
+		if err := e.change(opt, raw); err != nil {
+			return "", nil, err
+		}
+	}
+
+	// Verify the result of all this cutting and pasting.
+	if !c.differsIn(e.text, e.want) {
+		return "", nil, refuse(ConfigUnsupported, "The way %s is written, bindhole cannot make this change. Make it by hand.", c.path)
+	}
+	return e.text, e.changes, nil
+}
+
+func checkNames(values map[string]json.RawMessage) error {
 	var names []string
 	for _, opt := range knownOptions {
 		names = append(names, opt.name)
 	}
 	for name := range values {
 		if !slices.Contains(names, name) {
-			return "", nil, refuse(InvalidOption, "bindhole cannot edit the option %q, only %s.", name, strings.Join(names, ", "))
+			return refuse(InvalidOption, "bindhole cannot edit the option %q, only %s.", name, strings.Join(names, ", "))
 		}
 	}
+	return nil
+}
 
-	have := c.readOptions(block)
-	want := map[string]any{}
-	next = c.text
-	for _, opt := range knownOptions {
-		raw, ok := values[opt.name]
-		if !ok {
-			continue
-		}
-		if found, ok := have.ReadOnly[opt.name]; ok {
-			return "", nil, refuse(OptionReadOnly, "bindhole cannot edit this, change it by hand: %s", found)
-		}
-		old := have.Values[opt.name]
-		value, err := opt.parse(raw, old)
-		if err != nil {
-			return "", nil, refuse(InvalidOption, "Wrong %s: %v.", opt.name, err)
-		}
-		if value == nil {
-			value = defaults[opt.name]
-		}
-		if reflect.DeepEqual(value, old) {
-			continue
-		}
-		next, err = opt.set(next, value)
-		if err != nil {
-			return "", nil, fmt.Errorf("cannot change %s: %w", opt.name, err)
-		}
-		want[opt.name] = value
-		if value == nil {
-			changes = append(changes, opt.name+" removed")
-		} else {
-			changes = append(changes, opt.name+" "+opt.write(value))
-		}
-	}
+func (o *Options) isUnset(name string) bool {
+	value, editable := o.Values[name]
+	return editable && value == nil
+}
 
-	// Verify the result of all this cutting and pasting.
-	if !c.differsIn(next, want) {
-		return "", nil, refuse(ConfigUnsupported, "The way %s is written, bindhole cannot make this change. Make it by hand.", c.path)
+func (e *optionEdit) change(opt option, raw json.RawMessage) error {
+	if found, ok := e.have.ReadOnly[opt.name]; ok {
+		return refuse(OptionReadOnly, "bindhole cannot edit this, change it by hand: %s", found)
 	}
-	return next, changes, nil
+	old := e.have.Values[opt.name]
+	value, err := opt.parse(raw, old)
+	if err != nil {
+		return refuse(InvalidOption, "Wrong %s: %v.", opt.name, err)
+	}
+	if value == nil {
+		value = e.closedValue(opt.name)
+	}
+	if reflect.DeepEqual(value, old) {
+		return nil
+	}
+	if e.text, err = opt.set(e.text, value); err != nil {
+		return fmt.Errorf("cannot change %s: %w", opt.name, err)
+	}
+	e.want[opt.name] = value
+	if value == nil {
+		e.changes = append(e.changes, opt.name+" removed")
+	} else {
+		e.changes = append(e.changes, opt.name+" "+opt.write(value))
+	}
+	return nil
+}
+
+// closedValue is what an option gets in place of null, or nil to remove it.
+func (e *optionEdit) closedValue(name string) any {
+	if e.closed == nil {
+		return nil
+	}
+	if name != allowRecursion {
+		return e.closed[name]
+	}
+	list, err := parseConf(e.text)
+	if err != nil {
+		return nil // changeOptions refuses this text
+	}
+	block, _ := optionsBlock(list)
+	options := slices.DeleteFunc(slices.Concat(block.block, e.included),
+		func(st statement) bool { return st.keyword() == allowRecursion })
+	if openBy(options) == "allow-query" {
+		return ownNetworks
+	}
+	return nil
 }
 
 // differsIn reports whether text is the file with these option values, and

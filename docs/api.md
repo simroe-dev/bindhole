@@ -182,6 +182,7 @@ they are in. An option that is not set is `null`:
   "file": "/etc/bind/named.conf.options",
   "options": {
     "allow-query": null,
+    "allow-recursion": null,
     "allow-transfer": ["192.0.2.53", "!any"],
     "hostname": "none",
     "listen-on": {"port": null, "addresses": ["any"]},
@@ -219,7 +220,8 @@ starts, so switch the log with [`PUT /api/querylog`](features.md#query-log).
 | `allow-transfer`            | who may copy whole zones                                  | **everyone** in BIND 9.18, nobody in 9.20     |
 | `hostname`                  | answer to a query for the host name; `"none"` for no answer | the real host name                          |
 | `server-id`                 | answer to `id.server` and NSID; `"hostname"`, `"none"` or a text | no answer                              |
-| `recursion`                 | look up names of other zones for clients?                 | yes, for the networks of the server           |
+| `recursion`                 | look up names of other zones for clients?                 | yes, for those in `allow-recursion`           |
+| `allow-recursion`           | for whom, see [Recursion](features.md#recursion)          | those in `allow-query`, or if that is not set either, the networks of the server |
 | `version`                   | answer to a query for the version; `"none"` for no answer | the real version                              |
 | `querylog`                  | log each query, see [Query log](features.md#query-log)               | off, unless `logging` has `category queries`  |
 | `rate-limit`                | same answers per second to one network, see [Rate limiting](features.md#rate-limiting) | no limit |
@@ -231,6 +233,8 @@ starts, so switch the log with [`PUT /api/querylog`](features.md#query-log).
 - `closed_by_default` has the options that bindhole
   [closes](features.md#closed-by-default) where they are not set. It is empty with
   `insecure_defaults`.
+- If a change would let everyone use recursion, and `allow-recursion` is not set, bindhole
+  sets it to the [networks of the server](features.md#recursion) in the same change.
 - What bindhole cannot edit is in `read_only`, for example several `listen-on`
   statements. `warnings` has what `named-checkconf` says about the configuration.
 

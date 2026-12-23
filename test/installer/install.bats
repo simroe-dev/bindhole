@@ -189,6 +189,39 @@ detect() {
     forget_starts
 }
 
+@test "BIND looks up names of other zones only for the networks of this server" {
+    local options file
+    make_stranger
+    local -a stranger=(in_stranger dig -b 198.51.100.7 @10.99.0.1)
+    file="$(api GET config/named | jq -r .file)"
+    save "${file}"
+
+    # What the README says for other machines, with recursion as Fedora has it.
+    options='{"listen-on": {"port": null, "addresses": ["any"]}, "allow-query": ["any"], "recursion": true}'
+    check 0 api PUT config/named "{\"options\": ${options}}"
+    [[ "$(jq -c '.options["allow-recursion"]' <<<"${output}")" == '["localnets","localhost"]' ]]
+    [[ "$(jq -c .warnings <<<"${output}")" == "[]" ]]
+    check 0 bindhole reconfig
+    rndc scan # for the new network
+    [[ "$(flags "${stranger[@]}")" == "qr aa rd" ]]
+    [[ "$(flags dig @127.0.0.1)" == "qr aa rd ra" ]]
+
+    # An older bindhole left it open, and a start of this one closes it.
+    sed -i '/allow-recursion/d' "${file}"
+    rndc reconfig
+    [[ "$(flags "${stranger[@]}")" == "qr aa rd ra" ]]
+    check 0 api GET config/named
+    has "BIND looks up names of other zones for everyone."
+    check 0 systemctl restart bindholed
+    [[ "$(flags "${stranger[@]}")" == "qr aa rd" ]]
+
+    restore "${file}"
+    check 0 bindhole reconfig
+    ip link delete to-stranger
+    ip netns delete stranger
+    forget_starts
+}
+
 @test "An upgrade keeps the configuration, the password and the zones" {
     local before pid old
     sed -i 's/^listen = .*/listen = "127.0.0.1:8088"/' /etc/bindhole/bindhole.conf

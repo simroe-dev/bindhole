@@ -114,5 +114,29 @@ login() {
         --header 'Content-Type: application/json' --data-binary @- "$(with_scripts api_url)/api/auth"
 }
 
+# make_stranger: a client of BIND that is in no network of this server, as it is behind a
+# router. See stranger.
+make_stranger() {
+    ip netns add stranger
+    ip link add to-stranger type veth peer name eth0 netns stranger
+    ip address add 10.99.0.1/30 dev to-stranger
+    ip link set to-stranger up
+    in_stranger ip address add 10.99.0.2/30 dev eth0
+    in_stranger ip address add 198.51.100.7/32 dev lo
+    in_stranger ip link set lo up
+    in_stranger ip link set eth0 up
+    ip route add 198.51.100.7/32 via 10.99.0.2
+}
+
+# Not ip netns exec, which mounts /sys: the container may not do that.
+in_stranger() { nsenter --net=/run/netns/stranger "$@"; }
+
+# flags COMMAND...: the flags of the answer that dig gets, like "qr aa rd ra". The last one
+# says that BIND also looks up names of other zones for this client.
+flags() {
+    "$@" +recurse +time=5 +tries=2 +noall +comments example.com SOA |
+        sed -nE 's/^;; flags: ([a-z ]*);.*/\1/p'
+}
+
 save() { cp -p "$1" "/tmp/${1//\//_}"; }
 restore() { cp -p "/tmp/${1//\//_}" "$1"; }

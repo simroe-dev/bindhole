@@ -82,10 +82,6 @@ func (h Hash) String() string {
 		h.memory, h.time, h.threads, b64.EncodeToString(h.salt), b64.EncodeToString(h.key))
 }
 
-// MarshalText writes the form that String returns, for bindholed's worker, which
-// hands the settings to the web UI's process.
-func (h Hash) MarshalText() ([]byte, error) { return []byte(h.String()), nil }
-
 // UnmarshalText reads the form that String returns, so that a config struct
 // can hold a Hash.
 func (h *Hash) UnmarshalText(text []byte) error {

@@ -116,6 +116,7 @@ export interface NamedOptions {
   "allow-query": string[] | null;
   "allow-transfer": string[] | null;
   recursion: boolean | null;
+  "allow-recursion": string[] | null;
   version: string | null; // "none" for no answer at all
   hostname: string | null; // the same
   "server-id": string | null; // the same, or "hostname" for the server's name

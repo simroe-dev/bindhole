@@ -18,6 +18,7 @@ const labels: Record<keyof NamedOptions, string> = {
   "allow-query": "Answer queries from",
   "allow-transfer": "Give copies of whole zones to",
   recursion: "Look up names of other zones for clients",
+  "allow-recursion": "Look up names of other zones only for",
   version: "Answer to a question for the version",
   hostname: "Answer to a question for the host name",
   "server-id": "Answer to id.server and NSID",
@@ -54,6 +55,7 @@ const saved = computed<NamedOptions>(() => ({
   "allow-query": null,
   "allow-transfer": null,
   recursion: null,
+  "allow-recursion": null,
   version: null,
   hostname: null,
   "server-id": null,
@@ -78,9 +80,14 @@ function answerUnset(name: keyof typeof answers): string | undefined {
   return offered ? answers[name].unset : undefined;
 }
 
-function addressHint(name: "allow-query" | "allow-transfer"): string {
+function addressHint(
+  name: "allow-query" | "allow-transfer" | "allow-recursion",
+): string {
   if (name === "allow-query") {
     return "allow-query. If this is empty: everyone.";
+  }
+  if (name === "allow-recursion") {
+    return "allow-recursion. If this is empty: the networks of this server, or if “Answer queries from” is set, those in it. Never let everyone in: attackers use such servers to flood others.";
   }
   if (isClosed(name)) {
     return "allow-transfer. Who may copy whole zones, such as your secondary name servers. Default: nobody.";
@@ -143,7 +150,11 @@ const { busy, error, run } = useTask(async () => {
           :hint="`${name}. If this is empty: all addresses.`"
         />
         <FormField
-          v-else-if="name === 'allow-query' || name === 'allow-transfer'"
+          v-else-if="
+            name === 'allow-query' ||
+            name === 'allow-transfer' ||
+            name === 'allow-recursion'
+          "
           v-slot="field"
           :label="labels[name]"
           :hint="addressHint(name)"
@@ -157,9 +168,7 @@ const { busy, error, run } = useTask(async () => {
           hint="recursion. A server that is only there for its own zones does not need it."
         >
           <select v-bind="field" v-model="draft[name]" class="input">
-            <option :value="null">
-              Not set: yes, for the networks of this server
-            </option>
+            <option :value="null">Not set: yes</option>
             <option :value="true">Yes</option>
             <option :value="false">No</option>
           </select>

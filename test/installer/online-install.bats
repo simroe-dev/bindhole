@@ -223,6 +223,38 @@ newer() {
     restore "${file}"
 }
 
+@test "Root installs from a directory that only root can change" {
+    local version=v9.9.8-test dir="/tmp/probe" sum
+    # A release whose installer only tells where it runs.
+    rm -rf "${dir}"
+    mkdir -p "${dir}/bindhole/installer" "${releases}/download/${version}"
+    cat >"${dir}/bindhole/installer/install.sh" <<'IN'
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+echo "$(id -un) runs it with $* in ${here}"
+stat -c 'which belongs to %U, with mode %a' "${here}"
+IN
+    tar -czf "${releases}/download/${version}/${tarball}" -C "${dir}" bindhole
+    (cd "${releases}/download/${version}" && sha256sum "${tarball}" >SHA256SUMS)
+    copy_releases_for_someone
+    echo "someone ALL=(root) NOPASSWD: ALL" >/etc/sudoers.d/installer
+    chmod 440 /etc/sudoers.d/installer
+    check 0 sudo -u someone env "BINDHOLE_RELEASES=file://${someone_releases}" \
+        /usr/local/bin/bindhole update --version "${version}" --yes
+    rm /etc/sudoers.d/installer
+    has "root runs it with --yes in " "which belongs to root, with mode 700"
+    [[ ! -e "$(sed -n 's/^root runs it .* in //p' <<<"${output}")" ]]
+
+    # Even if the file changes right after the first check, before root copies it.
+    sum="$(cut -d ' ' -f 1 "${releases}/download/${version}/SHA256SUMS")"
+    cp "${releases}/download/v9.9.9-test/${tarball}" /tmp/changed.tar.gz
+    check 1 bash -c 'source "$1"
+        shift
+        install_copy "$@"' - "${release}/installer/online-install.sh" \
+        /tmp/changed.tar.gz "${sum}" --yes
+    has "The download has changed since its check. Nothing is installed."
+    has_no "Installed bindhole"
+}
+
 @test "It passes the web options on, even without a newer release" {
     check 0 update --yes
     has "Installed bindhole v9.9.9-test"

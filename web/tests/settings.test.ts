@@ -212,6 +212,34 @@ test("the colours", async () => {
   expect(dataset.theme).toBe("dark");
 });
 
+// bindhole limits recursion by itself where BIND would do it for everyone.
+test("whom BIND looks up other names for", async () => {
+  const before = { "allow-query": ["localhost"], recursion: true };
+  const saved = {
+    "allow-query": ["any"],
+    recursion: true,
+    "allow-recursion": ["localnets", "localhost"],
+  };
+  const { changes } = serve({
+    "GET /config/named": { ...config, options: before },
+    "PUT /config/named": { ...config, options: saved },
+  });
+  await open("/settings");
+  const name = "Look up names of other zones only for";
+  expect(field(name).value).toBe("");
+
+  await fill({ "Answer queries from": "any" });
+  await click("Save options");
+  expect(changes[0]!.body).toEqual({ options: { "allow-query": ["any"] } });
+  expect(field(name).value).toBe("localnets\nlocalhost");
+
+  await fill({ [name]: "10.0.0.0/8" });
+  await click("Save options");
+  expect(changes[1]!.body).toEqual({
+    options: { "allow-recursion": ["10.0.0.0/8"] },
+  });
+});
+
 test("the rate limit", async () => {
   const limit = { responses_per_second: 5, log_only: false };
   const limited = { ...config, options: { "rate-limit": limit } };

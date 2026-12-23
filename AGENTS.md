@@ -12,7 +12,7 @@ it safely edits zone files and `named.conf`, validates and applies changes via
 - `Makefile` — the container entry point; every target runs in an OCI image via `$(CONTAINER)` (default podman)
 - `Dockerfile` — multi-stage production build (web → engine with embedded dist → runtime image)
 - `engine/cmd/bindholed/` — daemon entry point: the web UI's process and, with `--worker`, the root worker; one-time jobs for the installer (`--get`, `--add-include`, `--remove-include`), and `--ask` for the `bindhole` command
-- `engine/internal/worker/` — the socket between these two processes: settings, TLS certificate, password changes, and who may connect
+- `engine/internal/worker/` — the socket between these two processes: where to listen, TLS certificate, and who may connect; `engine/internal/api/forward.go` passes the requests through it
 - `engine/internal/config/` — TOML config loading + validation
 - `engine/internal/api/` — REST handlers, one file per area
 - `engine/internal/auth/` — argon2id password hash, sessions + CSRF, bearer API token
@@ -56,12 +56,14 @@ it safely edits zone files and `named.conf`, validates and applies changes via
 
 ## Security considerations
 
-- `bindholed` is two processes. The one with the web ports runs as `bindhole-web` and checks every login, session and token. The worker (`--worker`) runs as root and edits files under `/etc/bind`; quote and validate everything, and treat all API input as untrusted.
-- The worker takes what comes from the web UI's process for authorized, so it answers only on `/run/bindhole/worker.sock` (`root:bindhole-web`, 0660, and the user is checked). API routes go into `api.dataRoutes`, so that the worker answers them; only logins are in `api.loginRoutes`. The worker hands over the settings, the token, the password hash and the TLS certificate with its key, so that no file has to be readable for `bindhole-web`: add nothing there that this process must not have.
+- `bindholed` is two processes. The one with the web ports runs as `bindhole-web`, and passes everything under `/api/` on, without looking at it. The worker (`--worker`) runs as root, checks every login, session and token, and edits files under `/etc/bind`; quote and validate everything, and treat all API input as untrusted. What it does for requests without a login has to stay as little as possible.
+- The web UI's process is what attackers reach first, so the worker must not trust it with more than it needs. Without a login, it gets only the addresses to listen on and the TLS certificate with its key (`worker.Settings`): add no secret there. The worker believes only what that process alone sees: the addresses of a connection, and whether it has TLS (`api.Forward`). So it answers only on `/run/bindhole/worker.sock` (`root:bindhole-web`, 0660, and the user is checked).
 - Zone and `named.conf` writes are gated: temp file → `named-check*` → atomic rename, with timestamped backups in `/var/lib/bindhole/backups/`. Never write a zone file in place, and never skip the validation gate.
 - `named` is not trusted with root's files: on Fedora and openSUSE it can create files next to the zone directory. Set owner, mode and attributes of a new file through the open file (`writeTemp`), never by its path, and refuse a zone directory that others than root can change (`checkDir`).
 - At start, `bindholed` closes zone transfers and BIND's CHAOS answers where `named.conf`
   does not set them (`bind.insecure_defaults`). Never change a value that is set.
+- Without `allow-recursion`, BIND takes the list of `allow-query`: `any` there makes an open
+  resolver. So every change of the options goes through `changeOptions`, which limits it.
 - Secrets live in `/etc/bindhole/` (config with the argon2id password hash + bearer API token, mode 0600, root-owned). The web UI defaults to `0.0.0.0:8080` — keep the README's firewall/localhost-bind warning accurate.
 - The TLS certificate and key are in `/etc/bindhole/tls/`, where ACME clients may own them:
   the worker creates a pair only if neither file exists and never writes over one. With

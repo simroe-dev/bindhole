@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"os"
 
 	"bindhole/engine/internal/api"
@@ -21,15 +22,19 @@ type sockets struct {
 	reader, readerGroup string // the users who may run bindhole status without sudo
 }
 
-// runWorker changes BIND as the process of the web UI asks it to.
+// runWorker checks the logins, and changes BIND as the requests ask it to that the process of
+// the web UI passes on.
 func runWorker(ctx context.Context, configPath string, at sockets) error {
 	cfg, err := loadConfig(configPath)
 	if err != nil {
 		return err
 	}
 	traffic := &bind.Traffic{}
-	options := apiOptions(cfg, traffic)
-	answers, err := newWorker(cfg, configPath, options)
+	options, err := apiOptions(cfg, configPath, traffic)
+	if err != nil {
+		return err
+	}
+	answers, err := newWorker(cfg, configPath, api.New(options))
 	if err != nil {
 		return err
 	}
@@ -62,8 +67,11 @@ func loadConfig(path string) (config.Config, error) {
 	return cfg, nil
 }
 
-// apiOptions is what the worker needs for the API. Logins are with the web UI.
-func apiOptions(cfg config.Config, traffic *bind.Traffic) api.Options {
+func apiOptions(cfg config.Config, configPath string, traffic *bind.Traffic) (api.Options, error) {
+	token, err := auth.LoadToken(cfg.Auth.TokenFile)
+	if err != nil {
+		return api.Options{}, err
+	}
 	conf := namedConf(cfg)
 	return api.Options{
 		Version: version,
@@ -77,27 +85,26 @@ func apiOptions(cfg config.Config, traffic *bind.Traffic) api.Options {
 		Traffic:        traffic,
 		StatisticsPort: cfg.Bind.StatisticsPort,
 		Dig:            bind.Dig{Path: cfg.Bind.Dig},
-	}
+		Token:          token,
+		RemoteToken:    cfg.Auth.RemoteToken,
+		Password:       cfg.Auth.PasswordHash,
+		SavePassword:   func(hash auth.Hash) error { return config.SavePasswordHash(configPath, hash) },
+		SessionTimeout: cfg.Auth.SessionTimeout,
+		Hosts:          serverNames(cfg),
+	}, nil
 }
 
 // newWorker returns what the web UI's process gets from the worker.
-func newWorker(cfg config.Config, configPath string, options api.Options) (*worker.Server, error) {
-	token, err := auth.LoadToken(cfg.Auth.TokenFile)
+func newWorker(cfg config.Config, configPath string, handler http.Handler) (*worker.Server, error) {
+	s := &worker.Server{Settings: worker.Settings{Listen: cfg.Listen}, API: api.Forwarded(handler)}
+	if !cfg.TLS {
+		return s, nil
+	}
+	cert, err := certificate(cfg, certFiles(configPath))
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("TLS certificate: %w", err)
 	}
-	s := &worker.Server{
-		Settings: worker.Settings{Config: cfg, Hosts: serverNames(cfg), Token: token},
-		SavePassword: func(hash auth.Hash) error {
-			return config.SavePasswordHash(configPath, hash)
-		},
-		API: api.NewWorker(options),
-	}
-	if cfg.TLS {
-		if s.Certificate, err = certificate(cfg, certFiles(configPath)); err != nil {
-			return nil, fmt.Errorf("TLS certificate: %w", err)
-		}
-	}
+	s.Settings.TLSListen, s.Certificate = cfg.TLSAddress(), cert
 	return s, nil
 }
 

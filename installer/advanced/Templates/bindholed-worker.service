@@ -1,8 +1,8 @@
 # Each new version of bindhole replaces this file. To change the service:
 # systemctl edit bindholed-worker
 #
-# It changes BIND for the web UI, as root. It listens only on two sockets in /run/bindhole,
-# so nothing from the network reaches it. bindholed.service starts it.
+# It checks the logins and changes BIND, as root. It listens only on two sockets in
+# /run/bindhole: requests from the network come through bindholed.service, which starts it.
 
 [Unit]
 Description=bindhole, changes BIND for the web interface

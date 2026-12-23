@@ -44,14 +44,13 @@ func prepend(t *testing.T, path, lines string) {
 
 func TestRedirect(t *testing.T) {
 	for _, tc := range []struct {
-		port               uint16
-		host, target, want string
+		port, host, target, want string
 	}{
-		{8443, "ns1:8080", "/a/b%20c?x=1&y=%2F", "https://ns1:8443/a/b%20c?x=1&y=%2F"},
-		{443, "ns1", "/", "https://ns1/"},
-		{8443, "[2001:db8::1]:8080", "/", "https://[2001:db8::1]:8443/"},
-		{443, "[::1]", "/", "https://[::1]/"},
-		{443, "192.0.2.1:80", "/api/zones", "https://192.0.2.1/api/zones"},
+		{"8443", "ns1:8080", "/a/b%20c?x=1&y=%2F", "https://ns1:8443/a/b%20c?x=1&y=%2F"},
+		{"443", "ns1", "/", "https://ns1/"},
+		{"8443", "[2001:db8::1]:8080", "/", "https://[2001:db8::1]:8443/"},
+		{"443", "[::1]", "/", "https://[::1]/"},
+		{"443", "192.0.2.1:80", "/api/zones", "https://192.0.2.1/api/zones"},
 	} {
 		req := httptest.NewRequest("GET", tc.target, nil)
 		req.Host = tc.host

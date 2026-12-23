@@ -45,7 +45,7 @@ func openSocket(path, group string, handler http.Handler) []webServer {
 }
 
 // listenFront listens for the process of the web UI, which runs as the user name. The worker
-// does what it is asked there, so only that user and root may connect.
+// believes what it says about its clients, so only that user and root may connect.
 func listenFront(path, name string) (net.Listener, error) {
 	u, err := user.Lookup(name)
 	if err != nil {
@@ -146,23 +146,27 @@ func (s webServer) serve() error {
 type getCertificate func(*tls.ClientHelloInfo) (*tls.Certificate, error)
 
 // openWeb opens the ports of the web UI. The first server has the UI. With TLS,
-// a second one redirects from listen to it.
-func openWeb(cfg config.Config, cert getCertificate, handler http.Handler) ([]webServer, error) {
-	listener, err := listen(cfg.Listen)
+// a second one redirects from Listen to it.
+func openWeb(at worker.Settings, cert getCertificate, handler http.Handler) ([]webServer, error) {
+	listener, err := listen(at.Listen)
 	if err != nil {
 		return nil, err
 	}
-	if !cfg.TLS {
+	if at.TLSListen == "" {
 		return []webServer{newServer(handler, listener)}, nil
 	}
-	secure, err := listen(cfg.TLSAddress())
+	_, port, err := net.SplitHostPort(at.TLSListen)
+	if err != nil {
+		return nil, errors.Join(err, listener.Close())
+	}
+	secure, err := listen(at.TLSListen)
 	if err != nil {
 		return nil, errors.Join(err, listener.Close())
 	}
 	server := newServer(handler, secure)
 	server.TLSConfig = &tls.Config{MinVersion: tls.VersionTLS12, GetCertificate: cert}
 	slog.Info("redirecting to HTTPS", "from", listener.Addr())
-	return []webServer{server, newServer(redirect(cfg.TLSPort), listener)}, nil
+	return []webServer{server, newServer(redirect(port), listener)}, nil
 }
 
 // stopWeb stops the web UI before the redirect, which has no running changes.
@@ -175,13 +179,13 @@ func stopWeb(ctx context.Context, servers []webServer) error {
 }
 
 // redirect sends a browser to the same name and page at the TLS port.
-func redirect(port uint16) http.Handler {
+func redirect(port string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		host := r.Host
 		if name, _, err := net.SplitHostPort(host); err == nil {
 			host = name
 		}
-		host = net.JoinHostPort(strings.Trim(host, "[]"), strconv.Itoa(int(port)))
+		host = net.JoinHostPort(strings.Trim(host, "[]"), port)
 		target := url.URL{
 			Scheme:   "https",
 			Host:     strings.TrimSuffix(host, ":443"),

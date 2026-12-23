@@ -11,7 +11,7 @@ serves the web interface as the user
 .BR bindhole\-web ,
 without the rights of root. Its worker, the service
 .BR bindholed\-worker ,
-runs as root, edits the zone files and the configuration of BIND, and lets
+runs as root, checks the logins, edits the zone files and the configuration of BIND, and lets
 .BR named\-checkzone (1)
 and
 .BR named\-checkconf (1)
@@ -172,8 +172,10 @@ in the web interface. The default is one that SELinux lets BIND listen on.
 At every start, bindholed closes what named.conf leaves to BIND: nobody gets copies
 of whole zones, and BIND does not tell its version or host name. It sets
 \fBallow\-transfer\fR, \fBversion\fR and \fBhostname\fR to none where they are not set;
-other values stay. With \(dqtrue\(dq, BIND's own defaults apply, and bindholed removes
-what it added. BIND 9.18 then gives zones to anyone.
+other values stay. Where BIND would look up names of other zones for everyone, which happens
+if \fBallow\-query\fR is \(dqany\(dq and \fBallow\-recursion\fR is not set, it limits that to
+the networks of the server. With \(dqtrue\(dq, BIND's own defaults apply, and bindholed removes
+what it added, except for \fBallow\-recursion\fR. BIND 9.18 then gives zones to anyone.
 .TP
 .BR serial " = \(dqdate\(dq"
 The serial that a zone gets with a change: \(dqdate\(dq for one like 2026121500, or
@@ -197,9 +199,10 @@ if it is not the usual one.
 The name of BIND for
 .BR systemctl (1).
 .SH SECURITY
-The web interface and the logins run without the rights of root. The worker, which has
-them, listens only on sockets of this server and does what the web interface asks of it, so
-someone who takes over that process can do what an admin can, but no more.
+The web interface runs without the rights of root. The worker, which has them, listens only
+on sockets of this server, and checks every login, session and token. Someone who takes over
+the web interface gets nothing from the worker without a login, but sees the passwords of
+those who log in from then on, and has the key of the TLS certificate.
 .PP
 Without
 .BR tls ,
@@ -236,7 +239,7 @@ and its key,
 .IR privkey.pem .
 .TP
 .I /run/bindhole/worker.sock
-Through this socket, the web interface asks its worker for changes.
+Through this socket, the web interface passes requests on to the worker.
 .TP
 .I /run/bindhole/bindhole.sock
 Through this socket, the members of the group
@@ -279,7 +282,7 @@ Show what bindholed has done today:
 .PP
 .RS
 .nf
-journalctl \-\-unit bindholed \-\-since today
+journalctl \-\-identifier bindholed \-\-since today
 .fi
 .RE
 .SH SEE ALSO

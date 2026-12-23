@@ -21,6 +21,7 @@ options=()   # what the installer gets
 installed="" # the version of the installed bindholed
 target=""    # the version to install
 work=""      # a directory for the download
+sum=""       # its checksum
 
 info() { printf '  [i] %s\n' "$*"; }
 ok() { printf '  [✓] %s\n' "$*"; }
@@ -115,11 +116,12 @@ is_newer() {
     [[ "${a}" != "${b}" && "${newest}" == "${a}" ]]
 }
 
-# fetch NAME FILE: downloads NAME of the releases, like latest/download/VERSION.
+# fetch NAME [FILE]: downloads NAME of the releases, like latest/download/VERSION,
+# into FILE, or prints it.
 fetch() {
     local url="${releases}/$1"
     curl -fsSL --proto '=https,file' --proto-redir '=https' \
-        --connect-timeout 30 --max-time 600 -o "$2" "${url}" ||
+        --connect-timeout 30 --max-time 600 -o "${2:--}" "${url}" ||
         die "Could not download ${url}"
 }
 
@@ -132,8 +134,7 @@ read_installed() {
 find_target() {
     target="${version}"
     if [[ -z "${target}" ]]; then
-        fetch latest/download/VERSION "${work}/VERSION"
-        target="$(<"${work}/VERSION")"
+        target="$(fetch latest/download/VERSION)" || exit 1
     fi
     is_version "${target}" || die "This is not a version, such as v1.2.1: ${target}"
 }
@@ -164,27 +165,47 @@ is_done() {
     ok "bindhole ${installed} is the newest release."
 }
 
-# download: puts the checked and unpacked release into the directory work.
+# is_intact FILE SUM: whether FILE has this checksum.
+is_intact() { printf '%s  %s\n' "$2" "$1" | sha256sum --check --quiet; }
+
+# download: puts the release into the directory work. The checksum stays in
+# memory, as any program of this user could change a file.
 download() {
     info "Downloading bindhole ${target} ..."
-    fetch "download/${target}/SHA256SUMS" "${work}/SHA256SUMS"
+    sum="$(fetch "download/${target}/SHA256SUMS" |
+        sed -n "s/  ${tarball}\$//p")" || exit 1
     fetch "download/${target}/${tarball}" "${work}/${tarball}"
-    (cd "${work}" &&
-        grep " ${tarball}\$" SHA256SUMS | sha256sum --check --quiet) ||
+    is_intact "${work}/${tarball}" "${sum}" ||
         die "The download does not match its checksum. Nothing has changed."
-    tar -xzf "${work}/${tarball}" --no-same-owner -C "${work}" ||
-        die "Could not unpack the download. Nothing has changed."
+}
+
+# install_copy FILE SUM [OPTION]...: runs as root. It checks and unpacks a copy
+# that only root can change, as FILE belongs to the user who started this.
+install_copy() {
+    local file="$1" sum="$2"
+    shift 2
+    copy="$(mktemp -d)"
+    trap 'rm -rf -- "${copy:?}"' EXIT
+    cp -- "${file}" "${copy}/release.tar.gz"
+    is_intact "${copy}/release.tar.gz" "${sum}" ||
+        die "The download has changed since its check. Nothing is installed."
+    tar -xzf "${copy}/release.tar.gz" --no-same-owner -C "${copy}"
+    bash "${copy}/bindhole/installer/install.sh" "$@"
 }
 
 # Under `curl | bash`, stdin is this script, so the installer asks on the
 # terminal. Without one, it says to use --yes.
 run_installer() {
-    local input="/dev/null"
+    local input="/dev/null" functions
     if { true </dev/tty; } 2>/dev/null; then
         input="/dev/tty"
     fi
-    as_root bash "${work}/bindhole/installer/install.sh" "${options[@]}" \
-        <"${input}"
+    # Root gets the code from memory too, not from a file of the user.
+    functions="$(declare -f fail die is_intact install_copy)"
+    as_root bash -c "set -euo pipefail
+        ${functions}
+        install_copy \"\$@\"" install "${work}/${tarball}" "${sum}" \
+        "${options[@]}" <"${input}"
 }
 
 explain_failure() {

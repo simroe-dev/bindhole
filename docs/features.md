@@ -116,6 +116,25 @@ makes BIND use them. It never changes a value that is set.
 - To change one of them, use Settings or the API: `allow-transfer`, `version`, `hostname`
   and `server-id`. Removing one of the first three closes it again.
 
+### Recursion
+
+Recursion is when BIND looks up names of other zones for a client. An authoritative server
+does not need it, and one that does it for everyone gets used to flood others with its
+answers. Without an `allow-recursion`, BIND does it for all who may ask, so
+`allow-query { any; };` alone makes such an open resolver of a server.
+
+- Where that would happen, `bindholed` adds `allow-recursion { localnets; localhost; };`, at
+  its start and with each change of the options. That is what BIND does on its own while
+  `allow-query` is not set either. A list that you set stays, and so does an
+  `allow-query-cache`, which BIND takes in its place.
+- To let other networks use it, list them under "Look up names of other zones only for" in
+  Settings. If nobody needs it, turn recursion off there.
+- If everyone can use it all the same, because you said so or through an `include` that
+  `bindholed` cannot read, Settings shows a warning. It does not look into a `view` or an
+  `acl`.
+
+### Turning it off
+
 To keep BIND's own defaults instead, set this in `/etc/bindhole/bindhole.conf` and restart
 `bindholed`:
 
@@ -124,11 +143,12 @@ To keep BIND's own defaults instead, set this in `/etc/bindhole/bindhole.conf` a
 insecure_defaults = true
 ```
 
-`bindholed` then also removes what it has added before, but nothing that you set. It notes
-what it added in `/var/lib/bindhole/defaults.json`. `uninstall.sh --purge` removes the same,
-and a plain uninstall leaves BIND closed. An option that `bindholed` cannot edit, for
-example because of an `include` that it cannot read, stays as it is, with a warning in its
-log.
+`bindholed` then also removes what it has added before, but nothing that you set. An
+`allow-recursion` stays as well, since without it everyone might use the server: to remove
+it, empty the field in Settings. `bindholed` notes what it added in
+`/var/lib/bindhole/defaults.json`. `uninstall.sh --purge` removes the same, and a plain
+uninstall leaves BIND closed. An option that `bindholed` cannot edit, for example because of
+an `include` that it cannot read, stays as it is, with a warning in its log.
 
 ## TLS
 

@@ -16,7 +16,7 @@ import (
 // closedValues stand in where named.conf leaves an option to BIND, so that
 // strangers cannot copy whole zones or learn what runs here. version also
 // empties authors.bind, and server-id needs none, as BIND answers nothing for it
-// unless told to.
+// unless told to. allow-recursion depends on other options, see optionEdit.closedValue.
 var closedValues = map[string]any{
 	"allow-transfer": []string{"none"},
 	"version":        "none",
@@ -40,8 +40,9 @@ type defaultPlan struct {
 }
 
 // ApplyDefaults closes what named.conf leaves to BIND. With BIND's defaults
-// wanted, it removes what earlier starts closed. It never changes a value that
-// was set otherwise. changes has what was written, also if an error follows.
+// wanted, it removes what earlier starts closed, except for a limit on recursion.
+// It never changes a value that was set otherwise. changes has what was written,
+// also if an error follows.
 func (c *NamedConf) ApplyDefaults(ctx context.Context) (changes, skipped []string, err error) {
 	unlock, err := c.StateDir.lock(ctx)
 	if err != nil {
@@ -64,7 +65,7 @@ func (c *NamedConf) ApplyDefaults(ctx context.Context) (changes, skipped []strin
 	if err != nil {
 		return nil, nil, err
 	}
-	changes, err = c.writeOptions(ctx, root, plan.values, nil)
+	changes, err = c.writeOptions(ctx, root, plan.values)
 	if err != nil {
 		return nil, plan.skipped, err
 	}
@@ -123,6 +124,9 @@ func (p *defaultPlan) closeUnset(have *Options) error {
 		}
 		p.values[name] = raw
 		p.record = append(p.record, name)
+	}
+	if _, editable := have.Values[allowRecursion]; !editable && have.openBy == "allow-query" {
+		p.skipped = append(p.skipped, allowRecursion)
 	}
 	return nil
 }

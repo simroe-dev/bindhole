@@ -18,7 +18,9 @@ import (
 	"testing"
 	"time"
 
+	"bindhole/engine/internal/auth"
 	"bindhole/engine/internal/config"
+	"bindhole/engine/internal/worker"
 )
 
 func writeConfig(t *testing.T, listen string) string {
@@ -264,6 +266,51 @@ func TestWorkerChangesBind(t *testing.T) {
 	res.Body.Close()
 	if res.Header.Get("Content-Security-Policy") == "" {
 		t.Error("the web UI does not answer at /")
+	}
+}
+
+// Whoever takes over the web UI's process still needs a login for everything else, and gets
+// nothing to log in with.
+func TestWorkerTrustsNoRequest(t *testing.T) {
+	at, path := testSockets(t), writeConfig(t, freeAddress(t))
+	hash := auth.NewHash("correct horse")
+	if err := config.SavePasswordHash(path, hash); err != nil {
+		t.Fatal(err)
+	}
+	startWorker(t, path, at)
+	token := readToken(t, path)
+	transport := worker.NewClient(at.front).Transport()
+	for _, tc := range []struct {
+		method, path, body string
+		status             int
+	}{
+		{"GET", "/settings", "", 200},
+		{"GET", "/api/zones", "", 401},
+		{"POST", "/api/bind/reload", "", 401},
+		{"PUT", "/api/auth/password", `{"password":"battery staple"}`, 401},
+		{"PUT", "/password", `{"hash":"` + hash.String() + `"}`, 404},
+	} {
+		req, err := http.NewRequest(tc.method, "http://worker"+tc.path, strings.NewReader(tc.body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Content-Type", "application/json")
+		res, err := transport.RoundTrip(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		answer, err := io.ReadAll(res.Body)
+		if err := errors.Join(err, res.Body.Close()); err != nil {
+			t.Fatal(err)
+		}
+		if res.StatusCode != tc.status {
+			t.Errorf("%s %s: got %d, want %d", tc.method, tc.path, res.StatusCode, tc.status)
+		}
+		for _, secret := range []string{token, "argon2id"} {
+			if strings.Contains(string(answer), secret) {
+				t.Errorf("%s %s answers with a secret", tc.method, tc.path)
+			}
+		}
 	}
 }
 

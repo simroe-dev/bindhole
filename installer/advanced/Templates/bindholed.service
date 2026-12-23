@@ -1,8 +1,8 @@
 # Each new version of bindhole replaces this file. To change the service:
 # systemctl edit bindholed
 #
-# It serves the web UI and the logins, without any rights of root. What changes BIND is in
-# bindholed-worker.service.
+# It serves the web UI, without any rights of root, and passes everything else on to
+# bindholed-worker.service, which checks the logins and changes BIND.
 
 [Unit]
 Description=bindhole, web interface for BIND

@@ -41,7 +41,8 @@ With bindhole you can:
   `allow-transfer`, `recursion` and `rate-limit`. bindhole keeps its zone statements in an include file of
   their own. Every change has to pass `named-checkconf`.
 - Keep zone transfers, and BIND's version and host name, [closed by
-  default](docs/features.md#closed-by-default).
+  default](docs/features.md#closed-by-default), and keep strangers from [using the server to
+  look up other names](docs/features.md#recursion).
 - Use [TLS](docs/features.md#tls), with a self-signed certificate at first, which an ACME
   client can replace.
 - See the status of BIND, reload it or reconfigure it through `rndc`, and restart it through
@@ -98,7 +99,8 @@ The installer asks before it changes anything, also when piped, and then it
 - [closes](docs/features.md#closed-by-default) zone transfers, and BIND telling its version
   and host name, where `named.conf` does not set them,
 - starts the `bindholed` service, which serves the web UI as the new user `bindhole-web`, and
-  `bindholed-worker`, which changes BIND as root, now and after every reboot,
+  `bindholed-worker`, which checks the logins and changes BIND as root, now and after every
+  reboot,
 - asks for a password for the web UI.
 
 The web UI is then at `http://<address of the server>:8080`. Any machine that can reach the
@@ -112,7 +114,8 @@ The installer does not touch your firewall. If firewalld is running, as on many 
 openSUSE servers, it prints the commands that open the ports for DNS and the web UI. On
 Fedora, BIND also starts out answering queries only from the server itself. To change that,
 go to Settings in the web UI and set "Take queries on these IPv4 addresses" and "Answer
-queries from" to `any`.
+queries from" to `any`. BIND goes on looking up names of other zones, but only for the
+[networks of the server](docs/features.md#recursion). If nobody needs that, turn it off there.
 
 In a script, `--yes` asks no questions, not even for a password, and
 `bindhole password < file` sets it afterwards.
@@ -146,7 +149,9 @@ configuration, the password, the zones and the ports stay. Nothing updates by it
 A server with bindhole 1.1.0 or older has no `update` command yet: run the one-line command
 of [Installation](#installation) once. An update from 1.0.0 also closes zone transfers, so
 [allow your secondary name servers](docs/features.md#closed-by-default) afterwards. An
-installation on port 8087 keeps it until you change `listen`.
+update from 1.2.3 or older limits [recursion](docs/features.md#recursion) to the networks of
+the server, if it was open to everyone. An installation on port 8087 keeps it until you
+change `listen`.
 
 An update trusts GitHub. The checksum finds damaged downloads, not a changed release, and
 whoever can publish a release of this repository can run code as root on the servers that
@@ -228,10 +233,12 @@ the last 24 hours. The list of zones and each zone's page then show their counts
 
 ## Security notes
 
-`bindholed` serves the web UI and the logins as the user `bindhole-web`, without rights of
-root. What changes BIND is done by `bindholed-worker`, which runs as root, listens only on
-sockets of the server, and does what `bindholed` asks of it. So someone who takes over
-`bindholed` can do what an admin of the web UI can, but no more.
+`bindholed` serves the web UI as the user `bindhole-web`, without rights of root.
+`bindholed-worker` runs as root and listens only on sockets of the server. It checks every
+login, session and token, and changes BIND. So someone who takes over `bindholed` gets
+nothing from the worker without a login. But whoever logs in after that does so through
+`bindholed`, which could then keep and use the password, and it also has the key of the TLS
+certificate.
 
 `bindholed` listens on `0.0.0.0:8080` by default. Firewall the port, or set
 `listen = "127.0.0.1:8080"` in `/etc/bindhole/bindhole.conf` and restart `bindholed`. The
@@ -242,7 +249,8 @@ Members of the group `bindhole` see the state of BIND and the list of zones with
 password. After five wrong passwords, a client gets only one attempt every ten seconds.
 
 bindhole keeps zone transfers, and BIND's version and host name, [closed by
-default](docs/features.md#closed-by-default). `insecure_defaults = true` turns that off.
+default](docs/features.md#closed-by-default), and [recursion](docs/features.md#recursion)
+closed to strangers. `insecure_defaults = true` turns that off.
 
 Browsers can only log in under the server's IP address, its host name, or a local name like
 `ns1.local`. This keeps other websites from guessing the password through your browser. To

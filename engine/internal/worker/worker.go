@@ -1,6 +1,6 @@
-// Package worker connects the two processes of bindholed. The front serves the web UI and
-// the logins as a user without rights. The worker is root, changes BIND, and answers only
-// the front, over a unix socket.
+// Package worker connects the two processes of bindholed. The front serves the web UI as a
+// user without rights, and passes the requests of the API on. The worker is root, checks who
+// may do what, and changes BIND. It answers only the front, over a unix socket.
 package worker
 
 import (
@@ -19,25 +19,19 @@ import (
 	"strings"
 	"sync"
 	"time"
-
-	"bindhole/engine/internal/auth"
-	"bindhole/engine/internal/config"
 )
 
 const (
 	// timeout keeps a stuck worker from holding up the front for ever.
 	timeout = 30 * time.Second
-	// maxAnswer and maxRequest keep a broken peer from using up the memory, and the
-	// config file from growing. A password hash is about 100 bytes.
-	maxAnswer  = 1 << 20
-	maxRequest = 4096
+	// maxAnswer keeps a broken worker from using up the memory.
+	maxAnswer = 1 << 20
 )
 
-// Settings are what the front needs from files that only root can read.
+// Settings are all that the front gets to know of bindhole.conf, which only root can read.
 type Settings struct {
-	Config config.Config // bindhole.conf
-	Hosts  []string      // the server's names, which logins may use
-	Token  string        // the API token of the CLI
+	Listen    string `json:"listen"`     // where the web UI is, as host:port
+	TLSListen string `json:"tls_listen"` // where it is with TLS, or empty without
 }
 
 type certificatePEM struct {
@@ -45,37 +39,24 @@ type certificatePEM struct {
 	Key  string `json:"key"`
 }
 
-type passwordChange struct {
-	Hash auth.Hash `json:"hash"`
-}
-
 // Server is what the worker answers with.
 type Server struct {
-	Certificate  func() (*tls.Certificate, error) // nil without TLS
-	SavePassword func(auth.Hash) error
-	API          http.Handler // gets everything under /api/
-
-	// A password change goes into settings, or a front that starts again would
-	// take the old password.
-	mu       sync.Mutex
-	Settings Settings
+	Settings    Settings
+	Certificate func() (*tls.Certificate, error) // nil without TLS
+	// API gets everything under /api/, and has to check who may do what: the front lets
+	// everyone through.
+	API http.Handler
 }
 
 // Handler returns what the worker answers the front with.
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /settings", s.settings)
+	mux.HandleFunc("GET /settings", func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, s.Settings)
+	})
 	mux.HandleFunc("GET /certificate", s.certificate)
-	mux.HandleFunc("PUT /password", s.password)
 	mux.Handle("/api/", s.API)
 	return mux
-}
-
-func (s *Server) settings(w http.ResponseWriter, _ *http.Request) {
-	s.mu.Lock()
-	settings := s.Settings
-	s.mu.Unlock()
-	writeJSON(w, settings)
 }
 
 func (s *Server) certificate(w http.ResponseWriter, r *http.Request) {
@@ -94,24 +75,6 @@ func (s *Server) certificate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, body)
-}
-
-func (s *Server) password(w http.ResponseWriter, r *http.Request) {
-	var body passwordChange
-	err := json.NewDecoder(io.LimitReader(r.Body, maxRequest)).Decode(&body)
-	// No hash would switch off the web login.
-	if err != nil || !body.Hash.IsSet() {
-		http.Error(w, "there is no password hash in the request", http.StatusBadRequest)
-		return
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if err := s.SavePassword(body.Hash); err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-	s.Settings.Config.Auth.PasswordHash = body.Hash
-	w.WriteHeader(http.StatusNoContent)
 }
 
 func writeJSON(w http.ResponseWriter, body any) {
@@ -157,17 +120,8 @@ func (c *Client) Transport() http.RoundTripper { return c.transport }
 // Settings asks the worker for them.
 func (c *Client) Settings(ctx context.Context) (Settings, error) {
 	var settings Settings
-	err := c.call(ctx, http.MethodGet, "/settings", nil, &settings)
+	err := c.get(ctx, "/settings", &settings)
 	return settings, err
-}
-
-// SavePassword has the worker put hash into the config file.
-func (c *Client) SavePassword(hash auth.Hash) error {
-	body, err := json.Marshal(passwordChange{hash})
-	if err != nil {
-		return err
-	}
-	return c.call(context.Background(), http.MethodPut, "/password", body, nil)
 }
 
 // Certificate is the GetCertificate of a tls.Config. It asks the worker each time, so that
@@ -178,7 +132,7 @@ func (c *Client) Certificate(hello *tls.ClientHelloInfo) (*tls.Certificate, erro
 		ctx = hello.Context()
 	}
 	var now certificatePEM
-	err := c.call(ctx, http.MethodGet, "/certificate", nil, &now)
+	err := c.get(ctx, "/certificate", &now)
 
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -197,12 +151,11 @@ func (c *Client) Certificate(hello *tls.ClientHelloInfo) (*tls.Certificate, erro
 	return c.cert, nil
 }
 
-// call sends a request to the worker, and reads its JSON answer into result, unless that is
-// nil. The error has what the worker says.
-func (c *Client) call(ctx context.Context, method, path string, body []byte, result any) error {
+// get reads the JSON answer of the worker into result. The error has what the worker says.
+func (c *Client) get(ctx context.Context, path string, result any) error {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, method, "http://worker"+path, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://worker"+path, nil)
 	if err != nil {
 		return err
 	}
@@ -216,9 +169,6 @@ func (c *Client) call(ctx context.Context, method, path string, body []byte, res
 		text, err := io.ReadAll(answer)
 		reason := strings.TrimSpace(string(text))
 		return errors.Join(fmt.Errorf("the worker answers %s: %s", res.Status, reason), err)
-	}
-	if result == nil {
-		return nil
 	}
 	if err := json.NewDecoder(answer).Decode(result); err != nil {
 		return fmt.Errorf("read the answer of the worker: %w", err)

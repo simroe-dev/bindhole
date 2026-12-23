@@ -17,13 +17,13 @@ func TestOptions(t *testing.T) {
 		return fmt.Sprintf(`{"file":%q,"options":{%s},"read_only":{%s},"warnings":[%s],`+
 			`"closed_by_default":["allow-transfer","hostname","version"]}`+"\n", conf, options, readOnly, warnings)
 	}
-	const nothing = `"allow-query":null,"allow-transfer":null,"hostname":null,"listen-on":null,"listen-on-v6":null,"querylog":null,"rate-limit":null,"recursion":false,"server-id":null,"version":null`
+	const nothing = `"allow-query":null,"allow-recursion":null,"allow-transfer":null,"hostname":null,"listen-on":null,"listen-on-v6":null,"querylog":null,"rate-limit":null,"recursion":false,"server-id":null,"version":null`
 	if res := c.expect(200, "", "GET", "/api/config/named", ""); res.body != answer(nothing, "", "") {
 		t.Errorf("got %s", res.body)
 	}
 
 	// What the request leaves out stays the same.
-	const some = `"allow-query":["192.0.2.0/24","!198.51.100.1"],"allow-transfer":null,"hostname":null,` +
+	const some = `"allow-query":["192.0.2.0/24","!198.51.100.1"],"allow-recursion":null,"allow-transfer":null,"hostname":null,` +
 		`"listen-on":{"port":5353,"addresses":["192.0.2.1"]},"listen-on-v6":null,"querylog":null,"rate-limit":null,"recursion":false,"server-id":null,"version":"warn me"`
 	res := c.expect(200, "", "PUT", "/api/config/named", `{"options": {"allow-query": ["192.0.2.0/24", "!198.51.100.1"],
 		"listen-on": {"port": 5353, "addresses": ["192.0.2.1"]}, "version": "warn me"}}`)

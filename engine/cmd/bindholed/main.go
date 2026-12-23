@@ -1,6 +1,6 @@
 // Command bindholed manages the local BIND server via a REST API and web UI. It runs as two
-// processes: one serves them as a user without rights, and a worker, which is root, changes
-// BIND for it.
+// processes: one has the web ports, as a user without rights, and a worker, which is root,
+// checks the logins and changes BIND.
 package main
 
 import (
@@ -50,7 +50,7 @@ func main() {
 	pin := flag.Bool("tls-pin", false, "print the pin of the TLS certificate for curl, and exit")
 	asked := flag.String("ask", "", "print what bindholed answers on its socket for `path`, and exit")
 	asWorker := flag.Bool("worker", false,
-		"change BIND for the web UI, as bindholed-worker.service does as root")
+		"check logins and change BIND for the web UI, as bindholed-worker.service does as root")
 	flag.Parse()
 	if flag.NArg() > 0 {
 		fmt.Fprintf(os.Stderr, "bindholed: unexpected argument %q\n", flag.Arg(0))

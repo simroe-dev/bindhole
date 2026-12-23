@@ -304,7 +304,7 @@ describe() {
         echo "  This installs bindhole ${version} on ${system}:"
         echo
         echo "    - the service bindholed, which has the web UI, as the user ${WEB_USER}"
-        echo "    - the service bindholed-worker, which changes BIND for it, as root"
+        echo "    - the service bindholed-worker, which checks logins and changes BIND, as root"
         echo "    - the command bindhole"
         echo "    - a line in ${include_in} that includes your zones"
     fi
@@ -312,8 +312,10 @@ describe() {
     echo
     echo "  It stops zone transfers, and BIND telling its version and host name, where"
     echo "  named.conf does not set them. Secondary name servers then cannot copy your"
-    echo "  zones until you allow them. To keep BIND's defaults instead, set"
-    echo "  insecure_defaults = true in the [bind] table of ${config}."
+    echo "  zones until you allow them. Where BIND would look up names of other zones"
+    echo "  for everyone, it then only does so for the networks of this server. To keep"
+    echo "  BIND's defaults instead, set insecure_defaults = true in the [bind] table of"
+    echo "  ${config}."
     if [[ "${#missing[@]}" -gt 0 ]]; then
         echo
         echo "  It also installs these packages of the system: ${missing[*]}"
