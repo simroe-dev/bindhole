@@ -252,8 +252,9 @@ TABLE
 # The token only works from the server itself, which is more than 127.0.0.1.
 @test "bindhole works when listen is an address of the server" {
     local config=/etc/bindhole/bindhole.conf address
-    address="$(ip -4 -o address show scope global |
-        awk '{ sub(/\/.*/, "", $4); print $4; exit }')"
+    # Not with awk, which not every image has.
+    read -r _ _ _ address _ < <(ip -4 -oneline address show scope global)
+    address="${address%/*}"
     [[ -n "${address}" ]]
     save "${config}"
     sed -i "s|^listen = .*|listen = \"${address}:8080\"|" "${config}"
