@@ -2,7 +2,7 @@
 # Installs bindhole from a release on GitHub, or updates it, without a copy of
 # the repository:
 #   r=https://github.com/simroe-dev/bindhole/releases
-#   curl -fsSL "$r/latest/download/online-install.sh" | sudo bash
+#   curl -fsSL "$r/latest/download/online-install.sh" | bash
 # `bindhole update` runs the installed copy of this script.
 # It only fetches a release. The release's own install.sh installs it.
 set -euo pipefail
@@ -30,16 +30,25 @@ die() {
     exit 1
 }
 
+# as_root COMMAND...: with sudo for a user who is not root.
+as_root() {
+    if [[ "${EUID}" -eq 0 ]]; then
+        "$@"
+    else
+        sudo "$@"
+    fi
+}
+
 usage() {
     cat <<'TEXT'
 Usage: bash online-install.sh [OPTIONS], or bindhole update [OPTIONS]
 
-Installs bindhole from a release on GitHub, or updates it. Only --check works
-without root.
+Installs bindhole from a release on GitHub, or updates it. A user who is not
+root is asked for sudo. --check needs no root.
 
   --check         only show the installed and the newest version
   --version V     install release V, such as v1.2.1, also an older one
-  --yes           do not ask any questions, not even for a password
+  --yes           do not ask any questions, not even for a web UI password
   --tls           use TLS for the web UI
   --system-ports  port 80 in place of 8080, and with TLS 443 in place of 8443
 TEXT
@@ -76,12 +85,16 @@ parse_arguments() {
 # What installing needs, and --check does not.
 require_system() {
     local command
-    [[ "${EUID}" -eq 0 ]] || die "Run this as root, for example with sudo."
     [[ "$(uname -m)" == x86_64 ]] ||
         die "The releases are for x86_64 only. Build bindhole from source instead."
     for command in tar gzip sha256sum; do
         command -v "${command}" >/dev/null || die "${command} is missing. Install it first."
     done
+    [[ "${EUID}" -ne 0 ]] || return 0
+    command -v sudo >/dev/null || die "Run this as root: sudo is not installed."
+    info "Installing needs root, so sudo may ask for your password."
+    # Asks for the password now, not after the download.
+    sudo true || die "Run this as root, or as a user who may use sudo."
 }
 
 # is_version TEXT: whether it names a release. Only such a text goes into a URL.
@@ -167,7 +180,8 @@ run_installer() {
     if { true </dev/tty; } 2>/dev/null; then
         input="/dev/tty"
     fi
-    bash "${work}/bindhole/installer/install.sh" "${options[@]}" <"${input}"
+    as_root bash "${work}/bindhole/installer/install.sh" "${options[@]}" \
+        <"${input}"
 }
 
 explain_failure() {

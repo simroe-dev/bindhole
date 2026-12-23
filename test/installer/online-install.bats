@@ -9,6 +9,8 @@ source "${BATS_TEST_DIRNAME}/helpers.bash"
 # In /tmp, as AppArmor on some hosts keeps curl from reading files elsewhere.
 releases="/tmp/releases"
 tarball="bindhole-linux-amd64.tar.gz"
+# For the user someone: AppArmor here lets curl read only its user's files.
+someone_releases="/tmp/releases-of-someone"
 
 # make_release VERSION BINARY: a release, as `make dist` makes them.
 make_release() {
@@ -21,6 +23,12 @@ latest() {
     mkdir -p "${releases}/latest/download"
     cp "${releases}/download/$1/"{VERSION,online-install.sh} \
         "${releases}/latest/download/"
+}
+
+copy_releases_for_someone() {
+    rm -rf "${someone_releases:?}"
+    cp -R "${releases}" "${someone_releases}"
+    chown -R someone "${someone_releases}"
 }
 
 setup_file() {
@@ -41,7 +49,7 @@ setup() { forget_starts; }
 
 teardown_file() { forget_starts; } # uninstall.bats goes on with bindholed
 
-# one_line [OPTION]...: runs online-install.sh as `curl ... | sudo bash` does.
+# one_line [OPTION]...: runs online-install.sh as root's `curl ... | bash` does.
 one_line() {
     curl -fsSL "file://${releases}/latest/download/online-install.sh" |
         BINDHOLE_RELEASES="file://${releases}" bash -s -- "$@"
@@ -97,15 +105,58 @@ newer() {
     [[ "$(login "correct horse")" == 200 ]]
 }
 
+@test "Without sudo rights, it stops before it downloads" {
+    copy_releases_for_someone
+    # someone may not run this with sudo, and setsid leaves sudo no terminal.
+    check 1 sudo -u someone setsid -w bash -c '
+        curl -fsSL "$1/latest/download/online-install.sh" |
+            BINDHOLE_RELEASES="$1" bash -s -- --yes' \
+        _ "file://${someone_releases}"
+    has "Run this as root, or as a user who may use sudo."
+    has_no "Downloading"
+}
+
+@test "Without sudo, a user who is not root is told to run it as root" {
+    local sudo_path
+    sudo_path="$(command -v sudo)"
+    copy_releases_for_someone
+    mv "${sudo_path}" "${sudo_path}.hidden"
+    # Not check, so that sudo comes back even when this fails. chroot changes
+    # the user, as Fedora's image has no su or runuser.
+    run chroot --userspec=someone / bash -c '
+        curl -fsSL "$1/latest/download/online-install.sh" |
+            BINDHOLE_RELEASES="$1" bash' _ "file://${someone_releases}"
+    mv "${sudo_path}.hidden" "${sudo_path}"
+    [[ "${status}" -eq 1 ]]
+    has "Run this as root: sudo is not installed."
+    has_no "command not found" "Downloading"
+}
+
+@test "A user who is not root is asked for the sudo password first" {
+    local url="file://${someone_releases}"
+    bash /usr/lib/bindhole/uninstall.sh --purge --yes
+    # openSUSE's sudo asks for the password of root.
+    printf '%s:let me in\n' someone root | chpasswd
+    echo "someone ALL=(root) ALL" >/etc/sudoers.d/installer
+    chmod 440 /etc/sudoers.d/installer
+    copy_releases_for_someone
+    check 0 on_terminal "sudo -u someone bash -c '
+        curl -fsSL $url/latest/download/online-install.sh |
+            BINDHOLE_RELEASES=$url bash'" \
+        "assword" "let me in" "Go on?" "y" \
+        "New password" "correct horse" "The same again" "correct horse"
+    rm /etc/sudoers.d/installer
+    [[ "${output%%assword*}" != *"Downloading"* ]]
+    has "Installed bindhole v0.0.0-test"
+    [[ "$(login "correct horse")" == 200 ]]
+}
+
 @test "bindhole update installs a newer release, and keeps the rest" {
-    local before copy="/tmp/releases-of-someone"
+    local before
     create_zone example.com
     latest v9.9.9-test
-    # A copy of their own: here, AppArmor lets curl read only the files of its user.
-    rm -rf "${copy:?}"
-    cp -R "${releases}" "${copy}"
-    chown -R someone "${copy}"
-    check 0 sudo -u someone env "BINDHOLE_RELEASES=file://${copy}" \
+    copy_releases_for_someone
+    check 0 sudo -u someone env "BINDHOLE_RELEASES=file://${someone_releases}" \
         /usr/local/bin/bindhole update --check
     has "bindhole v0.0.0-test is installed. The newest release is v9.9.9-test." \
         "bindhole update"

@@ -63,7 +63,7 @@ it safely edits zone files and `named.conf`, validates and applies changes via
 - The TLS certificate and key are in `/etc/bindhole/tls/`, where ACME clients may own them:
   `bindholed` creates a pair only if neither file exists and never writes over one. With
   `tls = true` it never falls back to plain HTTP.
-- `installer/online-install.sh` is piped into `bash` as root: its code stays in functions that only the last lines run, so that a cut-off download does nothing, and only a version that looks like one goes into a URL. `BINDHOLE_RELEASES` is for the tests.
+- `installer/online-install.sh` is piped into `bash` and installs as root, with `sudo` for a user who is not root: its code stays in functions that only the last lines run, so that a cut-off download does nothing, and only a version that looks like one goes into a URL. `BINDHOLE_RELEASES` is for the tests.
 - All users of a system can see the arguments of its processes. In the scripts, the API token and passwords go through pipes only.
 - Login is rate-limited and only answers known host names (against DNS rebinding); browser sessions use a cookie + `X-CSRF-Token` header; CLI/automation uses the bearer token.
 - Zone files containing `$GENERATE`/`$INCLUDE` or other unsupported syntax must be rejected for editing with a clear error, never guessed at.

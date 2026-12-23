@@ -69,10 +69,10 @@ and has zones of its own.
 Install bindhole with one command on the server. It needs no copy of the source:
 
 ```bash
-curl -fsSL https://github.com/simroe-dev/bindhole/releases/latest/download/online-install.sh | sudo bash
+curl -fsSL https://github.com/simroe-dev/bindhole/releases/latest/download/online-install.sh | bash
 ```
 
-Options go after `sudo bash -s --`: `--tls`, `--system-ports`, `--yes` and `--version v1.2.1`.
+Options go after `bash -s --`: `--tls`, `--system-ports`, `--yes` and `--version v1.2.1`.
 To read the script before you run it:
 
 ```bash
@@ -80,12 +80,12 @@ curl -fsSLO https://github.com/simroe-dev/bindhole/releases/latest/download/onli
 ```
 
 ```bash
-sudo bash online-install.sh
+bash online-install.sh
 ```
 
 `online-install.sh` downloads the newest release, checks it against its checksum and runs the
-release's installer. The binaries are for x86-64 only. For other processors,
-[build bindhole from source](docs/development.md#building-from-source).
+release's installer, with `sudo` if you are not root. The binaries are for x86-64 only. For
+other processors, [build bindhole from source](docs/development.md#building-from-source).
 
 The installer asks before it changes anything, also when piped, and then it
 
