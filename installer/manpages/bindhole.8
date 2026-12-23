@@ -23,6 +23,16 @@ The query log is in the journal of
 .SH COMMANDS
 Most of these need the rights of root. If another user starts them, they use
 .BR sudo (8).
+The members of the group
+.B bindhole
+can run
+.B status
+and
+.B zones list
+without those rights, and learn no more than these two show. To add a user:
+.B usermod \-aG bindhole
+.IR name .
+It counts from the next login of that user.
 .TP
 .B status
 Show whether bindholed and BIND work. The exit status is 1 if one of them does not, or if
@@ -215,6 +225,14 @@ For TLS: the certificate with its chain,
 .IR fullchain.pem ,
 and its key,
 .IR privkey.pem .
+.TP
+.I /run/bindhole/bindhole.sock
+Through this socket, the members of the group
+.B bindhole
+run
+.B status
+and
+.BR "zones list" .
 .TP
 .I /var/lib/bindhole/backups/
 Every file of BIND that bindhole has changed, as it was before the change. bindhole never

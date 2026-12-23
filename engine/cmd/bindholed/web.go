@@ -5,11 +5,14 @@ import (
 	"crypto/tls"
 	"errors"
 	"fmt"
+	"io"
+	"io/fs"
 	"log/slog"
 	"net"
 	"net/http"
 	"net/url"
 	"os"
+	"os/user"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -18,6 +21,76 @@ import (
 	"bindhole/engine/internal/config"
 	"bindhole/engine/internal/tlscert"
 )
+
+// Through this socket, the members of the group run bindhole status and
+// bindhole zones list without sudo. systemd makes its directory.
+const (
+	socketPath  = "/run/bindhole/bindhole.sock"
+	socketGroup = "bindhole"
+)
+
+// openSocket returns a server for the socket, or none, and then these two
+// commands need sudo.
+func openSocket(path, group string, handler http.Handler) []webServer {
+	listener, err := listenSocket(path, group)
+	if err != nil {
+		slog.Warn("there is no socket for bindhole status without sudo", "error", err)
+		return nil
+	}
+	return []webServer{newServer(handler, listener)}
+}
+
+// listenSocket listens at path for root and the members of group.
+func listenSocket(path, group string) (net.Listener, error) {
+	g, err := user.LookupGroup(group)
+	if err != nil {
+		return nil, err
+	}
+	gid, err := strconv.Atoi(g.Gid)
+	if err != nil {
+		return nil, fmt.Errorf("group %s: %w", group, err)
+	}
+	// A bindholed that was killed leaves its socket behind.
+	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, err
+	}
+	listener, err := net.Listen("unix", path)
+	if err != nil {
+		return nil, err
+	}
+	// Until then only root may connect, as the umask of the unit takes the
+	// right to write from others.
+	if err := errors.Join(os.Chown(path, -1, gid), os.Chmod(path, 0o660)); err != nil {
+		return nil, errors.Join(err, listener.Close())
+	}
+	return listener, nil
+}
+
+// ask prints what bindholed answers for path on socket, and then the HTTP status.
+// The bindhole command asks like this and not with curl, as AppArmor profiles can
+// keep curl from the socket.
+func ask(ctx context.Context, socket, path string, out io.Writer) error {
+	transport := &http.Transport{
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return new(net.Dialer).DialContext(ctx, "unix", socket)
+		},
+	}
+	client := http.Client{Transport: transport, Timeout: 200 * time.Second}
+	address := "http://localhost/api/" + path
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
+	if err != nil {
+		return err
+	}
+	response, err := client.Do(request)
+	if err != nil {
+		return err
+	}
+	_, err = io.Copy(out, response.Body)
+	if err == nil {
+		_, err = fmt.Fprintf(out, "\n%d", response.StatusCode)
+	}
+	return errors.Join(err, response.Body.Close())
+}
 
 // webServer is a server with the port that it listens on.
 type webServer struct {

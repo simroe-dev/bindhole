@@ -2,10 +2,11 @@
 # bindhole zones list
 
 list_zones() {
-    local answer width name records serial error
+    local answer width name records serial error url="."
     answer="$(api GET zones)" || return
     if jq -e '.zones == []' <<<"${answer}" >/dev/null; then
-        info "There are no zones yet. You can create one in the web UI: $(web_url)"
+        by_socket || url=": $(web_url)"
+        info "There are no zones yet. You can create one in the web UI${url}"
         return
     fi
     width="$(jq '[.zones[].name, "Zone" | length] | max' <<<"${answer}")"

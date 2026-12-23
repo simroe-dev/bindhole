@@ -53,6 +53,15 @@ With [TLS](features.md#tls), use `https://localhost:8443` instead. The certifica
 be for `localhost`, so let curl check the key of the server instead of its name, with
 `--insecure --pinnedpubkey "$(sudo bindholed --tls-pin)"`.
 
+Members of the group `bindhole` need no token for `GET /api/info` and `GET /api/zones`.
+`bindholed` answers these two, and nothing else, on `/run/bindhole/bindhole.sock`:
+
+```console
+$ bindholed --ask zones
+```
+
+It prints the answer, and then the HTTP status.
+
 With [`make dev-engine`](development.md), it is in the container:
 `podman exec bindholed-dev cat /tmp/bindhole-token`.
 

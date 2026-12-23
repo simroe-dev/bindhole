@@ -275,6 +275,29 @@ func TestTokenFromThisHost(t *testing.T) {
 	}
 }
 
+// The socket answers these two requests, and nothing else.
+func TestReader(t *testing.T) {
+	reader := NewReader(options(t))
+	for _, tc := range []struct {
+		method, path string
+		status       int
+	}{
+		{"GET", "/api/info", 200},
+		{"GET", "/api/zones", 200},
+		{"POST", "/api/zones", 405},
+		{"GET", "/api/zones/example.com", 404},
+		{"GET", "/api/config/named", 404},
+		{"POST", "/api/bind/reload", 404},
+		{"PUT", "/api/auth/password", 404},
+	} {
+		w := httptest.NewRecorder()
+		reader.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), tc.method, tc.path, nil))
+		if w.Code != tc.status {
+			t.Errorf("%s %s: got %d %s, want %d", tc.method, tc.path, w.Code, w.Body, tc.status)
+		}
+	}
+}
+
 func TestEmptyTokenMatchesNothing(t *testing.T) {
 	o := options(t)
 	o.Token = ""

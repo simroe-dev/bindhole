@@ -131,6 +131,17 @@ func New(o Options) http.Handler {
 	return newServer(o)
 }
 
+// NewReader answers what bindhole status and bindhole zones list ask, and
+// nothing else, without a login. It is for a socket whose permissions decide
+// who may ask.
+func NewReader(o Options) http.Handler {
+	s := newServer(o)
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/info", s.info)
+	mux.HandleFunc("GET /api/zones", s.listZones)
+	return mux
+}
+
 func newServer(o Options) *server {
 	s := &server{
 		version:        o.Version,

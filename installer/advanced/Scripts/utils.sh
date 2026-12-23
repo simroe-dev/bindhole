@@ -2,6 +2,8 @@
 # Shared by the bindhole command, the installer and the uninstaller.
 
 readonly BINDHOLED="/usr/local/bin/bindholed"
+# bindholed answers members of the group bindhole there, without sudo.
+readonly SOCKET="/run/bindhole/bindhole.sock"
 
 ok() { printf '  %s %s\n' "${TICK}" "$*"; }
 info() { printf '  %s %s\n' "${INFO}" "$*"; }
@@ -14,6 +16,16 @@ die() {
 # setting KEY, like bind.zone_dir: asks bindholed, so that it and the scripts never read
 # the config file differently.
 setting() { "${BINDHOLED}" --get "$1"; }
+
+# by_socket: whether this user asks bindholed through its socket. Only root can
+# read the token and the config file.
+by_socket() {
+    [[ "${EUID}" -ne 0 && " $(id -nG) " == *" bindhole "* ]] || return 1
+    # systemd removes the directory of the socket when bindholed stops. A
+    # directory without a socket is that of a bindholed which could not make
+    # one, and then there is still sudo.
+    [[ -S "${SOCKET}" || ! -d "${SOCKET%/*}" ]]
+}
 
 # api_url: where this machine reaches bindholed.
 api_url() {
@@ -54,19 +66,36 @@ url_at() {
     printf 'https://%s:%s\n' "${host}" "${port}"
 }
 
-# api METHOD PATH [JSON]: prints the answer, or why it failed to stderr.
+not_running() { fail "bindholed does not run. To see why: systemctl status bindholed"; }
+
+# ask_socket PATH: asks bindholed through its socket, and prints the answer and
+# the HTTP status.
+ask_socket() {
+    local answer
+    if [[ ! -S "${SOCKET}" ]]; then
+        not_running
+        return 1
+    fi
+    if ! answer="$("${BINDHOLED}" --ask "$1" 2>&1)"; then
+        fail "bindholed does not answer at ${SOCKET}: ${answer%%$'\n'*}"
+        return 1
+    fi
+    printf '%s' "${answer}"
+}
+
+# ask_port METHOD PATH [JSON]: the same at its port, with the token.
 #
 # The token and the JSON, which can hold a password, reach curl through pipes: all users see
 # the arguments of processes. --disable and --noproxy keep them off proxies.
-api() {
-    local method="$1" path="$2" json="${3:-}" url token_file answer status message pin
+ask_port() {
+    local method="$1" path="$2" json="${3:-}" url token_file answer pin
     local options=()
     url="$(api_url)" || return
     token_file="$(setting auth.token_file)" || return
     # While bindholed does not run, its port is free for all users, and one of them could
     # be waiting there for the token.
     if ! systemctl is-active --quiet bindholed; then
-        fail "bindholed does not run. To see why: systemctl status bindholed"
+        not_running
         return 1
     fi
     if [[ -n "${json}" ]]; then
@@ -83,6 +112,17 @@ api() {
         --write-out '\n%{http_code}' "${url}/api/${path}" 2>&1)"; then
         fail "bindholed does not answer at ${url}: ${answer%%$'\n'*}"
         return 1
+    fi
+    printf '%s' "${answer}"
+}
+
+# api METHOD PATH [JSON]: prints the answer, or why it failed to stderr.
+api() {
+    local answer status message
+    if by_socket; then
+        answer="$(ask_socket "$2")" || return
+    else
+        answer="$(ask_port "$@")" || return
     fi
     status="${answer##*$'\n'}"
     answer="${answer%$'\n'*}"

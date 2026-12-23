@@ -48,7 +48,7 @@ as_root() {
 
 case "$*" in
     status)
-        as_root "$@"
+        by_socket || as_root "$@"
         show_status
         ;;
     reload | reconfig | restart)
@@ -56,7 +56,7 @@ case "$*" in
         control_bind "$1"
         ;;
     zones | "zones list")
-        as_root "$@"
+        by_socket || as_root "$@"
         list_zones
         ;;
     password)

@@ -107,7 +107,7 @@ func TestFirstStartAndRestart(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		handler, err := newHandler(cfg, path, &bind.Traffic{})
+		handler, _, err := newHandler(cfg, path, &bind.Traffic{})
 		if err != nil {
 			t.Fatal(err)
 		}

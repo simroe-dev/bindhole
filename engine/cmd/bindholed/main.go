@@ -28,6 +28,7 @@ import (
 // version is a var, as the build sets it with -ldflags "-X main.version=...".
 var version = "dev"
 
+// Exemption: over 60 lines because the flags and what they do are one flat list.
 func main() {
 	var job job
 	configPath := flag.String("config", config.DefaultPath, "path of the config `file`")
@@ -48,6 +49,7 @@ func main() {
 	flag.BoolVar(&web.systemPorts, "system-ports", false,
 		"move the web UI to port 80, and 443 with TLS, in the config file, and exit")
 	pin := flag.Bool("tls-pin", false, "print the pin of the TLS certificate for curl, and exit")
+	asked := flag.String("ask", "", "print what bindholed answers on its socket for `path`, and exit")
 	flag.Parse()
 	if flag.NArg() > 0 {
 		fmt.Fprintf(os.Stderr, "bindholed: unexpected argument %q\n", flag.Arg(0))
@@ -61,6 +63,14 @@ func main() {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	// Not a job, as it needs no config file, which only root can read.
+	if *asked != "" {
+		if err := ask(ctx, socketPath, *asked, os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, "bindholed:", err)
+			os.Exit(1)
+		}
+		return
+	}
 	switch {
 	case *remove:
 		job = removeInclude
@@ -99,7 +109,7 @@ func run(ctx context.Context, configPath string) error {
 		slog.Warn("no web password is set, so only the API token works")
 	}
 	traffic := &bind.Traffic{}
-	handler, err := newHandler(cfg, configPath, traffic)
+	handler, reader, err := newHandler(cfg, configPath, traffic)
 	if err != nil {
 		return err
 	}
@@ -107,6 +117,7 @@ func run(ctx context.Context, configPath string) error {
 	if err != nil {
 		return err
 	}
+	servers = append(servers, openSocket(socketPath, socketGroup, reader)...)
 	applyDefaults(ctx, cfg) // before the API can change named.conf
 	if err := notifyReady(); err != nil {
 		for _, s := range servers {
@@ -195,15 +206,16 @@ func readStatistics(conf *bind.NamedConf) func(context.Context) (bind.Statistics
 	}
 }
 
-func newHandler(cfg config.Config, configPath string, traffic *bind.Traffic) (http.Handler, error) {
+// newHandler returns what the web ports serve, and what the socket serves.
+func newHandler(
+	cfg config.Config, configPath string, traffic *bind.Traffic,
+) (web, reader http.Handler, err error) {
 	token, err := auth.LoadToken(cfg.Auth.TokenFile)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	conf := namedConf(cfg)
-	mux := http.NewServeMux()
-	mux.Handle("/", webui.Handler())
-	mux.Handle("/api/", api.New(api.Options{
+	options := api.Options{
 		Version: version,
 		Named: named{
 			bind.Rndc{Path: cfg.Bind.Rndc, Key: cfg.Bind.RndcKey},
@@ -223,8 +235,11 @@ func newHandler(cfg config.Config, configPath string, traffic *bind.Traffic) (ht
 		StatisticsPort: cfg.Bind.StatisticsPort,
 		RemoteToken:    cfg.Auth.RemoteToken,
 		Dig:            bind.Dig{Path: cfg.Bind.Dig},
-	}))
-	return mux, nil
+	}
+	mux := http.NewServeMux()
+	mux.Handle("/", webui.Handler())
+	mux.Handle("/api/", api.New(options))
+	return mux, api.NewReader(options), nil
 }
 
 func namedConf(cfg config.Config) *bind.NamedConf {

@@ -20,7 +20,9 @@ in_bind() { rndc zonestatus "$1"; }
 nothing_left() {
     local found
     found="$(
-        grep -rl bindhole /etc --exclude=hosts --exclude-dir=sudoers.d
+        # group- and gshadow- are copies from before the group was removed.
+        grep -rl bindhole /etc --exclude=hosts --exclude-dir=sudoers.d \
+            --exclude=group- --exclude=gshadow-
         find /etc /usr /var -xdev -name "*bindhole*"
     )"
     printf 'This is left:\n%s\n' "${found}"

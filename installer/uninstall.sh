@@ -104,6 +104,8 @@ delete_state() {
         rmdir --ignore-fail-on-non-empty /etc/bindhole/tls
     fi
     rmdir --ignore-fail-on-non-empty "${state_dir}" /etc/bindhole
+    # It stays if it is the primary group of some user, and groupdel says so.
+    ! getent group bindhole >/dev/null || quietly groupdel bindhole || true
     ok "Deleted the backups and the configuration"
 }
 

@@ -31,6 +31,8 @@ For example:
 - input that runs commands, or writes files that bindhole should not write,
 - a way around the `named-checkzone` or `named-checkconf` validation,
 - secrets that other users of the server can read,
+- a way to get more through the socket of the group `bindhole` than the status and the list
+  of zones,
 - a way to make `online-install.sh` or `bindhole update` run something that is not a release of this
   repository.
 
@@ -44,6 +46,8 @@ These are not vulnerabilities:
   tunnel or a reverse proxy with TLS.
 - Anyone who has the API token can do everything that the web UI can. From another computer
   it only works with `auth.remote_token`, or through a reverse proxy on the server.
+- Members of the group `bindhole` see the state of BIND and the list of zones without a
+  password.
 - The one-line install and `bindhole update` run a release from GitHub as root. The checksum
   comes from the same release, so it finds damaged downloads, not a changed release. Releases
   cannot be changed once published, but whoever can publish one can run code on the servers

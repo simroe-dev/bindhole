@@ -2,9 +2,11 @@
 # bindhole status, bindhole version
 
 show_status() {
-    local answer code=0
+    local answer code=0 url=""
     answer="$(api GET info)" || return
-    ok "bindholed $(jq -r '.version' <<<"${answer}") runs. The web UI is at $(web_url)"
+    # The address comes from the config file, which only root can read.
+    by_socket || url=" The web UI is at $(web_url)"
+    ok "bindholed $(jq -r '.version' <<<"${answer}") runs.${url}"
     if jq -e '.named.reachable' <<<"${answer}" >/dev/null; then
         ok "$(jq -r '.named | "\(.version) runs" + if .boot_time
             then .boot_time | fromdateiso8601 | strflocaltime(" since %Y-%m-%d %H:%M")

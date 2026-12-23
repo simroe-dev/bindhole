@@ -52,7 +52,8 @@ With bindhole you can:
   just one.
 
 The web UI uses session cookies with CSRF protection. The command line (`bindhole status`,
-`bindhole zones list` and so on) talks to the REST API with a bearer token.
+`bindhole zones list` and so on) talks to the REST API with a bearer token. `status` and
+`zones list` also work through a local socket, without `sudo`.
 
 The installer adds BIND if it is missing, sets everything up, and upgrades bindhole later.
 It supports Debian 13+, Ubuntu 26.04+, Fedora, and openSUSE Leap 16.0+ and Tumbleweed.
@@ -167,6 +168,14 @@ The command calls `sudo` by itself when it needs to. (`sudo bindhole` does not w
 openSUSE, because `sudo` there does not look in `/usr/local/bin`.) See `man bindhole` for
 more.
 
+The members of the group `bindhole` can run `bindhole status` and `bindhole zones list`
+without `sudo`, and get no more than these two show. To add yourself, which counts from your
+next login:
+
+```bash
+sudo usermod -aG bindhole "$USER"
+```
+
 `journalctl -u bindholed` shows the daemon's messages.
 
 ## Web UI
@@ -223,7 +232,8 @@ the port, or set `listen = "127.0.0.1:8080"` in `/etc/bindhole/bindhole.conf` an
 `bindholed`. The hash of the web password and the CLI's bearer token are in `/etc/bindhole/`
 (mode 0600, owned by root). Anyone who has the token can do everything that the web UI can,
 so `bindholed` takes it only from the server itself, unless `auth.remote_token` is on.
-After five wrong passwords, a client gets only one attempt every ten seconds.
+Members of the group `bindhole` see the state of BIND and the list of zones without a
+password. After five wrong passwords, a client gets only one attempt every ten seconds.
 
 bindhole keeps zone transfers, and BIND's version and host name, [closed by
 default](docs/features.md#closed-by-default). `insecure_defaults = true` turns that off.

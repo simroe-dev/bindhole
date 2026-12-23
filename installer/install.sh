@@ -144,6 +144,8 @@ install_files() {
     install -m 644 "${here}/manpages/bindhole.8" /usr/local/share/man/man8/bindhole.8
     install -m 644 "${here}/advanced/bash-completion/bindhole.bash" /usr/local/share/bash-completion/completions/bindhole
     install -m 644 "${here}/advanced/Templates/bindholed.service" /etc/systemd/system/bindholed.service
+    # Its members may run bindhole status and zones list without sudo.
+    getent group bindhole >/dev/null || groupadd --system bindhole
     systemctl daemon-reload
     ok "Installed bindhole ${version}"
 }

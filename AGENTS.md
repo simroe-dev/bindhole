@@ -11,7 +11,7 @@ it safely edits zone files and `named.conf`, validates and applies changes via
 
 - `Makefile` — the container entry point; every target runs in an OCI image via `$(CONTAINER)` (default podman)
 - `Dockerfile` — multi-stage production build (web → engine with embedded dist → runtime image)
-- `engine/cmd/bindholed/` — daemon entry point, and one-time jobs for the installer (`--get`, `--add-include`, `--remove-include`)
+- `engine/cmd/bindholed/` — daemon entry point, one-time jobs for the installer (`--get`, `--add-include`, `--remove-include`), and `--ask` for the `bindhole` command
 - `engine/internal/config/` — TOML config loading + validation
 - `engine/internal/api/` — REST handlers, one file per area
 - `engine/internal/auth/` — argon2id password hash, sessions + CSRF, bearer API token
@@ -65,6 +65,7 @@ it safely edits zone files and `named.conf`, validates and applies changes via
   `tls = true` it never falls back to plain HTTP.
 - `installer/online-install.sh` is piped into `bash` and installs as root, with `sudo` for a user who is not root: its code stays in functions that only the last lines run, so that a cut-off download does nothing, and only a version that looks like one goes into a URL. `BINDHOLE_RELEASES` is for the tests.
 - All users of a system can see the arguments of its processes. In the scripts, the API token and passwords go through pipes only.
+- Members of the group `bindhole` run `bindhole status` and `zones list` without `sudo`, through `/run/bindhole/bindhole.sock` (`root:bindhole`, 0660). It answers only `GET /api/info` and `GET /api/zones`, without a login (`api.NewReader`): add nothing there that changes something, or that these users must not see. The command asks with `bindholed --ask`, not `curl`, as AppArmor profiles can keep `curl` from the socket.
 - Login is rate-limited and only answers known host names (against DNS rebinding); browser sessions use a cookie + `X-CSRF-Token` header; CLI/automation uses the bearer token, which only works from the server itself unless `auth.remote_token` is set.
 - Zone files containing `$GENERATE`/`$INCLUDE` or other unsupported syntax must be rejected for editing with a clear error, never guessed at.
 - The engine sends a strict `Content-Security-Policy`: the UI cannot use inline scripts or styles, `data:` URLs, or anything from another server. Never use `v-html`, as names and texts in zone files are untrusted.

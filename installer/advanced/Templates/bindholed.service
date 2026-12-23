@@ -16,6 +16,8 @@ RestartSec=5
 # than the 45s of Fedora.
 KillMode=mixed
 TimeoutStopSec=90
+# For the socket of the group bindhole, in /run/bindhole.
+RuntimeDirectory=bindhole
 # bindholed needs root for files in /etc and to restart BIND, but not for these:
 NoNewPrivileges=yes
 ProtectSystem=yes

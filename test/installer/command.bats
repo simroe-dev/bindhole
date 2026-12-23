@@ -153,6 +153,44 @@ setup_file() { reinstall; }
     [[ -e /tmp/sent ]]
 }
 
+@test "Members of the group bindhole run status and zones list without sudo" {
+    local socket=/run/bindhole/bindhole.sock
+    [[ "$(stat -c '%U:%G %a' "${socket}")" == "root:bindhole 660" ]]
+    # Without the rule of a test above, sudo cannot be what lets someone in.
+    rm -f /etc/sudoers.d/someone
+    check 1 sudo -u someone /usr/local/bin/bindholed --ask zones
+    has "permission denied"
+
+    usermod -aG bindhole someone
+    check 0 sudo -u someone /usr/local/bin/bindhole status
+    has "bindholed v0.0.0-test runs." "BIND 9." "1 zone with 3 records"
+    has_no "The web UI is at"
+    check 0 sudo -u someone /usr/local/bin/bindhole zones list
+    has "example.com"
+    check 1 sudo -u someone /usr/local/bin/bindhole reload
+    check 0 sudo -u someone /usr/local/bin/bindholed --ask config/named
+    has "404 page not found"
+}
+
+@test "Members are told why they get no answer through the socket" {
+    local socket=/run/bindhole/bindhole.sock
+    chmod 600 "${socket}"
+    check 1 sudo -u someone /usr/local/bin/bindhole status
+    has "bindholed does not answer at ${socket}:" "permission denied"
+
+    # bindholed runs but has no socket, so only sudo can help.
+    rm "${socket}"
+    check 1 sudo -u someone /usr/local/bin/bindhole status
+    has "sudo:"
+
+    systemctl stop bindholed
+    check 1 sudo -u someone /usr/local/bin/bindhole status
+    has "bindholed does not run."
+    systemctl start bindholed
+    systemctl reset-failed bindholed # or later tests restart it too often
+    gpasswd -d someone bindhole
+}
+
 @test "password takes a password from a pipe" {
     local password='quote " backslash \ dollar $HOME space  ümlaut'
     check 1 bash -c 'echo short | bindhole password'

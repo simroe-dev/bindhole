@@ -4,10 +4,12 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"io/fs"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/user"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -230,5 +232,51 @@ func TestPrintPin(t *testing.T) {
 	}
 	if pin, err := certs.Pin(); err != nil || out.String() != pin+"\n" {
 		t.Errorf("got %q, want %q, %v", out.String(), pin, err)
+	}
+}
+
+func TestSocket(t *testing.T) {
+	me, err := user.Current()
+	if err != nil {
+		t.Fatal(err)
+	}
+	group, err := user.LookupGroupId(me.Gid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "bindhole.sock")
+	first, err := listenSocket(path, group.Name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer first.Close()
+	// As after a crash, the socket of the first one is still there.
+	second, err := listenSocket(path, group.Name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer second.Close()
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if mode := info.Mode(); mode&fs.ModeSocket == 0 || mode.Perm() != 0o660 {
+		t.Errorf("the mode is %v", mode)
+	}
+	server := newServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, r.Method+" "+r.URL.Path, http.StatusTeapot)
+	}), second)
+	go func() { _ = server.serve() }() // It returns http.ErrServerClosed after Close.
+	defer server.Close()
+	var out strings.Builder
+	err = ask(t.Context(), path, "info", &out)
+	if err != nil || out.String() != "GET /api/info\n\n418" {
+		t.Errorf("ask printed %q, %v", out.String(), err)
+	}
+	if err := ask(t.Context(), path+".gone", "info", &out); err == nil {
+		t.Error("there is an answer without a socket")
+	}
+	if servers := openSocket(path, "no-such-group", http.NotFoundHandler()); servers != nil {
+		t.Error("there is a socket without its group")
 	}
 }
