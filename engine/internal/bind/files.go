@@ -2,6 +2,7 @@ package bind
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -93,6 +94,27 @@ func writeTemp(dir, text string) (path string, err error) {
 		return "", err
 	}
 	return tmp.Name(), nil
+}
+
+// writeState replaces a JSON file in the state directory as a whole.
+func writeState(path string, v any) error {
+	data, err := json.MarshalIndent(v, "", "  ")
+	if err != nil {
+		return err
+	}
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	tmp, err := writeTemp(dir, string(data)+"\n")
+	if err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		_ = os.Remove(tmp) // a leftover temporary file does no harm
+		return err
+	}
+	return SyncDir(dir)
 }
 
 // SyncDir makes a new name in a directory survive a power cut.

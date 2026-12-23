@@ -25,6 +25,7 @@ const config: NamedConfig = {
   },
   read_only: { "allow-transfer": "{ key secondary; }" },
   warnings: ["allow-query is also in a view."],
+  closed_by_default: [],
 };
 
 const port = (n: number) =>
@@ -77,7 +78,7 @@ test("only changed options are saved", async () => {
     version: null,
   };
   answers["PUT /config/named"] = { ...config, options };
-  await fill({ "Answer to a question for the version": "real" });
+  await fill({ "Answer to a question for the version": "unset" });
   await click("Save options");
   expect(changes).toEqual([
     {
@@ -233,4 +234,33 @@ test("the rate limit", async () => {
     { options: { "rate-limit": { responses_per_second: 20, log_only: true } } },
     { options: { "rate-limit": null } },
   ]);
+});
+
+test("what bindhole closes has no choice of BIND's default", async () => {
+  const { changes } = serve({
+    "GET /config/named": {
+      ...config,
+      options: { "allow-transfer": ["none"], version: "none", hostname: null },
+      read_only: {},
+      closed_by_default: ["allow-transfer", "version", "hostname"],
+    },
+    "PUT /config/named": config,
+  });
+  await open("/settings");
+  expect(text()).toContain("Default: nobody.");
+  const choices = (label: string) =>
+    [...field(label).querySelectorAll("option")].map((o) => o.value);
+  expect(choices("Answer to a question for the version")).toEqual([
+    "none",
+    "text",
+  ]);
+  // Unset in named.conf still answers as BIND does, so the form says so.
+  expect(choices("Answer to a question for the host name")).toEqual([
+    "unset",
+    "none",
+    "text",
+  ]);
+  await fill({ "Answer to id.server and NSID": "hostname" });
+  await click("Save options");
+  expect(changes[0]!.body).toEqual({ options: { "server-id": "hostname" } });
 });

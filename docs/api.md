@@ -168,20 +168,24 @@ they are in. An option that is not set is `null`:
   "options": {
     "allow-query": null,
     "allow-transfer": ["192.0.2.53", "!any"],
+    "hostname": "none",
     "listen-on": {"port": null, "addresses": ["any"]},
     "listen-on-v6": {"port": null, "addresses": ["any"]},
     "querylog": null,
     "rate-limit": {"responses_per_second": 10, "log_only": false},
     "recursion": false,
+    "server-id": null,
     "version": "none"
   },
   "read_only": {},
-  "warnings": []
+  "warnings": [],
+  "closed_by_default": ["allow-transfer", "hostname", "version"]
 }
 ```
 
 `PUT` changes the options in the request and leaves the others alone. A `null`
-removes an option:
+removes an option, except for those in `closed_by_default`, which it closes (here
+`version`):
 
 ```console
 $ curl -X PUT -H "Authorization: Bearer $token" -H "Content-Type: application/json" \
@@ -198,6 +202,8 @@ starts, so switch the log with [`PUT /api/querylog`](features.md#query-log).
 | `listen-on`, `listen-on-v6` | own addresses and port (`null`: 53) for queries           | all addresses                                 |
 | `allow-query`               | who may ask for records                                   | everyone                                      |
 | `allow-transfer`            | who may copy whole zones                                  | **everyone** in BIND 9.18, nobody in 9.20     |
+| `hostname`                  | answer to a query for the host name; `"none"` for no answer | the real host name                          |
+| `server-id`                 | answer to `id.server` and NSID; `"hostname"`, `"none"` or a text | no answer                              |
 | `recursion`                 | look up names of other zones for clients?                 | yes, for the networks of the server           |
 | `version`                   | answer to a query for the version; `"none"` for no answer | the real version                              |
 | `querylog`                  | log each query, see [Query log](features.md#query-log)               | off, unless `logging` has `category queries`  |
@@ -207,6 +213,9 @@ starts, so switch the log with [`PUT /api/querylog`](features.md#query-log).
   `localhost` and `localnets`, and names of `acl` statements. A `!` in front means
   "not". The first entry that fits a client decides.
 - Other entries, like keys, stay in the list, but bindhole cannot add new ones.
+- `closed_by_default` has the options that bindhole
+  [closes](features.md#closed-by-default) where they are not set. It is empty with
+  `insecure_defaults`.
 - What bindhole cannot edit is in `read_only`, for example several `listen-on`
   statements. `warnings` has what `named-checkconf` says about the configuration.
 

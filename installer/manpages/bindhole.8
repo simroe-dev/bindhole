@@ -110,6 +110,13 @@ The directory with the zone files that bindhole manages. Their names are like
 The port on this server where BIND serves statistics to bindholed, once they are turned on
 in the web interface. The default is one that SELinux lets BIND listen on.
 .TP
+.BR insecure_defaults " = \(dqfalse\(dq"
+At every start, bindholed closes what named.conf leaves to BIND: nobody gets copies
+of whole zones, and BIND does not tell its version or host name. It sets
+\fBallow\-transfer\fR, \fBversion\fR and \fBhostname\fR to none where they are not set;
+other values stay. With \(dqtrue\(dq, BIND's own defaults apply, and bindholed removes
+what it added. BIND 9.18 then gives zones to anyone.
+.TP
 .BR serial " = \(dqdate\(dq"
 The serial that a zone gets with a change: \(dqdate\(dq for one like 2026121500, or
 \(dqincrement\(dq for one more than before.

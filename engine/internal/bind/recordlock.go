@@ -202,21 +202,5 @@ func (d StateDir) saveRecordLocks(zone string, locks []RecordLock) error {
 		}
 		return err
 	}
-	data, err := json.MarshalIndent(locks, "", "  ")
-	if err != nil {
-		return err
-	}
-	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return err
-	}
-	tmp, err := writeTemp(dir, string(data)+"\n")
-	if err != nil {
-		return err
-	}
-	if err := os.Rename(tmp, path); err != nil {
-		_ = os.Remove(tmp) // a leftover temporary file does no harm
-		return err
-	}
-	return SyncDir(dir)
+	return writeState(path, locks)
 }

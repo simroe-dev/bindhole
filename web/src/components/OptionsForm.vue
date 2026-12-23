@@ -6,11 +6,11 @@ import { useConfigStore } from "../stores/config";
 import { useNoticesStore } from "../stores/notices";
 import AddressList from "./AddressList.vue";
 import AlertBox from "./AlertBox.vue";
+import AnswerInput from "./AnswerInput.vue";
 import FormField from "./FormField.vue";
 import ListenInput from "./ListenInput.vue";
 import LoadError from "./LoadError.vue";
 import RateLimitInput from "./RateLimitInput.vue";
-import VersionInput from "./VersionInput.vue";
 
 const labels: Record<keyof NamedOptions, string> = {
   "listen-on": "Take queries on these IPv4 addresses",
@@ -19,9 +19,30 @@ const labels: Record<keyof NamedOptions, string> = {
   "allow-transfer": "Give copies of whole zones to",
   recursion: "Look up names of other zones for clients",
   version: "Answer to a question for the version",
+  hostname: "Answer to a question for the host name",
+  "server-id": "Answer to id.server and NSID",
   "rate-limit": "Same answers per second to one network",
 };
 const names = Object.keys(labels) as (keyof NamedOptions)[];
+
+// What named says about itself, see AnswerInput.
+const answers = {
+  version: {
+    words: { none: "No answer" },
+    unset: "Not set: the real version",
+    hint: "version. Its number helps attackers to find its flaws.",
+  },
+  hostname: {
+    words: { none: "No answer" },
+    unset: "Not set: the real host name",
+    hint: "hostname. The name of the machine that BIND runs on.",
+  },
+  "server-id": {
+    words: { none: "No answer", hostname: "The host name" },
+    unset: "Not set: no answer",
+    hint: "server-id. Some use it to tell anycast servers apart.",
+  },
+};
 
 const store = useConfigStore();
 const notices = useNoticesStore();
@@ -34,6 +55,8 @@ const saved = computed<NamedOptions>(() => ({
   "allow-transfer": null,
   recursion: null,
   version: null,
+  hostname: null,
+  "server-id": null,
   "rate-limit": null,
   ...store.config?.options,
 }));
@@ -43,6 +66,27 @@ watch(saved, () => {
   draft.value = { ...saved.value };
   round.value++;
 });
+
+// Saving null for one of these closes it, so BIND's default is no choice.
+function isClosed(name: keyof NamedOptions): boolean {
+  return store.config?.closed_by_default.includes(name) ?? false;
+}
+
+function answerUnset(name: keyof typeof answers): string | undefined {
+  // Unset in named.conf, it answers as BIND does until it is saved.
+  const offered = !isClosed(name) || saved.value[name] === null;
+  return offered ? answers[name].unset : undefined;
+}
+
+function addressHint(name: "allow-query" | "allow-transfer"): string {
+  if (name === "allow-query") {
+    return "allow-query. If this is empty: everyone.";
+  }
+  if (isClosed(name)) {
+    return "allow-transfer. Who may copy whole zones, such as your secondary name servers. Default: nobody.";
+  }
+  return "allow-transfer. If this is empty: everyone in BIND 9.18, nobody in BIND 9.20.";
+}
 
 const changes = computed(() =>
   names.filter(
@@ -102,11 +146,7 @@ const { busy, error, run } = useTask(async () => {
           v-else-if="name === 'allow-query' || name === 'allow-transfer'"
           v-slot="field"
           :label="labels[name]"
-          :hint="
-            name === 'allow-query'
-              ? 'allow-query. If this is empty: everyone.'
-              : 'allow-transfer. If this is empty: everyone in BIND 9.18, nobody in BIND 9.20.'
-          "
+          :hint="addressHint(name)"
         >
           <AddressList v-bind="field" v-model="draft[name]" />
         </FormField>
@@ -130,11 +170,13 @@ const { busy, error, run } = useTask(async () => {
           :label="labels[name]"
           hint="rate-limit. Against floods that use this server to attack others. Empty: no limit, and the whole statement is removed."
         />
-        <VersionInput
+        <AnswerInput
           v-else
           v-model="draft[name]"
           :label="labels[name]"
-          hint="version"
+          :words="answers[name].words"
+          :unset="answerUnset(name)"
+          :hint="answers[name].hint"
         />
       </template>
 

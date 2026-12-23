@@ -136,6 +136,26 @@ detect() {
     has "type: primary"
 }
 
+@test "BIND keeps its zones and its version to itself, unless told not to" {
+    local config=/etc/bindhole/bindhole.conf
+    check 0 dig @127.0.0.1 example.com AXFR
+    has "Transfer failed"
+    check 0 dig @127.0.0.1 +short version.bind TXT CH
+    [[ -z "${output}" ]]
+
+    save "${config}"
+    sed -i 's/^insecure_defaults = .*/insecure_defaults = true/' "${config}"
+    check 0 systemctl restart bindholed
+    check 0 dig @127.0.0.1 +short version.bind TXT CH
+    [[ -n "${output}" ]]
+
+    restore "${config}"
+    check 0 systemctl restart bindholed
+    check 0 dig @127.0.0.1 +short version.bind TXT CH
+    [[ -z "${output}" ]]
+    check 0 systemctl reset-failed bindholed # systemd limits how often it starts
+}
+
 # everything: all files that an upgrade must not change.
 everything() {
     local named_conf zone_dir

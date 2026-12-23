@@ -88,7 +88,6 @@ becomes() {
         "listen-on": {"port": null, "addresses": ["any"]},
         "listen-on-v6": {"port": null, "addresses": ["any"]},
         "allow-query": ["any"],
-        "allow-transfer": ["any"],
         "recursion": false}}'
     api 204 POST bind/reconfig
     becomes "REFUSED qr" verdict example.test SOA
@@ -111,6 +110,27 @@ becomes() {
 
 # transfer ZONE: all records but the SOA, whose serial differs from run to run.
 transfer() { ask "$1" AXFR | grep -v ' SOA '; }
+
+@test "BIND keeps its zones, version and host name to itself until told otherwise" {
+    [[ "$(api 200 GET config/named | jq -c '.options | [."allow-transfer", .version, .hostname]')" == \
+        '[["none"],"none","none"]' ]]
+    becomes "; Transfer failed." transfer example.test
+    # Only one query each, as BIND limits how often it answers these.
+    local name
+    for name in version.bind hostname.bind authors.bind; do
+        [[ -z "$(ask "${name}" TXT CH +short)" ]]
+    done
+
+    api 200 PUT config/named '{"options": {"allow-transfer": ["any"], "version": "e2e"}}'
+    api 204 POST bind/reconfig
+    becomes '"e2e"' ask version.bind TXT CH +short
+    [[ "$(transfer example.test)" == *10.9.8.7* ]]
+
+    # Removing it closes it again.
+    api 200 PUT config/named '{"options": {"version": null}}'
+    api 204 POST bind/reconfig
+    becomes "" ask version.bind TXT CH +short
+}
 
 @test "BIND serves records of all types" {
     local record

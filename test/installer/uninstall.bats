@@ -144,6 +144,7 @@ nothing_left() {
     create_zone example.net
     check 0 uninstall --purge --yes
     before="$(head -n 1000 "${named_conf}"*)"
+    [[ "${before}" != *"version none;"* && "${before}" != *"allow-transfer { none; };"* ]]
 
     check 0 bash "${release}/installer/install.sh" --yes
     create_zone example.com

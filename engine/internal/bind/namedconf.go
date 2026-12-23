@@ -18,6 +18,7 @@ type NamedConf struct {
 	ZoneConf  string // bindhole's own file, which named.conf has to include
 	StateDir  StateDir
 	Checkconf Checkconf
+	Insecure  bool // keeps BIND's defaults, see ApplyDefaults
 }
 
 var sameNames = strings.NewReplacer() // for a check without temporary files

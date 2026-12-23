@@ -26,7 +26,10 @@ zone_conf = "/etc/bind/named.conf.bindhole"  # gets a statement for each new zon
 zone_dir = "/etc/bind/zones"        # has a file example.com.zone for example.com
 serial = "date"                     # like 2026121500; or "increment": 1, 2, 3, ...
 statistics_port = 58053             # where named serves statistics, on 127.0.0.1
+insecure_defaults = false           # true: BIND's defaults for transfers, version and host name
 ```
+
+See [Closed by default](features.md#closed-by-default) for `insecure_defaults`.
 
 A misspelled key is an error, so that a typo cannot leave the API open by
 accident.

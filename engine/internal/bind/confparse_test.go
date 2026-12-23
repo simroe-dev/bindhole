@@ -162,7 +162,7 @@ func FuzzConf(f *testing.F) {
 					delete(values, name)
 				}
 			}
-			if _, _, err := c.changeOptions(block, values); err != nil {
+			if _, _, err := c.changeOptions(block, values, nil); err != nil {
 				t.Fatalf("%v: %s", err, changes)
 			}
 		}

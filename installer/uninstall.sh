@@ -63,6 +63,7 @@ delete_zones() {
     else
         info "So named.conf goes on to include ${zone_conf}."
     fi
+    quietly "${BINDHOLED}" --remove-defaults || info "So named.conf keeps what bindhole closed."
     api POST bind/reconfig || info "If BIND runs, it still has the zones in its memory, until: rndc reconfig"
     rmdir --ignore-fail-on-non-empty "${zone_dir}" 2>/dev/null || true
     ok "Deleted the zones"
@@ -95,7 +96,8 @@ delete_state() {
         find "${state_dir}/locks" -maxdepth 1 -type f -name '*.json' -delete
         rmdir --ignore-fail-on-non-empty "${state_dir}/locks"
     fi
-    rm -f "${state_dir}/lock" "${token_file}" /etc/bindhole/bindhole.conf
+    rm -f "${state_dir}/lock" "${state_dir}/defaults.json" "${token_file}" \
+        /etc/bindhole/bindhole.conf
     rmdir --ignore-fail-on-non-empty "${state_dir}" /etc/bindhole
     ok "Deleted the backups and the configuration"
 }

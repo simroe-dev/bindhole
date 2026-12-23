@@ -205,6 +205,11 @@ func TestRun(t *testing.T) {
 	}
 	defer systemd.Close()
 	t.Setenv("NOTIFY_SOCKET", socket)
+	// The installer creates the included file before anything else.
+	zoneConf := filepath.Join(filepath.Dir(path), "zones.conf")
+	if err := os.WriteFile(zoneConf, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
 
 	ctx, stop := context.WithCancel(t.Context())
 	done := make(chan error, 1)
@@ -214,6 +219,11 @@ func TestRun(t *testing.T) {
 	systemd.SetReadDeadline(time.Now().Add(10 * time.Second))
 	if n, _, err := systemd.ReadFrom(message); err != nil || string(message[:n]) != "READY=1" {
 		t.Fatalf("the message for systemd is %q, %v", message[:n], err)
+	}
+	// Closed before the API answers.
+	named := filepath.Join(filepath.Dir(path), "named.conf")
+	if data, err := os.ReadFile(named); err != nil || !strings.Contains(string(data), "version none;") {
+		t.Errorf("%v, named.conf is\n%s", err, data)
 	}
 	if status, text := request(t, "GET", "http://"+address+"/api/auth/session", "", ""); status != 200 {
 		t.Errorf("got %d %s", status, text)
@@ -249,6 +259,15 @@ func TestJobs(t *testing.T) {
 	if got, want := files(t, namedConf), "options { recursion no; };\ninclude \""+zoneConf+"\";\n"; got != want {
 		t.Errorf("named.conf is\n%s\nwant\n%s", got, want)
 	}
+
+	cfg, err := config.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	applyDefaults(t.Context(), cfg)
+	do("remove defaults", removeDefaults,
+		namedConf+": allow-transfer removed; version removed; hostname removed\n")
+	do("remove defaults again", removeDefaults, "")
 
 	for what, j := range map[string]job{
 		"a key that does not exist":  getSetting("zones"),

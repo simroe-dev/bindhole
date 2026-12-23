@@ -14,16 +14,17 @@ func TestOptions(t *testing.T) {
 	c, zones := zoneClient(t)
 	conf := zones.Conf.Path
 	answer := func(options, readOnly, warnings string) string {
-		return fmt.Sprintf(`{"file":%q,"options":{%s},"read_only":{%s},"warnings":[%s]}`+"\n", conf, options, readOnly, warnings)
+		return fmt.Sprintf(`{"file":%q,"options":{%s},"read_only":{%s},"warnings":[%s],`+
+			`"closed_by_default":["allow-transfer","hostname","version"]}`+"\n", conf, options, readOnly, warnings)
 	}
-	const nothing = `"allow-query":null,"allow-transfer":null,"listen-on":null,"listen-on-v6":null,"querylog":null,"rate-limit":null,"recursion":false,"version":null`
+	const nothing = `"allow-query":null,"allow-transfer":null,"hostname":null,"listen-on":null,"listen-on-v6":null,"querylog":null,"rate-limit":null,"recursion":false,"server-id":null,"version":null`
 	if res := c.expect(200, "", "GET", "/api/config/named", ""); res.body != answer(nothing, "", "") {
 		t.Errorf("got %s", res.body)
 	}
 
 	// What the request leaves out stays the same.
-	const some = `"allow-query":["192.0.2.0/24","!198.51.100.1"],"allow-transfer":null,` +
-		`"listen-on":{"port":5353,"addresses":["192.0.2.1"]},"listen-on-v6":null,"querylog":null,"rate-limit":null,"recursion":false,"version":"warn me"`
+	const some = `"allow-query":["192.0.2.0/24","!198.51.100.1"],"allow-transfer":null,"hostname":null,` +
+		`"listen-on":{"port":5353,"addresses":["192.0.2.1"]},"listen-on-v6":null,"querylog":null,"rate-limit":null,"recursion":false,"server-id":null,"version":"warn me"`
 	res := c.expect(200, "", "PUT", "/api/config/named", `{"options": {"allow-query": ["192.0.2.0/24", "!198.51.100.1"],
 		"listen-on": {"port": 5353, "addresses": ["192.0.2.1"]}, "version": "warn me"}}`)
 	warning := fmt.Sprintf("%q", conf+":5: option 'warn me' is deprecated")
@@ -36,11 +37,15 @@ func TestOptions(t *testing.T) {
 		t.Errorf("%v, the file is\n%s\nwant\n%s", err, data, want)
 	}
 
-	// Programs can send the options back the way they got them.
-	if res := c.expect(200, "", "PUT", "/api/config/named", `{"options": {`+some+`}}`); res.body != answer(some, "", warning) {
+	// Programs can send the options back the way they got them, but a null
+	// closes what is closed by default.
+	closed := strings.NewReplacer(`"allow-transfer":null`, `"allow-transfer":["none"]`, `"hostname":null`, `"hostname":"none"`)
+	want := answer(closed.Replace(some), "", warning)
+	if res := c.expect(200, "", "PUT", "/api/config/named", `{"options": {`+some+`}}`); res.body != want {
 		t.Errorf("got %s", res.body)
 	}
-	if res := c.expect(200, "", "PUT", "/api/config/named", `{"options": {`+nothing+`}}`); res.body != answer(nothing, "", "") {
+	want = answer(strings.Replace(closed.Replace(nothing), `"version":null`, `"version":"none"`, 1), "", "")
+	if res := c.expect(200, "", "PUT", "/api/config/named", `{"options": {`+nothing+`}}`); res.body != want {
 		t.Errorf("got %s", res.body)
 	}
 

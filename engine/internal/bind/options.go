@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/netip"
 	"reflect"
 	"regexp"
@@ -25,6 +26,9 @@ type Options struct {
 	Values   map[string]any    `json:"options"`
 	ReadOnly map[string]string `json:"read_only"` // what bindhole cannot edit, as it is in the file
 	Warnings []string          `json:"warnings"`
+	// ClosedByDefault has the options for which unset means closed, not BIND's
+	// default.
+	ClosedByDefault []string `json:"closed_by_default"`
 }
 
 // Listen is the value of listen-on and listen-on-v6.
@@ -63,6 +67,8 @@ var knownOptions = []option{
 	{"allow-transfer", addressKind, 0},
 	{"recursion", boolKind, 0},
 	{"version", textKind, 0},
+	{"hostname", textKind, 0},
+	{"server-id", textKind, 0},
 	{"querylog", boolKind, 0},
 	{"rate-limit", rateKind, 0},
 }
@@ -79,6 +85,8 @@ func (c *NamedConf) Options(ctx context.Context) (*Options, error) {
 		return nil, err
 	}
 	o := f.readOptions(block)
+	o.ClosedByDefault = slices.AppendSeq([]string{}, maps.Keys(c.closed()))
+	slices.Sort(o.ClosedByDefault)
 	lines, err := c.Checkconf.Check(ctx, sameNames, c.Path)
 	if err != nil {
 		lines = []string{err.Error()}
@@ -88,7 +96,8 @@ func (c *NamedConf) Options(ctx context.Context) (*Options, error) {
 }
 
 // SetOptions changes the options in values, removes those that are null, and
-// describes each change.
+// describes each change. A null for an option that is closed by default closes
+// it.
 func (c *NamedConf) SetOptions(ctx context.Context, values map[string]json.RawMessage) ([]string, error) {
 	unlock, err := c.StateDir.lock(ctx)
 	if err != nil {
@@ -99,11 +108,19 @@ func (c *NamedConf) SetOptions(ctx context.Context, values map[string]json.RawMe
 	if err != nil {
 		return nil, err
 	}
+	return c.writeOptions(ctx, root, values, c.closed())
+}
+
+// writeOptions changes the options in the loaded configuration, while the lock
+// is held.
+func (c *NamedConf) writeOptions(
+	ctx context.Context, root *confFile, values map[string]json.RawMessage, defaults map[string]any,
+) ([]string, error) {
 	f, block, err := root.options()
 	if err != nil {
 		return nil, err
 	}
-	next, changes, err := f.changeOptions(block, values)
+	next, changes, err := f.changeOptions(block, values, defaults)
 	if err != nil || changes == nil {
 		return nil, err
 	}
@@ -179,7 +196,11 @@ func (c *confFile) readOptions(block part) *Options {
 	return o
 }
 
-func (c *confFile) changeOptions(block part, values map[string]json.RawMessage) (next string, changes []string, err error) {
+// changeOptions returns the text with the new values. defaults stand in for
+// null.
+func (c *confFile) changeOptions(
+	block part, values map[string]json.RawMessage, defaults map[string]any,
+) (next string, changes []string, err error) {
 	var names []string
 	for _, opt := range knownOptions {
 		names = append(names, opt.name)
@@ -205,6 +226,9 @@ func (c *confFile) changeOptions(block part, values map[string]json.RawMessage) 
 		value, err := opt.parse(raw, old)
 		if err != nil {
 			return "", nil, refuse(InvalidOption, "Wrong %s: %v.", opt.name, err)
+		}
+		if value == nil {
+			value = defaults[opt.name]
 		}
 		if reflect.DeepEqual(value, old) {
 			continue
@@ -278,14 +302,7 @@ func (opt option) read(st statement) (value any, ok bool) {
 		v, ok := parseBool(p.text)
 		return v, ok
 	case textKind:
-		switch text := p.value(); {
-		case strings.EqualFold(p.text, "none"):
-			return "none", true
-		case strings.EqualFold(text, "none"): // a quoted "none" is a text: the quotes tell it apart
-			return p.text, true
-		default:
-			return text, strings.HasPrefix(p.text, `"`)
-		}
+		return opt.readText(p)
 	}
 	list := []string{}
 	for _, element := range p.block {
@@ -295,6 +312,32 @@ func (opt option) read(st statement) (value any, ok bool) {
 		return Listen{port, list}, p.block != nil
 	}
 	return list, p.block != nil
+}
+
+// keyword finds the word that a textKind option takes without quotes, such as
+// none, which makes named answer nothing.
+func (opt option) keyword(s string) (string, bool) {
+	words := []string{"none"}
+	if opt.name == "server-id" {
+		words = append(words, "hostname") // the name of the server
+	}
+	i := slices.IndexFunc(words, func(w string) bool { return strings.EqualFold(w, s) })
+	if i < 0 {
+		return "", false
+	}
+	return words[i], true
+}
+
+// readText fails for a word without quotes that is no keyword.
+func (opt option) readText(p part) (string, bool) {
+	if word, ok := opt.keyword(p.text); ok {
+		return word, true
+	}
+	text := p.value()
+	if _, ok := opt.keyword(text); ok { // a quoted keyword is a text: the quotes tell it apart
+		return p.text, true
+	}
+	return text, strings.HasPrefix(p.text, `"`)
 }
 
 // parse accepts whatever old has, as BIND accepted it, however unusual.
@@ -342,8 +385,8 @@ func (opt option) parse(raw json.RawMessage, old any) (any, error) {
 		if dec.Decode(&v) != nil {
 			return nil, errors.New("it must be a text or null")
 		}
-		if strings.EqualFold(v, "none") {
-			return "none", nil
+		if word, ok := opt.keyword(v); ok {
+			return word, nil
 		}
 		if v != old && (len(v) > 255 || strings.ContainsAny(v, `"\`) || strings.ContainsFunc(v, unicode.IsControl)) {
 			return nil, errors.New(`it must not have more than 255 characters, quotes, backslashes, or control characters`)
@@ -419,7 +462,7 @@ func (opt option) write(value any) string {
 		}
 		return "no"
 	case string:
-		if v == "none" { // without quotes, named does not tell its version at all
+		if _, ok := opt.keyword(v); ok { // without quotes, it is not a text
 			return v
 		}
 		return `"` + v + `"`

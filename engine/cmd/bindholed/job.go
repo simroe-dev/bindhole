@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 
 	"bindhole/engine/internal/config"
 )
@@ -54,6 +55,18 @@ func removeInclude(ctx context.Context, cfg config.Config, out io.Writer) error 
 		fmt.Fprintf(out, "%s does not include %s\n", conf.Path, conf.ZoneConf)
 	}
 	return nil
+}
+
+// removeDefaults undoes what bindholed closed in named.conf, for uninstall.sh
+// --purge.
+func removeDefaults(ctx context.Context, cfg config.Config, out io.Writer) error {
+	cfg.Bind.InsecureDefaults = true
+	changes, _, err := namedConf(cfg).ApplyDefaults(ctx)
+	if err != nil || changes == nil {
+		return err
+	}
+	_, err = fmt.Fprintf(out, "%s: %s\n", cfg.Bind.NamedConf, strings.Join(changes, "; "))
+	return err
 }
 
 // checkDelete lets uninstall.sh --purge see every refusal before it deletes the

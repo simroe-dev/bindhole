@@ -39,6 +39,8 @@ With bindhole you can:
 - Edit a safe subset of the `options` in `named.conf`, such as `listen-on`, `allow-query`,
   `allow-transfer`, `recursion` and `rate-limit`. bindhole keeps its zone statements in an include file of
   their own. Every change has to pass `named-checkconf`.
+- Keep zone transfers, and BIND's version and host name, [closed by
+  default](docs/features.md#closed-by-default).
 - See the status of BIND, reload it or reconfigure it through `rndc`, and restart it through
   `systemctl`.
 - Count the queries that `named` answers, by zone, record type and response code, and per
@@ -83,6 +85,8 @@ It asks before it changes anything, and then it
 - creates `/etc/bindhole/bindhole.conf` with the paths that your system uses for BIND
   (see [Configuration](docs/configuration.md)),
 - adds one line to BIND's configuration that includes the file with your zones,
+- [closes](docs/features.md#closed-by-default) zone transfers, and BIND telling its version
+  and host name, where `named.conf` does not set them,
 - starts the `bindholed` service, now and after every reboot,
 - asks for a password for the web UI.
 
@@ -96,8 +100,9 @@ go to Settings in the web UI and set "Take queries on these IPv4 addresses" and 
 queries from" to `any`.
 
 To upgrade, do the same with the new version. The configuration, the password and the zones
-stay. In a script, `install.sh --yes` asks no questions, and `bindhole password < file` sets
-the password.
+stay. An upgrade closes zone transfers too, so [allow your secondary name
+servers](docs/features.md#closed-by-default) afterwards. In a script, `install.sh --yes` asks
+no questions, and `bindhole password < file` sets the password.
 
 To remove bindhole:
 
@@ -105,11 +110,11 @@ To remove bindhole:
 $ sudo bash /usr/lib/bindhole/uninstall.sh
 ```
 
-BIND goes on serving all zones, and if [statistics](docs/features.md#statistics) or the
-[query log](docs/features.md#query-log) were on, they stay on. With `--purge`, the script
-also deletes bindhole's zones, backups and configuration, and the line in `named.conf`. For
-that, `bindholed` has to be running and no zone can have a [lock](docs/features.md#locks).
-It never removes BIND itself, or zones that you added to `named.conf` yourself.
+BIND goes on serving all zones, with what bindhole closed still closed, and if
+[statistics](docs/features.md#statistics) or the [query log](docs/features.md#query-log) were
+on, they stay on. With `--purge`, the script also deletes bindhole's zones, backups and
+configuration, and removes what it added to `named.conf`. For that, `bindholed` has to be
+running and no zone can have a [lock](docs/features.md#locks). It never removes BIND itself, or zones that you added to `named.conf` yourself.
 
 ## The bindhole command
 
@@ -181,6 +186,9 @@ the port, or set `listen = "127.0.0.1:8087"` in `/etc/bindhole/bindhole.conf` an
 `bindholed`. The hash of the web password and the CLI's bearer token are in `/etc/bindhole/`
 (mode 0600, owned by root). Anyone who has the token can do everything that the web UI can.
 After five wrong passwords, a client gets only one attempt every ten seconds.
+
+bindhole keeps zone transfers, and BIND's version and host name, [closed by
+default](docs/features.md#closed-by-default). `insecure_defaults = true` turns that off.
 
 Browsers can only log in under the server's IP address, its host name, or a local name like
 `ns1.local`. This keeps other websites from guessing the password through your browser. To

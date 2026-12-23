@@ -208,6 +208,9 @@ show_result() {
         echo "      firewall-cmd --permanent --add-port=${port##*:}/tcp"
         echo "      firewall-cmd --reload"
     fi
+    if [[ "$(setting bind.insecure_defaults)" == false ]]; then
+        info "Only servers that named.conf allows can copy zones. Add secondaries under Settings."
+    fi
     listen="$(setting listen)"
     case "${listen%:*}" in
         127.* | "[::1]" | localhost) ;;
@@ -229,6 +232,11 @@ describe() {
         echo "    - the command bindhole"
         echo "    - a line in ${include_in} that includes your zones"
     fi
+    echo
+    echo "  It stops zone transfers, and BIND telling its version and host name, where"
+    echo "  named.conf does not set them. Secondary name servers then cannot copy your"
+    echo "  zones until you allow them. To keep BIND's defaults instead, set"
+    echo "  insecure_defaults = true in the [bind] table of ${config}."
     if [[ "${#missing[@]}" -gt 0 ]]; then
         echo
         echo "  It also installs these packages of the system: ${missing[*]}"

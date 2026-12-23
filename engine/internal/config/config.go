@@ -52,6 +52,9 @@ type Bind struct {
 	ZoneConf  string `toml:"zone_conf"` // has the zone statements of bindhole
 	ZoneDir   string `toml:"zone_dir"`
 	Serial    string `toml:"serial"` // bind.SerialDate or bind.SerialIncrement
+	// InsecureDefaults leaves zone transfers and BIND's CHAOS answers as BIND
+	// has them where named.conf says nothing, instead of closing them.
+	InsecureDefaults bool `toml:"insecure_defaults"`
 	// StatisticsPort is where named serves statistics to bindholed, once they
 	// are turned on.
 	StatisticsPort uint16 `toml:"statistics_port"`

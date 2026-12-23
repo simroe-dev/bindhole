@@ -101,6 +101,35 @@ is live: one that is saved but not applied is not in the answer yet.
   what others get. The query is counted and logged like any other.
 - If `named` does not answer, the error is `no_answer`.
 
+## Closed by default
+
+At every start, `bindholed` closes what `named.conf` leaves to BIND: where the `options` do
+not set them, it adds `allow-transfer { none; };`, `version none;` and `hostname none;`, and
+makes BIND use them. It never changes a value that is set.
+
+- Without them, BIND 9.18 gives whole zones to anyone (9.20 does not), and anyone can ask
+  BIND for its version and host name with queries like `version.bind`. `version none` also
+  closes `authors.bind`. To `id.server` and NSID, BIND answers nothing unless told to.
+- **Secondary name servers cannot copy your zones** until you list them under "Give copies
+  of whole zones to" in Settings. A `zone` or `view` that sets `allow-transfer` itself still
+  wins.
+- To change one of them, use Settings or the API: `allow-transfer`, `version`, `hostname`
+  and `server-id`. Removing one of the first three closes it again.
+
+To keep BIND's own defaults instead, set this in `/etc/bindhole/bindhole.conf` and restart
+`bindholed`:
+
+```toml
+[bind]
+insecure_defaults = true
+```
+
+`bindholed` then also removes what it has added before, but nothing that you set. It notes
+what it added in `/var/lib/bindhole/defaults.json`. `uninstall.sh --purge` removes the same,
+and a plain uninstall leaves BIND closed. An option that `bindholed` cannot edit, for
+example because of an `include` that it cannot read, stays as it is, with a warning in its
+log.
+
 ## Rate limiting
 
 Anyone can send an authoritative server queries with someone else's address, so that its

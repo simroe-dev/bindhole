@@ -117,6 +117,8 @@ export interface NamedOptions {
   "allow-transfer": string[] | null;
   recursion: boolean | null;
   version: string | null; // "none" for no answer at all
+  hostname: string | null; // the same
+  "server-id": string | null; // the same, or "hostname" for the server's name
   "rate-limit": RateLimit | null;
 }
 
@@ -142,6 +144,7 @@ export interface NamedConfig {
   options: Partial<NamedOptions>;
   read_only: Partial<Record<keyof NamedOptions, string>>; // the others, as text
   warnings: string[];
+  closed_by_default: (keyof NamedOptions)[]; // saving null closes these
 }
 
 /** The queries that BIND has answered for a zone since it started. */

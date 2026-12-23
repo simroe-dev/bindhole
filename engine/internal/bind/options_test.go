@@ -29,7 +29,7 @@ func change(t *testing.T, text, values string) (next string, changes []string, e
 	if !ok {
 		t.Fatalf("there are no options in\n%s", text)
 	}
-	return c.changeOptions(block, parseValues(t, values))
+	return c.changeOptions(block, parseValues(t, values), nil)
 }
 
 func jsonOf(t *testing.T, value any) string {
@@ -43,14 +43,14 @@ func jsonOf(t *testing.T, value any) string {
 
 func TestReadOptions(t *testing.T) {
 	for text, want := range map[string]string{
-		"": `{"allow-query":null,"allow-transfer":null,"listen-on":null,"listen-on-v6":null,"querylog":null,"rate-limit":null,"recursion":null,"version":null}`,
-		"listen-on { any; }; listen-on-v6 port 5353 { !::1; any; };": `{"allow-query":null,"allow-transfer":null,` +
-			`"listen-on":{"port":null,"addresses":["any"]},"listen-on-v6":{"port":5353,"addresses":["!::1","any"]},"querylog":null,"rate-limit":null,"recursion":null,"version":null}`,
+		"": `{"allow-query":null,"allow-transfer":null,"hostname":null,"listen-on":null,"listen-on-v6":null,"querylog":null,"rate-limit":null,"recursion":null,"server-id":null,"version":null}`,
+		"listen-on { any; }; listen-on-v6 port 5353 { !::1; any; };": `{"allow-query":null,"allow-transfer":null,"hostname":null,` +
+			`"listen-on":{"port":null,"addresses":["any"]},"listen-on-v6":{"port":5353,"addresses":["!::1","any"]},"querylog":null,"rate-limit":null,"recursion":null,"server-id":null,"version":null}`,
 		`Recursion YES; version "a \"b\""; allow-query { }; allow-transfer { key k; ! 10/8; { "x y"; }; };`: `{"allow-query":[],` +
-			`"allow-transfer":["key k","!10/8","{ \"x y\"; }"],"listen-on":null,"listen-on-v6":null,"querylog":null,"rate-limit":null,"recursion":true,"version":"a \"b\""}`,
-		"version NONE; recursion 0; allow-recursion { any; };": `{"allow-query":null,"allow-transfer":null,"listen-on":null,"listen-on-v6":null,` +
-			`"querylog":null,"rate-limit":null,"recursion":false,"version":"none"}`,
-		`version "None";`: `{"allow-query":null,"allow-transfer":null,"listen-on":null,"listen-on-v6":null,"querylog":null,"rate-limit":null,"recursion":null,"version":"\"None\""}`,
+			`"allow-transfer":["key k","!10/8","{ \"x y\"; }"],"hostname":null,"listen-on":null,"listen-on-v6":null,"querylog":null,"rate-limit":null,"recursion":true,"server-id":null,"version":"a \"b\""}`,
+		"version NONE; recursion 0; allow-recursion { any; };": `{"allow-query":null,"allow-transfer":null,"hostname":null,"listen-on":null,"listen-on-v6":null,` +
+			`"querylog":null,"rate-limit":null,"recursion":false,"server-id":null,"version":"none"}`,
+		`version "None";`: `{"allow-query":null,"allow-transfer":null,"hostname":null,"listen-on":null,"listen-on-v6":null,"querylog":null,"rate-limit":null,"recursion":null,"server-id":null,"version":"\"None\""}`,
 	} {
 		c := &confFile{statements: mustParseConf(t, "logging { }; acl x { any; }; OPTIONS { "+text+" }; zone y { recursion yes; };")}
 		block, _ := optionsBlock(c.statements)
@@ -251,7 +251,7 @@ func TestChanges(t *testing.T) {
 func TestChangeRejects(t *testing.T) {
 	const before = `options { allow-query { 10/8; key "k"; 10.0.0.1/8; }; allow-transfer { }; version "a\"b"; };`
 	for values, message := range map[string]string{
-		`{"allow-recursion": null}`: `bindhole cannot edit the option "allow-recursion", only listen-on, listen-on-v6, allow-query, allow-transfer, recursion, version, querylog, rate-limit.`,
+		`{"allow-recursion": null}`: `bindhole cannot edit the option "allow-recursion", only listen-on, listen-on-v6, allow-query, allow-transfer, recursion, version, hostname, server-id, querylog, rate-limit.`,
 		`{"Recursion": true}`:       `bindhole cannot edit the option "Recursion"`,
 
 		`{"recursion": "yes"}`:                            "Wrong recursion: it must be true, false or null.",
@@ -318,9 +318,9 @@ func TestOptions(t *testing.T) {
 		t.Fatal(err)
 	}
 	if want := `{"file":"` + c.Path + `","options":{"allow-query":["localhost","friends","!198.51.100.7","198.51.100.0/24"],` +
-		`"allow-transfer":["key \"ns2\""],"listen-on":{"port":53,"addresses":["127.0.0.1","192.0.2.1"]},` +
-		`"listen-on-v6":{"port":null,"addresses":["any"]},"querylog":null,"rate-limit":null,"recursion":false,"version":null},` +
-		`"read_only":{},"warnings":[]}`; jsonOf(t, o) != want {
+		`"allow-transfer":["key \"ns2\""],"hostname":null,"listen-on":{"port":53,"addresses":["127.0.0.1","192.0.2.1"]},` +
+		`"listen-on-v6":{"port":null,"addresses":["any"]},"querylog":null,"rate-limit":null,"recursion":false,"server-id":null,"version":null},` +
+		`"read_only":{},"warnings":[],"closed_by_default":["allow-transfer","hostname","version"]}`; jsonOf(t, o) != want {
 		t.Errorf("got\n%s\nwant\n%s", jsonOf(t, o), want)
 	}
 
@@ -441,6 +441,7 @@ func TestOptionsInIncludes(t *testing.T) {
 		"recursion":      "recursion no; recursion yes;",
 		"version":        `version "C";`,
 		"allow-transfer": unseen, "listen-on": unseen, "listen-on-v6": unseen, "querylog": unseen, "rate-limit": unseen,
+		"hostname": unseen, "server-id": unseen,
 	}
 	if !maps.Equal(o.ReadOnly, want) {
 		t.Errorf("got %q, want %q", o.ReadOnly, want)

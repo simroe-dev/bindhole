@@ -56,6 +56,8 @@ it safely edits zone files and `named.conf`, validates and applies changes via
 
 - `bindholed` runs as root on the BIND host and edits files under `/etc/bind`; quote and validate everything, and treat all API input as untrusted.
 - Zone and `named.conf` writes are gated: temp file → `named-check*` → atomic rename, with timestamped backups in `/var/lib/bindhole/backups/`. Never write a zone file in place, and never skip the validation gate.
+- At start, `bindholed` closes zone transfers and BIND's CHAOS answers where `named.conf`
+  does not set them (`bind.insecure_defaults`). Never change a value that is set.
 - Secrets live in `/etc/bindhole/` (config with the argon2id password hash + bearer API token, mode 0600, root-owned). The web UI defaults to `0.0.0.0:8087` — keep the README's firewall/localhost-bind warning accurate.
 - All users of a system can see the arguments of its processes. In the scripts, the API token and passwords go through pipes only.
 - Login is rate-limited and only answers known host names (against DNS rebinding); browser sessions use a cookie + `X-CSRF-Token` header; CLI/automation uses the bearer token.

@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/signal"
 	"slices"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -42,6 +43,7 @@ func main() {
 	})
 	remove := flag.Bool("remove-include", false, "remove that line if bindhole has no more zones, and exit")
 	check := flag.Bool("check-delete", false, "fail if bindhole cannot delete all zones, and exit")
+	reopen := flag.Bool("remove-defaults", false, "remove what bindholed closed in named.conf, and exit")
 	flag.Parse()
 	if flag.NArg() > 0 {
 		fmt.Fprintf(os.Stderr, "bindholed: unexpected argument %q\n", flag.Arg(0))
@@ -60,6 +62,9 @@ func main() {
 	}
 	if *check {
 		job = checkDelete
+	}
+	if *reopen {
+		job = removeDefaults
 	}
 	if job != nil {
 		if err := job.do(ctx, *configPath, os.Stdout); err != nil {
@@ -95,6 +100,7 @@ func run(ctx context.Context, configPath string) error {
 	if err != nil {
 		return err
 	}
+	applyDefaults(ctx, cfg) // before the API can change named.conf
 	if err := notifyReady(); err != nil {
 		listener.Close()
 		return fmt.Errorf("cannot tell systemd about the start: %w", err)
@@ -118,6 +124,28 @@ func run(ctx context.Context, configPath string) error {
 	}
 	slog.Info("bindholed stops")
 	return shutDown(ctx, server, stopTimeout)
+}
+
+// applyDefaults has BIND closed, or opened again, as bindhole.conf says. A
+// failure does not stop bindholed, as its UI helps to correct named.conf.
+func applyDefaults(ctx context.Context, cfg config.Config) {
+	ctx, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
+	changes, skipped, err := namedConf(cfg).ApplyDefaults(ctx)
+	if len(skipped) > 0 {
+		slog.Warn("cannot edit these options of named, check them by hand", "options", skipped)
+	}
+	if err != nil {
+		slog.Warn("cannot close the options of named", "error", err)
+	}
+	if changes == nil {
+		return
+	}
+	slog.Info("options of named changed", "options", strings.Join(changes, "; "))
+	rndc := bind.Rndc{Path: cfg.Bind.Rndc, Key: cfg.Bind.RndcKey}
+	if err := rndc.Reconfig(ctx); err != nil {
+		slog.Warn("named does not use the new options yet", "error", err)
+	}
 }
 
 // Running changes get this long at a stop, so TimeoutStopSec in
@@ -203,6 +231,7 @@ func namedConf(cfg config.Config) *bind.NamedConf {
 		ZoneConf:  cfg.Bind.ZoneConf,
 		StateDir:  bind.StateDir{Dir: cfg.StateDir, Keep: cfg.KeepVersions},
 		Checkconf: bind.Checkconf{Path: cfg.Bind.Checkconf},
+		Insecure:  cfg.Bind.InsecureDefaults,
 	}
 }
 
