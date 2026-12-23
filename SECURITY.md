@@ -31,7 +31,7 @@ For example:
 - input that runs commands, or writes files that bindhole should not write,
 - a way around the `named-checkzone` or `named-checkconf` validation,
 - secrets that other users of the server can read,
-- a way to make `get.sh` or `bindhole update` run something that is not a release of this
+- a way to make `online-install.sh` or `bindhole update` run something that is not a release of this
   repository.
 
 ## Known and documented

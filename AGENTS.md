@@ -19,7 +19,7 @@ it safely edits zone files and `named.conf`, validates and applies changes via
 - `engine/internal/webui/` — `go:embed` of the built UI
 - `web/src/` — Vue 3 app: typed API client, Pinia stores, router, views, components
 - `web/tests/` — vitest; `helpers.ts` runs the whole UI against a fake `bindholed`
-- `installer/` — get.sh (one-line install and `bindhole update`), install.sh/uninstall.sh, `bindhole` CLI, `advanced/Scripts/`, `advanced/Templates/`, bash completion, manpage
+- `installer/` — online-install.sh (downloads a release: one-line install and `bindhole update`), install.sh (installs it)/uninstall.sh, `bindhole` CLI, `advanced/Scripts/`, `advanced/Templates/`, bash completion, manpage
 - `release/` — `package.sh`, which makes the files of a release for `make dist`
 - `test/` — `run.sh` (BATS in distro containers), `installer/` (the tests and the image that they run in), `e2e/` (a server and a client, each in a container)
 - `.github/workflows/` — `ci.yml` runs the targets of the `Makefile`; `release.yml` publishes a release of a `v*` tag, after `ci.yml`
@@ -63,7 +63,7 @@ it safely edits zone files and `named.conf`, validates and applies changes via
 - The TLS certificate and key are in `/etc/bindhole/tls/`, where ACME clients may own them:
   `bindholed` creates a pair only if neither file exists and never writes over one. With
   `tls = true` it never falls back to plain HTTP.
-- `installer/get.sh` is piped into `bash` as root: its code stays in functions that only the last lines run, so that a cut-off download does nothing, and only a version that looks like one goes into a URL. `BINDHOLE_RELEASES` is for the tests.
+- `installer/online-install.sh` is piped into `bash` as root: its code stays in functions that only the last lines run, so that a cut-off download does nothing, and only a version that looks like one goes into a URL. `BINDHOLE_RELEASES` is for the tests.
 - All users of a system can see the arguments of its processes. In the scripts, the API token and passwords go through pipes only.
 - Login is rate-limited and only answers known host names (against DNS rebinding); browser sessions use a cookie + `X-CSRF-Token` header; CLI/automation uses the bearer token.
 - Zone files containing `$GENERATE`/`$INCLUDE` or other unsupported syntax must be rejected for editing with a clear error, never guessed at.
@@ -73,6 +73,7 @@ it safely edits zone files and `named.conf`, validates and applies changes via
 
 ## Common pitfalls
 
+- Renaming `installer/install.sh` or the files of a release (`VERSION`, `SHA256SUMS`, the tarball): the `bindhole update` of servers with an older release looks for exactly these.
 - Editing zone files without preserving comments/layout — the tokenizer/editor must stay conservative; reject unsupported directives rather than risk corruption.
 - Forgetting the SOA serial bump: every record change must bump the serial (timestamp or increment, per config).
 - Changing how backups are named (`<name>-<UTC time>`): the history of zones reads them, and `uninstall.sh --purge` finds them by that pattern.

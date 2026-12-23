@@ -67,7 +67,7 @@ case "$*" in
     update | "update "* | -up | "-up "*) # -up, as in `pihole -up`
         [[ " $* " == *" --check "* ]] || as_root "$@"
         shift
-        exec bash "${scripts}/get.sh" --update "$@"
+        exec bash "${scripts}/online-install.sh" --update "$@"
         ;;
     help | -h | --help) usage ;;
     "")

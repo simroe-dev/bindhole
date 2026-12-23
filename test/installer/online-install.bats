@@ -1,7 +1,7 @@
 #!/usr/bin/env bats
-# Tests get.sh, which installs and updates bindhole from releases, and `bindhole
-# update`. It downloads from releases of its own here, at file:// URLs. Each test
-# goes on with the server as the one before has left it.
+# Tests online-install.sh, which installs and updates bindhole from releases,
+# and `bindhole update`. It downloads from releases of its own here, at file://
+# URLs. Each test goes on with the server as the one before has left it.
 
 # shellcheck source=test/installer/helpers.bash
 source "${BATS_TEST_DIRNAME}/helpers.bash"
@@ -19,7 +19,8 @@ make_release() {
 # latest VERSION: makes VERSION the newest release.
 latest() {
     mkdir -p "${releases}/latest/download"
-    cp "${releases}/download/$1/"{VERSION,get.sh} "${releases}/latest/download/"
+    cp "${releases}/download/$1/"{VERSION,online-install.sh} \
+        "${releases}/latest/download/"
 }
 
 setup_file() {
@@ -40,18 +41,18 @@ setup() { forget_starts; }
 
 teardown_file() { forget_starts; } # uninstall.bats goes on with bindholed
 
-# one_line [OPTION]...: runs get.sh as `curl ... | sudo bash` does.
+# one_line [OPTION]...: runs online-install.sh as `curl ... | sudo bash` does.
 one_line() {
-    curl -fsSL "file://${releases}/latest/download/get.sh" |
+    curl -fsSL "file://${releases}/latest/download/online-install.sh" |
         BINDHOLE_RELEASES="file://${releases}" bash -s -- "$@"
 }
 
 update() { BINDHOLE_RELEASES="file://${releases}" bindhole update "$@"; }
 
-# newer A B: whether get.sh takes version A to be newer than B.
+# newer A B: whether online-install.sh takes version A to be newer than B.
 newer() {
     bash -c 'source "$1"
-        is_newer "$2" "$3"' - "${release}/installer/get.sh" "$@"
+        is_newer "$2" "$3"' - "${release}/installer/online-install.sh" "$@"
 }
 
 @test "A release candidate comes before its release" {
@@ -64,9 +65,9 @@ newer() {
     check 0 newer v1.2.0 dev
 }
 
-@test "get.sh explains itself, and refuses what is not a release" {
+@test "online-install.sh explains itself, and refuses what is not a release" {
     check 0 one_line --help
-    has "Usage: bash get.sh"
+    has "Usage: bash online-install.sh"
     check 2 one_line --nonsense
     check 1 one_line --version ../v1.2.0
     has "This is not a version"
@@ -83,12 +84,13 @@ newer() {
     check 0 one_line --yes
     has "Installed bindhole v0.0.0-test" "bindhole password"
     check 0 systemctl is-active bindholed
-    cmp /usr/lib/bindhole/get.sh "${releases}/download/v0.0.0-test/get.sh"
+    cmp /usr/lib/bindhole/online-install.sh \
+        "${releases}/download/v0.0.0-test/online-install.sh"
 }
 
 @test "Piped, it asks its questions on the terminal" {
     bash /usr/lib/bindhole/uninstall.sh --purge --yes
-    check 0 on_terminal "curl -fsSL file://${releases}/latest/download/get.sh |
+    check 0 on_terminal "curl -fsSL file://${releases}/latest/download/online-install.sh |
         BINDHOLE_RELEASES=file://${releases} bash" \
         "Go on?" "y" "New password" "correct horse" "The same again" "correct horse"
     has "This installs bindhole" "The password is set"

@@ -1,4 +1,4 @@
-# Makes the GitHub release of a tag like v1.2.0, with the files that installer/get.sh
+# Makes the GitHub release of a tag like v1.2.0, with the files that installer/online-install.sh
 # downloads. A tag like v1.2.0-rc1 makes a prerelease, which servers do not update to.
 name: Release
 

@@ -17,4 +17,4 @@ for _ in {1..120}; do # until systemd has started everything
 done
 
 # install.bats has to be the first one, as it needs a system without BIND.
-bats install.bats command.bats get.bats uninstall.bats
+bats install.bats command.bats online-install.bats uninstall.bats

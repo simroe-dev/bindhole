@@ -3,8 +3,8 @@
 #
 # usage: package.sh VERSION BINARY DIR
 #
-# DIR gets what installer/get.sh downloads: the tarball with BINARY and the
-# installer, its checksum, VERSION and get.sh itself.
+# DIR gets what installer/online-install.sh downloads: the tarball with
+# BINARY and the installer, its checksum, VERSION and online-install.sh itself.
 set -euo pipefail
 umask 022
 
@@ -31,7 +31,8 @@ main() {
         -C "${stage}" bindhole
     (cd "${dir}" && sha256sum "${tarball}" >SHA256SUMS)
     printf '%s\n' "${version}" >"${dir}/VERSION"
-    install -m 755 "${root}/installer/get.sh" "${dir}/get.sh"
+    install -m 755 "${root}/installer/online-install.sh" \
+        "${dir}/online-install.sh"
 }
 
 [[ "$#" -eq 3 ]] || die "usage: package.sh VERSION BINARY DIR"

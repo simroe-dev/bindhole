@@ -87,7 +87,7 @@ build:
 	@$(CONTAINER) rm bindhole-extract >/dev/null
 	@echo "==> $(BIN_DIR)/bindholed"
 
-# What installer/get.sh downloads from a release, in bin/release.
+# What installer/online-install.sh downloads from a release, in bin/release.
 dist: build
 	@rm -rf "$(BIN_DIR)/release"
 	$(CONTAINER) run --rm -v "$(SRC)":/src:z -w /src "$(GO_IMAGE)" \
@@ -116,7 +116,7 @@ test-web:
 lint-shell:
 	$(CONTAINER) run --rm -v "$(SRC)":/src:z -w /src "$(SHELLCHECK_IMAGE)" \
 		installer/install.sh installer/uninstall.sh installer/bindhole \
-		installer/get.sh release/package.sh \
+		installer/online-install.sh release/package.sh \
 		installer/advanced/Scripts/* installer/advanced/bash-completion/* \
 		test/run.sh test/installer/*.sh test/installer/*.bash test/installer/*.bats \
 		test/e2e/*.sh test/e2e/*.bats \

@@ -2,8 +2,9 @@
 # Installs bindhole from a release on GitHub, or updates it, without a copy of
 # the repository:
 #   r=https://github.com/simroe-dev/bindhole/releases
-#   curl -fsSL "$r/latest/download/get.sh" | sudo bash
+#   curl -fsSL "$r/latest/download/online-install.sh" | sudo bash
 # `bindhole update` runs the installed copy of this script.
+# It only fetches a release. The release's own install.sh installs it.
 set -euo pipefail
 umask 022
 
@@ -31,7 +32,7 @@ die() {
 
 usage() {
     cat <<'TEXT'
-Usage: bash get.sh [OPTIONS], or bindhole update [OPTIONS]
+Usage: bash online-install.sh [OPTIONS], or bindhole update [OPTIONS]
 
 Installs bindhole from a release on GitHub, or updates it. Only --check works
 without root.

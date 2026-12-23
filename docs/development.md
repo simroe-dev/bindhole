@@ -55,7 +55,8 @@ $ sudo bash bindhole/installer/install.sh
 
 A tag makes the release. [`release.yml`](../.github/workflows/release.yml) runs all tests,
 builds with `make dist` and publishes the files that
-[`installer/get.sh`](../installer/get.sh) downloads. Do not create the release by hand.
+[`installer/online-install.sh`](../installer/online-install.sh) downloads. Do not create the
+release by hand.
 
 1. Set the new version in `README.md`, `SECURITY.md`, `web/package.json` and
    `web/package-lock.json`, and commit.
@@ -67,7 +68,7 @@ builds with `make dist` and publishes the files that
    ```
 
 A tag like `v1.2.0-rc1` makes a prerelease, which servers do not update to. To try one, run
-its own `get.sh`, from `releases/download/v1.2.0-rc1/`, with `--version v1.2.0-rc1`.
+its own `online-install.sh`, from `releases/download/v1.2.0-rc1/`, with `--version v1.2.0-rc1`.
 
 The repository has to be public, or servers cannot download from it. With immutable releases
 turned on in its settings, nobody can change the files of a published release.
