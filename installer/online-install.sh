@@ -38,7 +38,7 @@ Installs bindhole from a release on GitHub, or updates it. Only --check works
 without root.
 
   --check         only show the installed and the newest version
-  --version V     install release V, such as v1.2.0, also an older one
+  --version V     install release V, such as v1.2.1, also an older one
   --yes           do not ask any questions, not even for a password
   --tls           use TLS for the web UI
   --system-ports  port 80 in place of 8080, and with TLS 443 in place of 8443
@@ -51,7 +51,7 @@ parse_arguments() {
             --check) check=yes ;;
             --update) update=yes ;; # `bindhole update` sets it
             --version)
-                [[ "$#" -ge 2 ]] || die "--version needs a version, such as v1.2.0."
+                [[ "$#" -ge 2 ]] || die "--version needs a version, such as v1.2.1."
                 version="$2"
                 shift
                 ;;
@@ -119,7 +119,7 @@ find_target() {
         fetch latest/download/VERSION "${work}/VERSION"
         target="$(<"${work}/VERSION")"
     fi
-    is_version "${target}" || die "This is not a version, such as v1.2.0: ${target}"
+    is_version "${target}" || die "This is not a version, such as v1.2.1: ${target}"
 }
 
 show_versions() {

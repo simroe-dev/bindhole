@@ -72,7 +72,7 @@ Install bindhole with one command on the server. It needs no copy of the source:
 curl -fsSL https://github.com/simroe-dev/bindhole/releases/latest/download/online-install.sh | sudo bash
 ```
 
-Options go after `sudo bash -s --`: `--tls`, `--system-ports`, `--yes` and `--version v1.2.0`.
+Options go after `sudo bash -s --`: `--tls`, `--system-ports`, `--yes` and `--version v1.2.1`.
 To read the script before you run it:
 
 ```bash
@@ -137,8 +137,8 @@ This installs the newest release, after asking. `bindhole -up` does the same. Th
 configuration, the password, the zones and the ports stay. Nothing updates by itself.
 
 - `bindhole update --check` only shows the installed and the newest version.
-- `bindhole update --version v1.2.0` installs that release, also an older one. Releases
-  before 1.2.0 have no files to install.
+- `bindhole update --version v1.2.1` installs that release, also an older one. Releases
+  before 1.2.1 have no files to install.
 - `bindhole update --yes` asks no questions.
 
 A server with bindhole 1.1.0 or older has no `update` command yet: run the one-line command
