@@ -43,6 +43,12 @@ func (g *gate) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	client := clientAddr(r)
+	done, ok := g.logins.Admit(client)
+	if !ok {
+		refuseBusy(w)
+		return
+	}
+	defer done()
 	if !g.mayTryPassword(w, client) {
 		return
 	}
@@ -52,10 +58,11 @@ func (g *gate) login(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnauthorized, "wrong_password", "The password is wrong.")
 		return
 	}
-	// Only an admin login clears the limit. A viewer password must not open the
-	// admin one to guessing without end, as the viewer one is shared more widely.
+	// Only an admin login clears the limit and earns trust. A viewer password must not open
+	// the admin one to guessing without end, as the viewer one is shared more widely.
 	if role == auth.Admin {
 		g.logins.Forget(client)
+		g.logins.Trust(client)
 	}
 	if old, ok := g.session(r); ok {
 		g.sessions.End(old.ID)
@@ -64,6 +71,13 @@ func (g *gate) login(w http.ResponseWriter, r *http.Request) {
 	setCookie(w, r, sess.ID, 0)
 	slog.Info("web login", "client", client, "role", role)
 	writeSession(w, sess)
+}
+
+// refuseBusy answers a login that would have to wait behind too many others.
+func refuseBusy(w http.ResponseWriter) {
+	w.Header().Set("Retry-After", "1")
+	writeError(w, http.StatusServiceUnavailable, "busy",
+		"bindholed is busy checking other passwords. Try again in a moment.")
 }
 
 // roleOf finds the login that a password belongs to.
@@ -213,6 +227,7 @@ func (g *gate) knowsPassword(w http.ResponseWriter, r *http.Request, current str
 		return false
 	}
 	g.logins.Forget(client)
+	g.logins.Trust(client) // whoever set a new password has to log in again
 	return true
 }
 

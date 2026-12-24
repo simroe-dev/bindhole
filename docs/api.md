@@ -56,6 +56,9 @@ They need no login, as their messages are sealed with the keys of the servers. T
 A session is that of the admin, or of a viewer, who can only read, with `GET` requests, and
 log out.
 
+`POST /api/auth` answers 429 (`too_many_attempts`) after too many wrong passwords, and 503
+(`busy`) while too many other logins wait for their check. Both have a `Retry-After`.
+
 Scripts send the token from [`token_file`](configuration.md), which only root can read.
 bindholed takes it only from the server itself. For scripts on other computers, or behind a
 reverse proxy, set `remote_token = true` under `[auth]`.

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"strconv"
 	"strings"
 	"testing"
@@ -321,5 +322,63 @@ func TestLoginDuringPasswordChange(t *testing.T) {
 	}
 	if status := <-loggedIn; status != 401 {
 		t.Errorf("the login with the old password: got %d", status)
+	}
+}
+
+// Only so many logins wait for their password check, so that many addresses cannot keep all
+// others waiting. Where the admin has logged in from before is not held back.
+func TestLoginWhenTooManyWait(t *testing.T) {
+	o := options(t)
+	o.Proxies = []netip.Prefix{netip.MustParsePrefix("127.0.0.1/32")}
+	o.ViewerPassword = auth.NewHash("only looking")
+	s := newServer(o)
+	srv := httptest.NewServer(s)
+	t.Cleanup(srv.Close)
+	login := func(client, password string) response {
+		return newClient(t, srv).send("POST", "/api/auth", `{"password":"`+password+`"}`,
+			"X-Forwarded-For", client)
+	}
+	const admin, viewer = "198.51.100.1", "198.51.100.2"
+	if res := login(admin, testPassword); res.status != 200 {
+		t.Fatalf("admin: got %d %s", res.status, res.body)
+	}
+	if res := login(viewer, "only looking"); res.status != 200 {
+		t.Fatalf("viewer: got %d %s", res.status, res.body)
+	}
+	for i := range 32 { // more than may wait
+		s.logins.Admit(netip.AddrFrom4([4]byte{10, 0, byte(i), 1}))
+	}
+
+	// The viewer password is known to more, so it earns no trust.
+	for _, stranger := range []string{"192.0.2.1", viewer} {
+		res := login(stranger, testPassword)
+		if res.status != 503 || res.errorKey() != "busy" || res.header.Get("Retry-After") == "" {
+			t.Errorf("%s: got %d %s %q", stranger, res.status, res.body, res.header)
+		}
+	}
+	if res := login(admin, testPassword); res.status != 200 {
+		t.Errorf("from where the admin logged in: got %d %s", res.status, res.body)
+	}
+}
+
+// A password change ends the session, and whoever made it has to log in again, also when
+// their address is new.
+func TestPasswordChangeEarnsTrust(t *testing.T) {
+	o := options(t)
+	o.Proxies = []netip.Prefix{netip.MustParsePrefix("127.0.0.1/32")}
+	s := newServer(o)
+	srv := httptest.NewServer(s)
+	t.Cleanup(srv.Close)
+	c := newClient(t, srv)
+	c.mustLogin(testPassword)
+	const moved = "192.0.2.1"
+	c.expect(204, "", "PUT", "/api/auth/password",
+		`{"password":"battery staple","current_password":"correct horse"}`, "X-Forwarded-For", moved)
+	for i := range 32 {
+		s.logins.Admit(netip.AddrFrom4([4]byte{10, 0, byte(i), 1}))
+	}
+	res := c.send("POST", "/api/auth", `{"password":"battery staple"}`, "X-Forwarded-For", moved)
+	if res.status != 200 {
+		t.Errorf("got %d %s", res.status, res.body)
 	}
 }

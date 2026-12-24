@@ -298,6 +298,10 @@ hash of the web password and the API token are in `/etc/bindhole/` (mode 0600, o
 so `bindholed` takes it only from the server itself, unless `auth.remote_token` is on.
 Members of the group `bindhole` see the state of BIND and the list of zones without a
 password. After five wrong passwords, a client gets only one attempt every ten seconds.
+Passwords are checked one at a time. Only a few logins wait for that, one from each network,
+and others are told that `bindholed` is busy. This server itself and addresses that an admin
+has logged in from still get in: during a flood of logins, use such an address, or an SSH
+tunnel to `localhost` on the server.
 
 bindhole keeps zone transfers, and BIND's version and host name, [closed by
 default](docs/features.md#closed-by-default), and [recursion](docs/features.md#recursion)
