@@ -199,24 +199,42 @@ func (s *Zones) repair(ctx context.Context, zone string, old *Zone) (*Zone, erro
 	return old, s.StateDir.replace(zone, broken, tmp)
 }
 
-// checkRepair holds the locks against the newest version that bindhole can read.
+// checkRepair holds the locks against the records noted with them, as bindhole cannot read the
+// file that has these now.
 func (s *Zones) checkRepair(zone string, old *Zone) error {
-	locks, err := s.StateDir.recordLocks(zone)
-	if err != nil || len(locks) == 0 {
+	stored, err := s.StateDir.storedLocks(zone)
+	if err != nil || len(stored) == 0 {
 		return err
 	}
-	all, err := s.StateDir.stamps()
+	locks := locksOf(stored)
+	before, err := s.newestSets(zone, old, locks)
 	if err != nil {
 		return err
 	}
-	for _, stamp := range slices.Backward(all[zone]) {
-		if last, ok, err := s.snapshot(zone, stamp); err != nil {
-			return err
-		} else if ok {
-			return old.checkLocked(locks, last.lockedSets(locks))
+	for i, l := range stored {
+		if l.Kept != nil {
+			before[i] = *l.Kept
 		}
 	}
-	return nil
+	return old.checkLocked(locks, before,
+		"They cannot be unlocked while bindhole cannot read the zone file, so repair it by hand.")
+}
+
+// newestSets is what locks keep in the newest version of a zone that bindhole can read, for
+// those that have nothing noted. Without such a version, they let old pass.
+func (s *Zones) newestSets(zone string, old *Zone, locks []RecordLock) ([]lockedSet, error) {
+	all, err := s.StateDir.stamps()
+	if err != nil {
+		return nil, err
+	}
+	for _, stamp := range slices.Backward(all[zone]) {
+		if last, ok, err := s.snapshot(zone, stamp); err != nil {
+			return nil, err
+		} else if ok {
+			return last.lockedSets(locks), nil
+		}
+	}
+	return old.lockedSets(locks), nil
 }
 
 // putBack keeps the current serial, so that Update counts on from it.

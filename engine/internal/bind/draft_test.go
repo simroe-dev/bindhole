@@ -218,7 +218,7 @@ func TestBrokenZone(t *testing.T) {
 	}
 
 	// A lock also holds against a restore.
-	lock := []RecordLock{{Name: "www", Type: "A"}}
+	lock := []storedLock{{RecordLock: RecordLock{Name: "www", Type: "A"}}}
 	if err := s.StateDir.saveRecordLocks("example.test", lock); err != nil {
 		t.Fatal(err)
 	}

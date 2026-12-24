@@ -375,7 +375,7 @@ func (s *Zones) Update(ctx context.Context, name string, change func(*Zone) erro
 		return z, nil
 	}
 	// Checked here, so that no kind of change can get around a lock.
-	if err := z.checkLocked(locks, before); err != nil {
+	if err := z.checkLocked(locks, before, "Unlock them first."); err != nil {
 		return nil, err
 	}
 	if err := z.setSerial(s.nextSerial(z.SOA().Serial)); err != nil {
@@ -389,6 +389,13 @@ func (s *Zones) Update(ctx context.Context, name string, change func(*Zone) erro
 	// After named-checkzone, so that users confirm only what would work.
 	if err := s.checkGuardrails(ctx, &prior, z); err != nil {
 		return nil, err
+	}
+	// The locked records are as before, so this holds even if the file is not replaced. It
+	// takes in what someone has changed in them by hand.
+	if len(locks) > 0 {
+		if err := s.StateDir.saveRecordLocks(z.Name(), z.noted(locks)); err != nil {
+			return nil, err
+		}
 	}
 	if err := s.StateDir.replace(z.Name(), old, tmp); err != nil {
 		return nil, err

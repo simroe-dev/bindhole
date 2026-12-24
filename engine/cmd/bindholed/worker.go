@@ -62,6 +62,9 @@ func runWorker(ctx context.Context, configPath string, at sockets) error {
 	servers = append(servers, openSyncSocket(at, queue)...)
 	warnReadOnly(cfg.StateDir, cfg.Bind.ZoneDir)
 	applyDefaults(ctx, conf, used.rndc) // before the API can change named.conf
+	if err := options.Zones.NoteLockedRecords(ctx); err != nil {
+		slog.Warn("cannot note the records of locks", "error", err)
+	}
 	defer startSampler(ctx, options.Traffic, conf)()
 	defer startSharing(ctx, shared)()
 	slog.Info("bindholed worker started", "version", version)

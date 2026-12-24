@@ -21,18 +21,24 @@ works() {
     [[ -z "$(systemctl list-units --failed --plain --no-legend 'bindhole*')" ]]
 }
 
+# request METHOD PATH [CURL OPTION]...: without the scripts, which are those of
+# the new version. The certificate is self-signed.
+request() {
+    curl --silent --show-error --fail --insecure --request "$1" \
+        --header "Authorization: Bearer $(</etc/bindhole/token)" \
+        --header 'Content-Type: application/json' \
+        "https://127.0.0.1:8443/api/$2" "${@:3}"
+}
+
 @test "The old release works" {
     copy_release
     check 0 install_old
     echo "${password}" | bindhole password
-    # Not create_zone, whose scripts are those of the new version. The certificate is
-    # self-signed.
-    curl --silent --show-error --fail --insecure --output /dev/null \
-        --header "Authorization: Bearer $(</etc/bindhole/token)" \
-        --header 'Content-Type: application/json' https://127.0.0.1:8443/api/zones \
-        --data '{"name": "kept.test", "records": [
-            {"name": "@", "type": "NS", "data": ["ns1"]},
+    request POST zones --output /dev/null --data '{"name": "kept.test",
+        "records": [{"name": "@", "type": "NS", "data": ["ns1"]},
             {"name": "ns1", "type": "A", "data": ["192.0.2.1"]}]}'
+    request POST zones/kept.test/locks --output /dev/null \
+        --data '{"name": "ns1", "type": "A"}'
     bindhole reload
     works
 }
@@ -45,6 +51,9 @@ works() {
     [[ "$(bindholed --get tls)" == true ]]
     check 0 systemctl is-active bindholed bindholed-worker bindholed-helper bindholed-sync
     works
+    # The lock of the old release now notes what it keeps.
+    jq -e '.[0].kept.records | contains("192.0.2.1")' \
+        /var/lib/bindhole/locks/kept.test.json >/dev/null
     # The first change of a zone that the old version has made.
     api POST zones/kept.test/records '{"name": "www", "type": "A", "data": ["192.0.2.80"]}' >/dev/null
     check 0 bindhole reload
@@ -61,12 +70,15 @@ works() {
     check 0 install_old
     works
     check 0 systemctl is-active bindholed
+    request GET zones/kept.test/locks |
+        jq -e '.locks[0].name == "ns1"' >/dev/null
     check 0 install_new
     check 0 systemctl is-active bindholed bindholed-worker bindholed-helper bindholed-sync
     works
 }
 
 @test "--purge also removes what the old release has made" {
+    request DELETE 'zones/kept.test/locks?name=ns1&type=A'
     check 0 bash /usr/lib/bindhole/uninstall.sh --purge --yes
     [[ ! -e /etc/bindhole && ! -e /var/lib/bindhole ]]
     check 0 systemctl is-active named

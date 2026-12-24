@@ -318,3 +318,114 @@ func TestCreateForgetsLocks(t *testing.T) {
 	}
 	wantLines(t, "locks", lockList(t, s, z), nil)
 }
+
+// breakZone makes the file of example.test one that bindhole cannot read.
+func breakZone(t *testing.T, s *Zones) {
+	t.Helper()
+	s.put(t, "example.test", "$GENERATE 1-2 host$ A 192.0.2.$\n")
+}
+
+// addAll adds records to example.test, each as a change of its own.
+func addAll(t *testing.T, s *Zones, records ...string) {
+	t.Helper()
+	for _, line := range records {
+		if _, err := s.add(t, "example.test", line); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func setLocks(t *testing.T, s *Zones, locks ...RecordLock) {
+	t.Helper()
+	if err := s.SetRecordLocks(t.Context(), "example.test", locks); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// oldLock stores the lock of www A without its records, as bindhole 1.3.1 did.
+func oldLock(t *testing.T, s *Zones) {
+	t.Helper()
+	lock(t, s, RecordLock{Name: "www", Type: "A"})
+	writeFile(t, s.StateDir.locksPath("example.test"), `[{"name": "www", "type": "A"}]`)
+}
+
+// A lock can be newer than every version, and a file that bindhole cannot read says nothing
+// about the records that it held.
+func TestLockStopsRestoreOverABrokenFile(t *testing.T) {
+	www := RecordLock{Name: "www", Type: "A"}
+	ways := map[string]func(*testing.T, *Zones){
+		"locked here":       func(t *testing.T, s *Zones) { lock(t, s, www) },
+		"locked by another": func(t *testing.T, s *Zones) { setLocks(t, s, www) },
+		"locked by 1.3.1": func(t *testing.T, s *Zones) {
+			oldLock(t, s)
+			if err := s.NoteLockedRecords(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+		},
+	}
+	for name, lockIt := range ways {
+		t.Run(name, func(t *testing.T) {
+			s := testZones(t)
+			lockedZone(t, s)
+			addAll(t, s, "www 300 A 192.0.2.2")
+			id := history(t, s, "example.test", 1)[0].ID
+			lockIt(t, s)
+			breakZone(t, s)
+
+			_, err := s.Restore(t.Context(), "example.test", id)
+			wantError(t, "restore", err, RecordLocked, "www A. They cannot be unlocked")
+		})
+	}
+}
+
+// What a lock holds follows what bindhole writes, a change by hand before that included.
+func TestLockLetsRestoreOverABrokenFile(t *testing.T) {
+	s := testZones(t)
+	lockedZone(t, s, RecordLock{Name: "www", Type: "A"})
+	text := read(t, s.File("example.test"))
+	s.put(t, "example.test", strings.Replace(text, "192.0.2.1", "192.0.2.9", 1))
+	addAll(t, s, "mail A 192.0.2.5", "ftp A 192.0.2.6")
+	id := history(t, s, "example.test", 2)[0].ID
+	breakZone(t, s)
+
+	z, err := s.Restore(t.Context(), "example.test", id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := z.Records("www", "A"); len(got) != 1 || got[0].Data[0] != "192.0.2.9" {
+		t.Errorf("www: got %+v", got)
+	}
+}
+
+// Until its records are noted, a lock is held against the newest version that bindhole reads.
+func TestLockWithoutRecordsStopsRestore(t *testing.T) {
+	s := testZones(t)
+	lockedZone(t, s)
+	addAll(t, s, "www 300 A 192.0.2.2", "mail A 192.0.2.5")
+	id := history(t, s, "example.test", 2)[1].ID
+	oldLock(t, s)
+	breakZone(t, s)
+
+	if err := s.NoteLockedRecords(t.Context()); err != nil {
+		t.Fatalf("notes of a broken file: %v", err)
+	}
+	_, err := s.Restore(t.Context(), "example.test", id)
+	wantError(t, "restore", err, RecordLocked, "www A")
+}
+
+// A damaged lock file does not keep the records of other locks from being noted.
+func TestNoteLockedRecordsPastADamagedFile(t *testing.T) {
+	s := testZones(t)
+	lockedZone(t, s)
+	oldLock(t, s)
+	writeFile(t, s.StateDir.locksPath("damaged.test"), "not JSON")
+
+	err := s.NoteLockedRecords(t.Context())
+	if err == nil || !strings.Contains(err.Error(), "damaged.test.json") {
+		t.Errorf("got %v", err)
+	}
+	stored, err := s.StateDir.storedLocks("example.test")
+	if err != nil || len(stored) != 1 || stored[0].Kept == nil {
+		t.Errorf("the lock is %+v, %v", stored, err)
+	}
+}

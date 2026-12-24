@@ -25,6 +25,14 @@ type RecordLock struct {
 
 const maxLockComment = 256 // as in Route 53
 
+// storedLock is a lock as it is kept, with the records that it held when bindhole last saw
+// them: what a restore over a zone file that bindhole cannot read is held against. Locks of
+// bindhole 1.3.1 and older have none.
+type storedLock struct {
+	RecordLock
+	Kept *lockedSet `json:"kept,omitempty"`
+}
+
 // Covers reports whether r is one of the records that l keeps.
 func (l RecordLock) Covers(r Record) bool {
 	return l.Type == r.Type && strings.EqualFold(l.Name, r.Name)
@@ -84,7 +92,7 @@ func (s *Zones) LockRecords(ctx context.Context, zone string, want RecordLock) (
 	}
 	locks = append(locks, l)
 	slices.SortFunc(locks, compareLocks)
-	return l, s.StateDir.saveRecordLocks(z.Name(), locks)
+	return l, s.StateDir.saveRecordLocks(z.Name(), z.noted(locks))
 }
 
 // UnlockRecords allows changes of the records of a name and type again.
@@ -110,7 +118,7 @@ func (s *Zones) UnlockRecords(ctx context.Context, zone string, which RecordLock
 	if i < 0 {
 		return refuse(LockNotFound, "The %s records of %s are not locked.", l.Type, l.Name)
 	}
-	return s.StateDir.saveRecordLocks(z.Name(), slices.Delete(locks, i, i+1))
+	return s.StateDir.saveRecordLocks(z.Name(), z.noted(slices.Delete(locks, i, i+1)))
 }
 
 // SetRecordLocks replaces the locks of a zone by those that the servers of a cluster keep.
@@ -131,7 +139,44 @@ func (s *Zones) SetRecordLocks(ctx context.Context, name string, locks []RecordL
 		}
 	}
 	slices.SortFunc(checked, compareLocks)
-	return s.StateDir.saveRecordLocks(z.Name(), checked)
+	return s.StateDir.saveRecordLocks(z.Name(), z.noted(checked))
+}
+
+// NoteLockedRecords notes the records of locks that have none noted. Those of a zone file that
+// bindhole cannot read wait for a later start.
+func (s *Zones) NoteLockedRecords(ctx context.Context) error {
+	files, err := os.ReadDir(filepath.Join(s.StateDir.Dir, "locks"))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("look for locks: %w", err)
+	}
+	var failed []error
+	for _, file := range files {
+		if zone, ok := strings.CutSuffix(file.Name(), ".json"); ok {
+			failed = append(failed, s.noteLocked(ctx, zone))
+		}
+	}
+	return errors.Join(failed...)
+}
+
+func (s *Zones) noteLocked(ctx context.Context, zone string) error {
+	unlock, err := s.lock(ctx, zone)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	stored, err := s.StateDir.storedLocks(zone)
+	unnoted := func(l storedLock) bool { return l.Kept == nil }
+	if err != nil || !slices.ContainsFunc(stored, unnoted) {
+		return err
+	}
+	_, z, err := s.load(zone)
+	if _, refused := errors.AsType[*Error](err); refused {
+		return nil // the zone is gone, or bindhole cannot read it
+	}
+	if err != nil {
+		return err
+	}
+	return s.StateDir.saveRecordLocks(z.Name(), z.noted(locksOf(stored)))
 }
 
 // compareLocks orders locks as they are kept, by name and type.
@@ -141,8 +186,8 @@ func compareLocks(a, b RecordLock) int {
 
 // lockedSet is what one lock keeps.
 type lockedSet struct {
-	records string // with their TTLs
-	away    bool   // a delegation has named refer clients elsewhere for the name
+	Records string `json:"records"`        // with their TTLs
+	Away    bool   `json:"away,omitempty"` // a delegation has named refer clients elsewhere
 }
 
 // lockedSets describes what each lock keeps, to notice an edit that changes it
@@ -158,10 +203,28 @@ func (z *Zone) lockedSets(locks []RecordLock) []lockedSet {
 			}
 		}
 		slices.Sort(lines) // records may move in the file
-		sets[i].records = strings.Join(lines, "\n")
-		sets[i].away = slices.ContainsFunc(delegated, l.delegatedAwayBy(z.name))
+		sets[i].Records = strings.Join(lines, "\n")
+		sets[i].Away = slices.ContainsFunc(delegated, l.delegatedAwayBy(z.name))
 	}
 	return sets
+}
+
+// noted gives locks the records that they hold in z, to be stored with them.
+func (z *Zone) noted(locks []RecordLock) []storedLock {
+	sets := z.lockedSets(locks)
+	stored := make([]storedLock, len(locks))
+	for i, l := range locks {
+		stored[i] = storedLock{RecordLock: l, Kept: &sets[i]}
+	}
+	return stored
+}
+
+func locksOf(stored []storedLock) []RecordLock {
+	locks := make([]RecordLock, len(stored))
+	for i, l := range stored {
+		locks[i] = l.RecordLock
+	}
+	return locks
 }
 
 // delegations returns the names below the zone's own that have NS records.
@@ -189,25 +252,25 @@ func (l RecordLock) delegatedAwayBy(zone string) func(string) bool {
 }
 
 // checkLocked refuses an edit of a locked record; before is what lockedSets gave
-// ahead of the edit.
-func (z *Zone) checkLocked(locks []RecordLock, before []lockedSet) error {
+// ahead of the edit, and remedy tells the user what to do.
+func (z *Zone) checkLocked(locks []RecordLock, before []lockedSet, remedy string) error {
 	var changed, delegated []RecordLock
 	for i, set := range z.lockedSets(locks) {
 		switch {
-		case set.records != before[i].records:
+		case set.Records != before[i].Records:
 			changed = append(changed, locks[i])
-		case set.away && !before[i].away:
+		case set.Away && !before[i].Away:
 			delegated = append(delegated, locks[i])
 		}
 	}
 	if len(changed) > 0 {
-		return refuse(RecordLocked, "This would change locked records: %s. Unlock them first.",
-			lockNames(changed))
+		return refuse(RecordLocked, "This would change locked records: %s. %s",
+			lockNames(changed), remedy)
 	}
 	if len(delegated) > 0 {
 		return refuse(RecordLocked,
-			"This would delegate locked names to other name servers: %s. Unlock them first.",
-			lockNames(delegated))
+			"This would delegate locked names to other name servers: %s. %s",
+			lockNames(delegated), remedy)
 	}
 	return nil
 }
@@ -241,6 +304,14 @@ func (d StateDir) locksPath(zone string) string {
 }
 
 func (d StateDir) recordLocks(zone string) ([]RecordLock, error) {
+	stored, err := d.storedLocks(zone)
+	if len(stored) == 0 {
+		return nil, err
+	}
+	return locksOf(stored), nil
+}
+
+func (d StateDir) storedLocks(zone string) ([]storedLock, error) {
 	path := d.locksPath(zone)
 	data, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -249,7 +320,7 @@ func (d StateDir) recordLocks(zone string) ([]RecordLock, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read the locks of %s: %w", zone, err)
 	}
-	var locks []RecordLock
+	var locks []storedLock
 	if err := json.Unmarshal(data, &locks); err != nil {
 		return nil, fmt.Errorf("read %s: %w", path, err)
 	}
@@ -257,7 +328,7 @@ func (d StateDir) recordLocks(zone string) ([]RecordLock, error) {
 }
 
 // saveRecordLocks leaves no file behind for a zone without locks.
-func (d StateDir) saveRecordLocks(zone string, locks []RecordLock) error {
+func (d StateDir) saveRecordLocks(zone string, locks []storedLock) error {
 	path := d.locksPath(zone)
 	if len(locks) == 0 {
 		err := os.Remove(path)

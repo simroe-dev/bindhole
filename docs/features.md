@@ -25,8 +25,9 @@ If `more` is true, there are older ones: add `?before=` with the `id` of the las
 get them.
 
 If bindhole cannot read the zone file any more, `broken` says why, and the newest version is
-`unreadable`: bindhole cannot tell what changed. A restore then replaces the file, and
-[locks](#locks) hold against the newest version that bindhole can read.
+`unreadable`: bindhole cannot tell what changed. A restore then replaces the file.
+[Locks](#locks) hold against the records as bindhole last saw them, and cannot be removed
+while the file is broken: if a version would change them, repair the file by hand.
 
 bindhole cannot restore a backup of `named.conf`. Copy it over the file that it belongs
 to, check it with `named-checkconf`, and run `bindhole reconfig`.
