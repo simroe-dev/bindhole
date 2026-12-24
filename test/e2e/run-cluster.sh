@@ -185,6 +185,25 @@ check_changes() {
     agree example.test www.example.test 192.0.2.11
 }
 
+# check_lost_files: a server whose zone directory is empty, like that of a disk
+# which is not mounted, deletes nothing on the others.
+check_lost_files() {
+    local dir
+    dir="$(on ns2 bindholed --get bind.zone_dir)"
+    on ns2 mv "${dir}" "${dir}.away"
+    on ns2 mkdir "${dir}"
+    api ns2 "POST bind/reload" >/dev/null
+    becomes true field ns2 "GET cluster" '.problems | has("example.test")'
+    sleep 5 # longer than a change takes to arrive
+    becomes 192.0.2.11 answer_of ns1 www.example.test
+    becomes 192.0.2.11 answer_of ns3 www.example.test
+    on ns2 rmdir "${dir}"
+    on ns2 mv "${dir}.away" "${dir}"
+    api ns2 "POST bind/reload" >/dev/null
+    agree example.test www.example.test 192.0.2.11
+    becomes false field ns2 "GET cluster" '.problems | has("example.test")'
+}
+
 check_partition() {
     "${container[@]}" network disconnect "${network}" bindhole-ns3
     set_www ns1 192.0.2.12
@@ -244,6 +263,18 @@ check_removal() {
     becomes 1 field ns1 "GET cluster" '.members | length'
 }
 
+# check_purge: uninstall.sh --purge leaves the cluster before it deletes the
+# zones.
+check_purge() {
+    api ns1 "DELETE zones/example.test/locks?name=www&type=A" >/dev/null
+    join_cluster ns2 ns1
+    becomes ok status_of ns2
+    on ns2 bash /usr/lib/bindhole/uninstall.sh --purge --yes
+    sleep 5 # longer than a change takes to arrive
+    becomes 192.0.2.12 answer_of ns1 www.example.test
+    becomes 1 field ns1 "GET cluster" '.members | length'
+}
+
 show_logs() {
     local server
     for server in "${servers[@]}"; do
@@ -285,7 +316,7 @@ main() {
     done
 
     local step
-    for step in join changes partition locks_and_zones removal; do
+    for step in join changes lost_files partition locks_and_zones removal purge; do
         echo "==> cluster: ${step//_/ }"
         "check_${step}"
     done

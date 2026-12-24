@@ -107,6 +107,7 @@ func (s *Share) applyZone(
 		return nil
 	case !view.Exists && !hasFile:
 		delete(s.kept.Published, zone)
+		delete(s.kept.Unshared, zone) // such as fileGone
 		return nil
 	case hasFile != known: // added or deleted here, and not applied yet
 		return bind.ErrEdited

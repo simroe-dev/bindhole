@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -443,8 +444,11 @@ func (s *Zones) remove(
 		_ = os.Remove(s.StateDir.backupPath(z.Name(), stamp))
 		return nil, err
 	}
-	// The zone is gone. Without the mark, the history only calls this a change.
-	_ = s.StateDir.markDeletion(z.Name(), stamp)
+	// The zone is gone. Without the mark, the history only calls this a change, and the other
+	// servers of a cluster keep the zone.
+	if err := s.StateDir.markDeletion(z.Name(), stamp); err != nil {
+		slog.Warn("cannot note the deletion of a zone", "zone", z.Name(), "error", err)
+	}
 	return z, nil
 }
 

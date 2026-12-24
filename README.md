@@ -143,7 +143,9 @@ BIND goes on serving all zones, with what bindhole closed still closed, and if
 [statistics](docs/features.md#statistics) or the [query log](docs/features.md#query-log) were
 on, they stay on. With `--purge`, the script also deletes bindhole's zones, backups and
 configuration, and removes what it added to `named.conf`. For that, `bindholed` has to be
-running and no zone can have a [lock](docs/features.md#locks). It never removes BIND itself, or zones that you added to `named.conf` yourself.
+running and no zone can have a [lock](docs/features.md#locks). It never removes BIND itself, or
+zones that you added to `named.conf` yourself. A server of a
+[cluster](docs/features.md#clusters) leaves it first, so the others keep the zones.
 
 ## Updating
 

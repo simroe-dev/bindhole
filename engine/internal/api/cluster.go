@@ -12,6 +12,7 @@ import (
 
 	"bindhole/engine/internal/bind"
 	"bindhole/engine/internal/cluster"
+	"bindhole/engine/internal/courier"
 	"bindhole/engine/internal/share"
 )
 
@@ -26,6 +27,8 @@ type Cluster interface {
 	Join(context.Context, share.JoinRequest) (share.Preview, error)
 	Leave(context.Context) error
 	Remove(context.Context, cluster.NodeID) error
+	ExpectJoin(ticket string) error
+	ExpectSync(ticket string) error
 	AnswerJoin(body []byte, client netip.Addr) ([]byte, error)
 	AnswerSync(body []byte) ([]byte, error)
 }
@@ -143,26 +146,45 @@ func (s *server) dismissConflict(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// peerMessage is how a route takes the message of another server.
+type peerMessage struct {
+	limit  int64
+	expect func(ticket string) error // before the message is read
+	answer func(body []byte) ([]byte, error)
+}
+
 // peerJoin and peerSync are for other servers, without a login: their sealed messages prove
 // who they are.
 func (s *server) peerJoin(w http.ResponseWriter, r *http.Request) {
-	s.answerPeer(w, r, maxBodySize, func(body []byte) ([]byte, error) {
+	answer := func(body []byte) ([]byte, error) {
 		return s.cluster.AnswerJoin(body, clientAddr(r))
+	}
+	s.answerPeer(w, r, peerMessage{
+		limit:  maxBodySize,
+		expect: s.cluster.ExpectJoin,
+		answer: answer,
 	})
 }
 
 func (s *server) peerSync(w http.ResponseWriter, r *http.Request) {
-	s.answerPeer(w, r, maxSyncSize, s.cluster.AnswerSync)
+	s.answerPeer(w, r, peerMessage{
+		limit:  maxSyncSize,
+		expect: s.cluster.ExpectSync,
+		answer: s.cluster.AnswerSync,
+	})
 }
 
-// answerPeer slows down those whose messages are refused, and reads only a few at once, as
-// only the whole message can be checked.
-func (s *server) answerPeer(
-	w http.ResponseWriter, r *http.Request, limit int64, answer func([]byte) ([]byte, error),
-) {
+// answerPeer slows down those whose messages are refused. It reads only a few at once, as only
+// the whole message can be checked, and only with a fitting ticket, so that others cannot
+// hold all of these with slow ones.
+func (s *server) answerPeer(w http.ResponseWriter, r *http.Request, message peerMessage) {
 	client := clientAddr(r)
 	if wait := s.peerLimit.Attempt(client); wait > 0 {
 		writeError(w, http.StatusTooManyRequests, "too_many_attempts", "Too many refused messages.")
+		return
+	}
+	if err := message.expect(r.Header.Get(courier.TicketHeader)); err != nil {
+		refusePeer(w, r, err)
 		return
 	}
 	select {
@@ -172,7 +194,7 @@ func (s *server) answerPeer(
 		writeError(w, http.StatusServiceUnavailable, "busy", "Too many messages at once.")
 		return
 	}
-	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, limit))
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, message.limit))
 	if tooBig := new(http.MaxBytesError); errors.As(err, &tooBig) {
 		writeTooLarge(w)
 		return
@@ -180,14 +202,19 @@ func (s *server) answerPeer(
 	if err != nil {
 		return // the client has gone
 	}
-	out, err := answer(body)
+	out, err := message.answer(body)
 	if err != nil {
-		slog.Warn("refused a message of another server", "client", client, "error", err)
-		// Like a viewer, another server need not learn what failed inside.
-		bindError(w, r.WithContext(context.WithValue(r.Context(), viewing{}, true)), err)
+		refusePeer(w, r, err)
 		return
 	}
 	s.peerLimit.Forget(client)
 	w.Header().Set("Content-Type", "application/json")
 	_, _ = w.Write(out) // fails only if the client is gone
+}
+
+// refusePeer says why to another server, which like a viewer need not learn what failed
+// inside.
+func refusePeer(w http.ResponseWriter, r *http.Request, err error) {
+	slog.Warn("refused a message of another server", "client", clientAddr(r), "error", err)
+	bindError(w, r.WithContext(context.WithValue(r.Context(), viewing{}, true)), err)
 }

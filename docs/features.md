@@ -399,6 +399,10 @@ half-done edits stay where they are. Locks, defaults and passwords are shared at
 other servers apply what arrives by themselves, but a zone with changes that are not applied
 there waits for them, and the web UI says so. All servers give a zone the same serial.
 
+A zone is deleted on the other servers only if you delete it with bindhole. A zone file that is
+gone for another reason, such as a disk that is not mounted, deletes nothing: the others keep
+the zone, and the Servers page says so. So delete a zone with bindhole, not by hand.
+
 ### Conflicts
 
 Where two servers change the same records without knowing of each other, the later change
@@ -416,7 +420,8 @@ wins. The other one is listed under Settings, Servers, with "Use this one instea
 `sudo bindhole cluster remove ns3` takes a server out, or "Remove" on the Servers page, and
 `sudo bindhole cluster leave` takes this one out. A removed server does not come back with its
 old keys: it has to join again. It keeps its zones and password hashes, so change the
-passwords after removing one that you no longer trust.
+passwords after removing one that you no longer trust. `uninstall.sh --purge` leaves the
+cluster before it deletes the zones, so the other servers keep them.
 
 `bindhole cluster status` shows the servers, when each was last reached, and what waits or
 does not work.

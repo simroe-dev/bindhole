@@ -348,7 +348,8 @@ some.
 Removes bindhole, and leaves BIND and its zones alone. With
 .BR \-\-purge ,
 it also deletes the zones, the backups and the configuration of bindhole. It deletes
-nothing if a zone has locks.
+nothing if a zone has locks. A server of a cluster leaves it first, so that the other
+servers keep the zones.
 .TP
 .I /usr/lib/bindhole/online-install.sh
 What

@@ -245,10 +245,13 @@ func (d StateDir) isDeletion(name, stamp string) bool {
 }
 
 // stamps returns each file's backup times, oldest first.
-func (d StateDir) stamps() (map[string][]string, error) {
-	entries, err := os.ReadDir(filepath.Join(d.Dir, "backups")) // sorted by name, so by time
+func (d StateDir) stamps() (map[string][]string, error) { return d.stampsIn("backups") }
+
+// stampsIn is stamps for one of the directories that name their files like backups.
+func (d StateDir) stampsIn(dir string) (map[string][]string, error) {
+	entries, err := os.ReadDir(filepath.Join(d.Dir, dir)) // sorted by name, so by time
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return nil, fmt.Errorf("look for backups: %w", err)
+		return nil, fmt.Errorf("look for %s: %w", dir, err)
 	}
 	stamps := map[string][]string{}
 	for _, e := range entries {

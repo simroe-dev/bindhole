@@ -2,6 +2,8 @@ package api
 
 import (
 	"context"
+	"fmt"
+	"net"
 	"net/netip"
 	"slices"
 	"strings"
@@ -10,6 +12,7 @@ import (
 
 	"bindhole/engine/internal/bind"
 	"bindhole/engine/internal/cluster"
+	"bindhole/engine/internal/courier"
 	"bindhole/engine/internal/share"
 )
 
@@ -17,7 +20,18 @@ import (
 type fakeCluster struct {
 	logins share.Logins
 	calls  []string
-	refuse bool // the messages of other servers
+	refuse bool   // the messages of other servers
+	ticket string // that these need, none if empty
+}
+
+func (f *fakeCluster) ExpectJoin(ticket string) error { return f.expect(ticket) }
+func (f *fakeCluster) ExpectSync(ticket string) error { return f.expect(ticket) }
+
+func (f *fakeCluster) expect(ticket string) error {
+	if f.ticket != "" && ticket != f.ticket {
+		return &bind.Error{Key: share.Refused, Message: "no ticket"}
+	}
+	return nil
 }
 
 func (f *fakeCluster) Attach(l share.Logins) { f.logins = l }
@@ -123,6 +137,40 @@ func TestRefusedMessagesSlowDownTheirSender(t *testing.T) {
 	if !strings.Contains(res.body, "refused") {
 		t.Errorf("says %s", res.body)
 	}
+}
+
+func TestMessagesWithoutTheirTicketAreNotRead(t *testing.T) {
+	c, f := clusterClient(t)
+	f.ticket = "fits"
+	for _, path := range []string{"/api/cluster/join", "/api/cluster/sync"} {
+		c.expect(403, share.Refused, "POST", path, `{}`)
+		c.expect(200, "", "POST", path, `{}`, courier.TicketHeader, "fits")
+	}
+	if len(f.calls) != 2 {
+		t.Errorf("read %q", f.calls)
+	}
+}
+
+// Without a ticket, a slow sender takes none of the places for messages.
+func TestSlowSendersWithoutATicketBlockNobody(t *testing.T) {
+	o := options(t)
+	o.Cluster = &fakeCluster{ticket: "fits"}
+	srv := serve(t, o)
+	for range atOnce {
+		conn, err := net.Dial("tcp", srv.Listener.Addr().String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { conn.Close() })
+		_, err = fmt.Fprint(conn, "POST /api/cluster/sync HTTP/1.1\r\nHost: peer\r\n"+
+			"Content-Type: application/json\r\nContent-Length: 100\r\n\r\n{")
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	time.Sleep(200 * time.Millisecond) // so that they are being handled
+	c := newClient(t, srv)
+	c.expect(200, "", "POST", "/api/cluster/sync", `{}`, courier.TicketHeader, "fits")
 }
 
 func TestInviteUsesTheNameThatTheAdminReached(t *testing.T) {

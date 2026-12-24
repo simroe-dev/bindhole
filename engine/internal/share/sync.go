@@ -3,11 +3,13 @@ package share
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"log/slog"
 	"maps"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -35,6 +37,7 @@ const (
 const (
 	syncKind   = "sync"
 	answerKind = "answer"
+	ticketKind = "ticket" // see Share.ticket
 )
 
 // envelope is what goes over the network: the box can be read by its addressee only.
@@ -149,13 +152,11 @@ func errorText(err error) string {
 // the same.
 func (s *Share) exchange(ctx context.Context, id cluster.NodeID, member cluster.Member) error {
 	for range maxRounds {
-		box, body, err := s.request(id, member)
+		box, req, err := s.request(id, member)
 		if err != nil {
 			return err
 		}
-		answer, err := s.Courier.Do(ctx, courier.Request{
-			URL: member.URL + syncPath, Cert: member.Cert, Body: body,
-		})
+		answer, err := s.Courier.Do(ctx, req)
 		if err != nil {
 			return err
 		}
@@ -168,22 +169,44 @@ func (s *Share) exchange(ctx context.Context, id cluster.NodeID, member cluster.
 }
 
 // request returns a sync message for a server, and its box.
-func (s *Share) request(id cluster.NodeID, member cluster.Member) (box, body []byte, err error) {
+func (s *Share) request(
+	id cluster.NodeID, member cluster.Member,
+) ([]byte, courier.Request, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.node == nil {
-		return nil, nil, fmt.Errorf("this server has left the cluster")
+		return nil, courier.Request{}, fmt.Errorf("this server has left the cluster")
 	}
 	msg := message{Kind: syncKind, To: id, Digest: s.node.State.Digest()}
 	if known := s.peer(id).digest; known != nil {
 		msg.State, msg.More = batch(s.node.State.Lacking(known))
 	}
-	box, err = s.seal(member.Key, msg)
+	return s.post(member, msg)
+}
+
+// post returns the request that sends msg, a sync, to member, and the box in it. The caller
+// holds mu.
+func (s *Share) post(member cluster.Member, msg message) ([]byte, courier.Request, error) {
+	req := courier.Request{URL: member.URL + syncPath, Cert: member.Cert}
+	box, err := s.seal(member.Key, msg)
 	if err != nil {
-		return nil, nil, err
+		return nil, req, err
 	}
-	body, err = json.Marshal(envelope{From: s.kept.ID, Box: box})
-	return box, body, err
+	if req.Ticket, err = s.ticket(member.Key, msg.To); err != nil {
+		return nil, req, err
+	}
+	req.Body, err = json.Marshal(envelope{From: s.kept.ID, Box: box})
+	return box, req, err
+}
+
+// ticket shows the server to, which has key, who sends. It is small and sealed, so that the
+// server can check it before it reads the rest.
+func (s *Share) ticket(key []byte, to cluster.NodeID) (string, error) {
+	box, err := s.seal(key, message{Kind: ticketKind, To: to})
+	if err != nil {
+		return "", err
+	}
+	return string(s.kept.ID) + " " + base64.RawURLEncoding.EncodeToString(box), nil
 }
 
 // seal fills in who sends msg and when, and seals it for the holder of key.
@@ -278,6 +301,27 @@ func batch(state cluster.State) (cluster.State, bool) {
 		fitting.Zones[zone] = state.Zones[zone]
 	}
 	return fitting, false
+}
+
+// ExpectSync refuses a sync unless its ticket shows that a server of the cluster sends it. The
+// API asks before it reads the message, so that nobody else can keep it busy with slow ones.
+func (s *Share) ExpectSync(ticket string) error {
+	from, text, _ := strings.Cut(ticket, " ")
+	box, err := base64.RawURLEncoding.DecodeString(text)
+	if err != nil {
+		return refuse(Refused, "This is no message of a cluster.")
+	}
+	id := cluster.NodeID(from)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	member, err := s.memberCalled(id)
+	if err != nil {
+		return err
+	}
+	if _, err := s.open(member.Key, box, ticketKind, id); err != nil {
+		return refuse(Refused, "%v", err)
+	}
+	return nil
 }
 
 // AnswerSync answers the sync of another server with what that one lacks.

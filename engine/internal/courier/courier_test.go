@@ -42,6 +42,9 @@ func other(t *testing.T) *httptest.Server {
 			return
 		}
 		body, _ := io.ReadAll(r.Body)
+		if ticket := r.Header.Get(TicketHeader); ticket != "" {
+			body = append(body, " with "+ticket...)
+		}
 		w.Write(append([]byte("got "), body...))
 	}))
 	t.Cleanup(s.Close)
@@ -51,8 +54,9 @@ func other(t *testing.T) *httptest.Server {
 func TestPinnedCertificateIsTrusted(t *testing.T) {
 	q, s := start(t), other(t)
 	pin := sha256.Sum256(s.Certificate().Raw)
-	body, err := q.Do(t.Context(), Request{URL: s.URL, Cert: pin[:], Body: []byte("hello")})
-	if err != nil || string(body) != "got hello" {
+	body, err := q.Do(t.Context(),
+		Request{URL: s.URL, Cert: pin[:], Ticket: "a ticket", Body: []byte("hello")})
+	if err != nil || string(body) != "got hello with a ticket" {
 		t.Fatalf("%q, %v", body, err)
 	}
 }

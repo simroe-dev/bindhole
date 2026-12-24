@@ -131,6 +131,17 @@ func (s *Zones) Deleted() ([]string, error) {
 	return names, nil
 }
 
+// DeletedSince reports whether bindhole itself has deleted the zone since t. A zone file that
+// is gone for another reason, such as a disk that is not mounted, does not count.
+func (s *Zones) DeletedSince(zone string, t time.Time) (bool, error) {
+	marks, err := s.StateDir.stampsIn("deletions")
+	if err != nil || len(marks[zone]) == 0 {
+		return false, err
+	}
+	last, _ := parseStamp(marks[zone][len(marks[zone])-1]) // stampsIn has checked it
+	return last.After(t), nil
+}
+
 // Restore brings back an earlier version of a zone, even of a deleted one, with
 // a new serial.
 func (s *Zones) Restore(ctx context.Context, name, id string) (*Zone, error) {

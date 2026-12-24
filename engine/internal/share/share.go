@@ -118,6 +118,7 @@ type published struct {
 	Settings settings                       `json:"settings"`
 	Sets     map[cluster.Name]cluster.RRSet `json:"sets"`
 	Locks    map[cluster.Name]string        `json:"locks"` // comments
+	Read     time.Time                      `json:"read"`  // when the file held this
 }
 
 type settings struct {
@@ -334,7 +335,7 @@ func (s *Share) publishZones(done bind.Need, start time.Time) error {
 	for _, name := range names {
 		failed = append(failed, s.publishZone(name, done, start))
 	}
-	s.forget(names)
+	failed = append(failed, s.forget(names))
 	return errors.Join(failed...)
 }
 
@@ -423,17 +424,44 @@ func (s *Share) seeOwn(zone string) {
 	}
 }
 
-// forget deletes the published zones that are gone.
-func (s *Share) forget(names []string) {
-	gone := func(name string) bool { return !slices.Contains(names, name) }
+// fileGone says why a published zone without a file is neither shared nor deleted.
+const fileGone = "The zone file is gone, but bindhole has not deleted the zone, so the other servers keep it. Put the file back; to delete the zone everywhere, then delete it with bindhole."
+
+// forget deletes the published zones that bindhole has deleted here. names are the zones with
+// a file.
+func (s *Share) forget(names []string) error {
+	here := func(name string) bool { return slices.Contains(names, name) }
+	var failed []error
 	for _, name := range slices.Sorted(maps.Keys(s.kept.Published)) {
-		if gone(name) {
-			s.node.At(name, s.kept.Seen[name]).Delete()
-			s.seeOwn(name)
-			delete(s.kept.Published, name)
+		if !here(name) {
+			failed = append(failed, s.forgetGone(name))
 		}
 	}
-	maps.DeleteFunc(s.kept.Unshared, func(name, _ string) bool { return gone(name) })
+	maps.DeleteFunc(s.kept.Unshared, func(name, reason string) bool {
+		if here(name) {
+			return reason == fileGone // it is back
+		}
+		_, published := s.kept.Published[name]
+		return !published
+	})
+	return errors.Join(failed...)
+}
+
+// forgetGone deletes a zone without a file, but only if bindhole has deleted it. A file can
+// also go with a disk that is not mounted, which must not reach the other servers.
+func (s *Share) forgetGone(name string) error {
+	deleted, err := s.Zones.DeletedSince(name, s.kept.Published[name].Read)
+	if err != nil {
+		return err
+	}
+	if !deleted {
+		s.kept.Unshared[name] = fileGone
+		return nil
+	}
+	s.node.At(name, s.kept.Seen[name]).Delete()
+	s.seeOwn(name)
+	delete(s.kept.Published, name)
+	return nil
 }
 
 // publishLocks publishes the locks of a published zone. Those of a new zone go with it.
@@ -530,6 +558,7 @@ func read(z *bind.Zone) (published, string, bool) {
 		Settings: settings{MName: soa.MName, RName: soa.RName, Refresh: soa.Refresh,
 			Retry: soa.Retry, Expire: soa.Expire, Minimum: soa.Minimum, DefaultTTL: z.DefaultTTL()},
 		Sets: map[cluster.Name]cluster.RRSet{},
+		Read: time.Now(),
 	}
 	for _, r := range z.Records("", "") {
 		if r.ReadOnly {

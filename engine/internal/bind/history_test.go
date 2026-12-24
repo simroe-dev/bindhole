@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 const www, mail = "www 300 A 192.0.2.1", "mail A 192.0.2.5"
@@ -196,6 +197,26 @@ func TestRestoreDeletedAfterNewStart(t *testing.T) {
 	if _, serial := restored(t, s, "example.test", newest.ID); serial != 2026121503 {
 		t.Errorf("the serial is %d", serial)
 	}
+}
+
+func TestDeletedSince(t *testing.T) {
+	s := testZones(t)
+	newHistory(t, s, "example.test", mail)
+	before := time.Now()
+	check := func(zone string, since time.Time, want bool) {
+		t.Helper()
+		got, err := s.DeletedSince(zone, since)
+		if err != nil || got != want {
+			t.Errorf("%s since %v: %v, %v", zone, since, got, err)
+		}
+	}
+	check("example.test", before, false) // changes are no deletions
+	if _, err := s.Delete(t.Context(), "example.test"); err != nil {
+		t.Fatal(err)
+	}
+	check("example.test", before, true)
+	check("example.test", time.Now(), false)
+	check("other.test", before, false)
 }
 
 func TestRestoreRejects(t *testing.T) {

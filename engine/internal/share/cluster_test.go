@@ -2,6 +2,7 @@ package share
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -19,6 +20,7 @@ import (
 	"bindhole/engine/internal/bind"
 	"bindhole/engine/internal/cluster"
 	"bindhole/engine/internal/courier"
+	"bindhole/engine/internal/seal"
 )
 
 // network carries the messages of the servers of a test, as bindholed-sync and the web
@@ -71,8 +73,15 @@ func (n *node) Do(_ context.Context, r courier.Request) ([]byte, error) {
 	if to == nil || cut {
 		return nil, errors.New("connection refused")
 	}
+	// As the API of the other server does, the ticket comes first.
 	if u.Path == joinPath {
+		if err := to.share.ExpectJoin(r.Ticket); err != nil {
+			return nil, err
+		}
 		return to.share.AnswerJoin(r.Body, n.address)
+	}
+	if err := to.share.ExpectSync(r.Ticket); err != nil {
+		return nil, err
 	}
 	return to.share.AnswerSync(r.Body)
 }
@@ -455,11 +464,15 @@ func TestRemovedAndLeavingServers(t *testing.T) {
 		t.Errorf("a took the change of a removed server: %q", got)
 	}
 	// Nor does c answer b, which may not know yet.
-	_, body, err := b.share.request(c.share.kept.ID, cluster.Member{Key: c.share.kept.Keys.Public})
+	_, req, err := b.share.request(c.share.kept.ID, cluster.Member{Key: c.share.kept.Keys.Public})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := c.share.AnswerSync(body); err == nil || !strings.Contains(err.Error(), "removed") {
+	if err := c.share.ExpectSync(req.Ticket); err == nil || !strings.Contains(err.Error(), "removed") {
+		t.Errorf("c expects a sync of b: %v", err)
+	}
+	_, err = c.share.AnswerSync(req.Body)
+	if err == nil || !strings.Contains(err.Error(), "removed") {
 		t.Errorf("c answers b: %v", err)
 	}
 	// Also when c asks on its own.
@@ -473,5 +486,104 @@ func TestRemovedAndLeavingServers(t *testing.T) {
 	}
 	if got := len(a.share.Status().Members); got != 1 || b.share.InCluster() {
 		t.Errorf("a has %d members after b left", got)
+	}
+}
+
+// A directory of zones that is gone, such as of a disk that is not mounted, deletes nothing.
+func TestMissingZoneFilesDeleteNothing(t *testing.T) {
+	net, a, b, c := three(t)
+	away := c.zones.Dir + ".away"
+	if err := os.Rename(c.zones.Dir, away); err != nil {
+		t.Fatal(err)
+	}
+	apply(t, c.share, bind.NeedsReload)
+	net.sync(t)
+	for _, n := range []*node{a, b} {
+		if got, _ := n.zone(t, example); got != "www A 192.0.2.1" {
+			t.Errorf("%s has %q", n.name, got)
+		}
+	}
+	if got := c.share.Status().Problems[example]; got != fileGone {
+		t.Errorf("c says %q", got)
+	}
+	if err := os.Rename(away, c.zones.Dir); err != nil {
+		t.Fatal(err)
+	}
+	apply(t, c.share, bind.NeedsReload)
+	net.sync(t)
+	net.requireSame(t, example, "www A 192.0.2.1")
+	if got := c.share.Status().Problems; len(got) > 0 {
+		t.Errorf("c still says %v", got)
+	}
+}
+
+// A deletion counts only for the zone that was there then, not for one that came after it.
+func TestEarlierDeletionDoesNotCount(t *testing.T) {
+	net, a, b, c := three(t)
+	if _, err := c.zones.Delete(t.Context(), "c.test"); err != nil {
+		t.Fatal(err)
+	}
+	apply(t, c.share, bind.NeedsReconfig)
+	net.sync(t)
+	c.createZone(t, "c.test")
+	apply(t, c.share, bind.NeedsReconfig)
+	net.sync(t)
+	if err := os.Remove(c.zones.File("c.test")); err != nil {
+		t.Fatal(err)
+	}
+	apply(t, c.share, bind.NeedsReload)
+	net.sync(t)
+	for _, n := range []*node{a, b} {
+		if _, err := n.zones.Get("c.test"); err != nil {
+			t.Errorf("%s: %v", n.name, err)
+		}
+	}
+}
+
+func TestOnlyTicketsOfTheClusterAreExpected(t *testing.T) {
+	net := newNetwork()
+	a, b := net.add(t, "a"), net.add(t, "b")
+	b.join(t, a)
+	net.sync(t)
+	toA := a.share.kept.ID
+	_, req, err := b.share.request(toA, b.share.node.State.Members()[toA])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := a.share.ExpectSync(req.Ticket); err != nil {
+		t.Errorf("a ticket of b: %v", err)
+	}
+	keys, err := seal.NewKeys()
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := json.Marshal(message{Kind: ticketKind, From: b.share.kept.ID, To: toA,
+		Sent: time.Now()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	box, err := keys.Seal(a.share.kept.Keys.Public, data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	forged := string(b.share.kept.ID) + " " + base64.RawURLEncoding.EncodeToString(box)
+	for name, ticket := range map[string]string{
+		"none": "", "nonsense": "x y", "a forged one": forged,
+	} {
+		if err := a.share.ExpectSync(ticket); err == nil {
+			t.Errorf("%s is expected", name)
+		}
+	}
+	if _, _, err := a.share.Invite(t.Context(), ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.share.ExpectJoin(tokenKey("another token")); err == nil {
+		t.Error("a join with another token is expected")
+	}
+	if err := a.share.Remove(t.Context(), b.share.kept.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.share.ExpectSync(req.Ticket); err == nil {
+		t.Error("a ticket of a removed server is expected")
 	}
 }

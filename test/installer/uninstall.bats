@@ -144,6 +144,18 @@ nothing_left() {
     nothing_left
 }
 
+# Else the other servers would delete the zones, too. make e2e tests that with
+# three.
+@test "--purge of a server of a cluster leaves it first" {
+    check 0 bash "${release}/installer/install.sh" --yes
+    create_zone example.com
+    bindhole reload
+    api POST cluster/invite '{}' >/dev/null
+    check 0 uninstall --purge --yes
+    has "Left the cluster" "Deleted the zones"
+    nothing_left
+}
+
 @test "--purge leaves BIND as it was before the installation" {
     local named_conf before
     check 0 bash "${release}/installer/install.sh" --yes

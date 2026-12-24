@@ -50,7 +50,8 @@ the query log](features.md) are described on a page of their own.
 | `DELETE /api/cluster/conflicts/{id}`               | admin or token   | dismiss a conflict, on all servers       |
 
 `POST /api/cluster/join` and `POST /api/cluster/sync` are for the other servers of a cluster.
-They need no login, as their messages are sealed with the keys of the servers.
+They need no login, as their messages are sealed with the keys of the servers. The header
+`Bindhole-Ticket` shows who sends, before `bindholed` reads the message.
 
 A session is that of the admin, or of a viewer, who can only read, with `GET` requests, and
 log out.

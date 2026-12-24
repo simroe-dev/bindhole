@@ -41,6 +41,12 @@ const (
 	tellTimeout = 10 * time.Second // a server that leaves or is removed
 )
 
+// Why a join is refused.
+const (
+	noInvitation   = "There is no invitation: run bindhole cluster invite again."
+	deadInvitation = "The join string does not work: it has been used, or is older than an hour."
+)
+
 // joinRequest is what the box of a new server holds.
 type joinRequest struct {
 	From    cluster.NodeID `json:"from"`
@@ -142,7 +148,7 @@ func (s *Share) AnswerJoin(body []byte, client netip.Addr) ([]byte, error) {
 	defer s.mu.Unlock()
 	maps.DeleteFunc(s.kept.Invites, expired)
 	if s.node == nil || len(s.kept.Invites) == 0 {
-		return nil, refuse(Refused, "There is no invitation: run bindhole cluster invite again.")
+		return nil, refuse(Refused, noInvitation)
 	}
 	req, err := s.openJoin(env)
 	if err != nil {
@@ -167,10 +173,24 @@ func (s *Share) AnswerJoin(body []byte, client netip.Addr) ([]byte, error) {
 	return json.Marshal(envelope{Box: box})
 }
 
+// ExpectJoin refuses a join request unless its ticket, the hash of its token, is that of an
+// open invitation. The API asks before it reads the request.
+func (s *Share) ExpectJoin(ticket string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	maps.DeleteFunc(s.kept.Invites, expired)
+	if s.node == nil || len(s.kept.Invites) == 0 {
+		return refuse(Refused, noInvitation)
+	}
+	if _, ok := s.kept.Invites[ticket]; !ok {
+		return refuse(Refused, deadInvitation)
+	}
+	return nil
+}
+
 // openJoin reads a join request, whose token has to be that of an invitation.
 func (s *Share) openJoin(env envelope) (joinRequest, error) {
-	refused := refuse(Refused, "The join string does not work: it has been used, "+
-		"or is older than an hour.")
+	refused := refuse(Refused, deadInvitation)
 	plain, err := s.kept.Keys.Open(env.Key, env.Box)
 	if err != nil {
 		return joinRequest{}, refused
@@ -313,7 +333,7 @@ func (s *Share) askToJoin(ctx context.Context, j joining) (cluster.State, error)
 		return none, err
 	}
 	res, err := s.Courier.Do(ctx, courier.Request{
-		URL: invite.URL + joinPath, Cert: invite.Cert, Body: body,
+		URL: invite.URL + joinPath, Cert: invite.Cert, Ticket: tokenKey(req.Token), Body: body,
 	})
 	if err != nil {
 		return none, refuse(Unreachable, "Cannot join at %s: %v.", invite.URL, err)
@@ -548,17 +568,10 @@ func (s *Share) tell(ctx context.Context, id cluster.NodeID, member cluster.Memb
 	}
 	msg := message{Kind: syncKind, To: id, Digest: s.node.State.Digest(),
 		State: cluster.State{Global: s.node.State.Global.Clone()}}
-	box, err := s.seal(member.Key, msg)
-	from := s.kept.ID
+	_, req, err := s.post(member, msg)
 	s.mu.Unlock()
-	var body []byte
 	if err == nil {
-		body, err = json.Marshal(envelope{From: from, Box: box})
-	}
-	if err == nil {
-		_, err = s.Courier.Do(ctx, courier.Request{
-			URL: member.URL + syncPath, Cert: member.Cert, Body: body,
-		})
+		_, err = s.Courier.Do(ctx, req)
 	}
 	if err != nil {
 		slog.Warn("cannot tell a server", "server", member.Name, "error", err)

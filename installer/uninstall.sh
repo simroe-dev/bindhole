@@ -20,7 +20,8 @@ Usage: bash uninstall.sh [--purge] [--yes]
 Removes bindhole from this server. Run it as root. BIND stays, and goes on with all
 zones. The backups and the configuration of bindhole stay, too.
 
-  --purge    also delete the zones of bindhole, the backups and the configuration
+  --purge    also delete the zones of bindhole, the backups and the configuration.
+             A server of a cluster leaves it first, so the others keep the zones.
   --yes      do not ask any questions
 TEXT
 }
@@ -46,6 +47,23 @@ find_zones() {
     quietly "${BINDHOLED}" --check-delete ||
         die "So bindhole cannot delete all zones. Correct this, and then start this again."
     mapfile -t zones < <(jq -r '.zones[].name' <<<"${answer}")
+}
+
+# in_cluster: whether this server shares its zones with others. Only a server of
+# a cluster has the state file, and only then is bindholed asked.
+in_cluster() {
+    local answer
+    [[ -e "${state_dir}/cluster/state.json" ]] || return 1
+    answer="$(api GET cluster)" || die "So bindhole cannot tell whether it is in a cluster."
+    jq -e '.cluster' <<<"${answer}" >/dev/null
+}
+
+# leave_cluster comes before the first deletion, which would else reach all
+# servers of the cluster.
+leave_cluster() {
+    api DELETE cluster/membership >/dev/null ||
+        die "bindhole stays, as it cannot leave its cluster. Nothing is deleted."
+    ok "Left the cluster"
 }
 
 # delete_zones leaves this to bindholed, which deletes safely and refuses what someone
@@ -140,7 +158,7 @@ delete_state() {
 }
 
 main() {
-    local purge="" unattended="" known=yes argument
+    local purge="" unattended="" known=yes shared="" argument
     for argument in "$@"; do
         case "${argument}" in
             --purge) purge=yes ;;
@@ -172,11 +190,16 @@ main() {
 
     [[ -n "${known}" ]] || die "So bindhole does not know what to delete."
     find_zones
+    if in_cluster; then
+        shared=yes
+    fi
     if [[ -z "${unattended}" ]]; then
         info "This deletes bindhole, its configuration, all backups, and ${#zones[@]} zones:"
         printf '      %s\n' "${zones[@]:-none}"
+        [[ -z "${shared}" ]] || info "This server leaves its cluster first. The others keep their zones."
         confirm "Delete all of that? There is no way back." || die "Nothing has changed."
     fi
+    [[ -z "${shared}" ]] || leave_cluster
     delete_zones
     remove_program
     delete_state

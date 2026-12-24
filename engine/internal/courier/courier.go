@@ -33,11 +33,16 @@ const (
 	atOnce      = 8 // requests
 )
 
+// TicketHeader is the header of Request.Ticket.
+const TicketHeader = "Bindhole-Ticket"
+
 // Request is what the worker wants to send.
 type Request struct {
 	URL  string `json:"url"`
 	Cert []byte `json:"cert,omitempty"` // SHA-256 of a certificate to trust besides public ones
-	Body []byte `json:"body"`
+	// Ticket shows the other server who sends, before it reads the body.
+	Ticket string `json:"ticket"`
+	Body   []byte `json:"body"`
 }
 
 // job is a request with the id under which its result comes back.
@@ -246,6 +251,7 @@ func send(ctx context.Context, r Request) result {
 		return result{Error: err.Error()}
 	}
 	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set(TicketHeader, r.Ticket)
 	res, err := client(u.Hostname(), r.Cert).Do(req)
 	if err != nil {
 		return result{Error: err.Error()}
