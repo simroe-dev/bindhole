@@ -56,6 +56,8 @@ test("from the login to a record that BIND serves, and back", async () => {
   await click("Delete www A");
   await click("Delete");
   await soon(() => expect(rows()).toHaveLength(2));
+  // The table changes a moment before the dialog closes, which hides the page.
+  await soon(() => button("History"));
   await click("History");
   await shows("Removed www A 192.0.2.80");
   expect(text()).toContain("Added www A 192.0.2.80");
