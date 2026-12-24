@@ -74,14 +74,31 @@ func (z *Zone) Apply(changes []Change) ([]Effect, error) {
 		return nil, err
 	}
 	b := z.newBatch()
-	if err := b.prepare(changes); err != nil {
-		return nil, err
-	}
-	if err := b.run(); err != nil {
+	if err := b.runDraft(changes); errors.Is(err, errUnsure) {
+		b = z.newBatch() // slower, but it finds the change that the file does not allow
+		if err := b.run(changes); err != nil {
+			return nil, err
+		}
+	} else if err != nil {
 		return nil, err
 	}
 	*z = b.z
 	return b.effects(), nil
+}
+
+var errUnsure = errors.New("the text does not give the records that the batch expects")
+
+// runDraft checks the text only once, after all changes.
+func (b *batch) runDraft(changes []Change) error {
+	b.z.draft = true
+	if err := b.run(changes); err != nil {
+		return err
+	}
+	b.z.draft = false
+	if b.z.finish(&edit{b.z.entries, b.z.records, b.z.defaultTTL}) != nil {
+		return errUnsure
+	}
+	return nil
 }
 
 func checkSize(changes []Change) error {
@@ -218,7 +235,10 @@ func checkSet(records []record) error {
 	return nil
 }
 
-func (b *batch) run() error {
+func (b *batch) run(changes []Change) error {
+	if err := b.prepare(changes); err != nil {
+		return err
+	}
 	for i, s := range b.steps {
 		b.now = i
 		if err := b.do(s); err != nil {

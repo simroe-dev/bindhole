@@ -5,11 +5,9 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
-	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
-	"encoding/base64"
 	"encoding/pem"
 	"errors"
 	"fmt"
@@ -22,6 +20,8 @@ import (
 	"path/filepath"
 	"sync"
 	"time"
+
+	"bindhole/engine/internal/safefile"
 )
 
 // Files are the certificate, with its chain, and the key, both in PEM.
@@ -64,24 +64,14 @@ func (f Files) Create(names []string) (bool, error) {
 	if err := os.MkdirAll(filepath.Dir(f.Cert), 0o755); err != nil {
 		return false, fmt.Errorf("create the certificate directory: %w", err)
 	}
-	if err := writeNew(f.Key, keyPEM, 0o600); err != nil {
+	if err := safefile.Create(f.Key, string(keyPEM), 0o600); err != nil {
 		return false, err
 	}
-	if err := writeNew(f.Cert, certPEM, 0o644); err != nil {
+	if err := safefile.Create(f.Cert, string(certPEM), 0o644); err != nil {
 		_ = os.Remove(f.Key) // Without its certificate it would stop the next start.
 		return false, err
 	}
 	return true, nil
-}
-
-// Pin returns the public key of the certificate as curl --pinnedpubkey takes it.
-func (f Files) Pin() (string, error) {
-	cert, err := f.load()
-	if err != nil {
-		return "", err
-	}
-	sum := sha256.Sum256(cert.Leaf.RawSubjectPublicKeyInfo)
-	return "sha256//" + base64.StdEncoding.EncodeToString(sum[:]), nil
 }
 
 func (f Files) load() (*tls.Certificate, error) {
@@ -131,6 +121,9 @@ func Load(f Files) (*Loader, error) {
 		return nil, err
 	}
 	warnExpired(f.Cert, cert.Leaf)
+	if mode := seen[1].Mode().Perm(); mode&0o007 != 0 {
+		slog.Warn("other users can use the TLS key: run chmod o= on it", "file", f.Key)
+	}
 	return &Loader{files: f, cert: cert, seen: seen}, nil
 }
 
@@ -198,21 +191,6 @@ func exists(path string) (bool, error) {
 func halfPair(missing, present string) error {
 	return fmt.Errorf("%s is missing, but %s exists: add it, or remove that one too for a new "+
 		"self-signed certificate", missing, present)
-}
-
-// writeNew never touches a file that is already there.
-func writeNew(path string, data []byte, perm fs.FileMode) error {
-	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, perm)
-	if err != nil {
-		return err
-	}
-	_, err = file.Write(data)
-	// Without Sync, a power loss could leave an empty file.
-	if err = errors.Join(err, file.Sync(), file.Close()); err != nil {
-		_ = os.Remove(path) // Half a file would stop the next start.
-		return err
-	}
-	return nil
 }
 
 func selfSigned(names []string) (certPEM, keyPEM []byte, err error) {

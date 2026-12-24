@@ -4,17 +4,13 @@ package api
 
 import (
 	"context"
-	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
 	"mime"
-	"net"
 	"net/http"
 	"net/netip"
-	"strings"
-	"sync"
 	"time"
 
 	"bindhole/engine/internal/auth"
@@ -37,41 +33,69 @@ type Options struct {
 	Named          Named
 	Conf           *bind.NamedConf
 	Zones          *bind.Zones
-	Journal        bind.Journal          // has the query log
-	Traffic        *bind.Traffic         // the query counts of the last day
-	StatisticsPort uint16                // for the statistics channel that bindhole adds
-	Token          string                // the API token of the CLI
-	RemoteToken    bool                  // the token also works from other hosts
-	Password       auth.Hash             // the web password, if one is set
-	SavePassword   func(auth.Hash) error // makes a new password permanent
+	Journal        bind.Journal  // has the query log
+	Traffic        *bind.Traffic // the query counts of the last day
+	Pending        *bind.Pending // changes that named does not use yet
+	StatisticsPort uint16        // for the statistics channel that bindhole adds
+	Dig            bind.Dig      // asks named what it answers
+
+	Token          string    // the API token of the CLI
+	RemoteToken    bool      // the token also works from other hosts
+	Password       auth.Hash // the web password, if one is set
+	ViewerPassword auth.Hash // for a login that changes nothing, if one is set
+	// SavePassword makes a new password permanent.
+	SavePassword   func(context.Context, auth.Role, auth.Hash) error
 	SessionTimeout time.Duration
-	Hosts          []string // the server's names, which logins may use
-	Dig            bind.Dig // asks named what it answers
+	Hosts          []string       // the server's names, which logins may use
+	Proxies        []netip.Prefix // whom to believe who the client is
 }
 
-type server struct {
-	version  string
-	named    Named
-	conf     *bind.NamedConf
-	zones    *bind.Zones
-	journal  bind.Journal
-	traffic  *bind.Traffic
-	dig      bind.Dig
-	token    string
-	hosts    []string
-	sessions *auth.Sessions
-	logins   auth.LoginLimiter
-	mux      http.ServeMux
-
+// handlers answer requests that are allowed. They do not know who may ask what.
+type handlers struct {
+	version        string
+	named          Named
+	conf           *bind.NamedConf
+	zones          *bind.Zones
+	journal        bind.Journal
+	traffic        *bind.Traffic
+	pending        *bind.Pending
+	dig            bind.Dig
 	statisticsPort uint16
-	remoteToken    bool
+}
 
-	// A login holds passwordMu for reading until it has its session, and a
-	// password change holds it for writing. So a login with the old password
-	// cannot finish after the change has ended all sessions.
-	passwordMu   sync.RWMutex
-	password     auth.Hash
-	savePassword func(auth.Hash) error
+func newHandlers(o Options) *handlers {
+	return &handlers{
+		version:        o.Version,
+		named:          o.Named,
+		conf:           o.Conf,
+		zones:          o.Zones,
+		journal:        o.Journal,
+		traffic:        o.Traffic,
+		pending:        o.Pending,
+		dig:            o.Dig,
+		statisticsPort: o.StatisticsPort,
+	}
+}
+
+// changed notes what named has to do before it uses a change.
+func (s *handlers) changed(need bind.Need) {
+	if err := s.pending.Add(need); err != nil {
+		slog.Warn("cannot remind of a change", "error", err)
+	}
+}
+
+// did notes that named has done something, which began at start.
+func (s *handlers) did(need bind.Need, start time.Time) {
+	if err := s.pending.Done(need, start); err != nil {
+		slog.Warn("cannot forget a change that named uses now", "error", err)
+	}
+}
+
+// server is the API: the gate decides what gets to the handlers.
+type server struct {
+	*handlers
+	*gate
+	mux http.ServeMux
 }
 
 // access says who may use a route.
@@ -79,7 +103,8 @@ type access int
 
 const (
 	anyone access = iota
-	admin         // a browser session or the API token
+	viewer        // every browser session, or the API token
+	admin         // the session of an admin, or the API token
 )
 
 type route struct {
@@ -91,35 +116,35 @@ type route struct {
 func (s *server) routes() []route {
 	return []route{
 		{"POST /api/auth", anyone, s.login},
-		{"DELETE /api/auth", admin, s.logout},
+		{"DELETE /api/auth", viewer, s.logout},
 		{"GET /api/auth/session", anyone, s.getSession},
 		{"PUT /api/auth/password", admin, s.setPassword},
-		{"GET /api/info", admin, s.info},
-		{"GET /api/zones", admin, s.listZones},
+		{"GET /api/info", viewer, s.info},
+		{"GET /api/zones", viewer, s.listZones},
 		{"POST /api/zones", admin, s.createZone},
-		{"GET /api/zones/{zone}", admin, s.getZone},
+		{"GET /api/zones/{zone}", viewer, s.getZone},
 		{"PUT /api/zones/{zone}", admin, s.updateZone},
 		{"DELETE /api/zones/{zone}", admin, s.deleteZone},
-		{"GET /api/zones/{zone}/file", admin, s.exportZone},
-		{"GET /api/zones/{zone}/answer", admin, s.testRecord},
-		{"GET /api/zones/{zone}/locks", admin, s.listLocks},
+		{"GET /api/zones/{zone}/file", viewer, s.exportZone},
+		{"GET /api/zones/{zone}/answer", viewer, s.testRecord},
+		{"GET /api/zones/{zone}/locks", viewer, s.listLocks},
 		{"POST /api/zones/{zone}/locks", admin, s.lockRecords},
 		{"DELETE /api/zones/{zone}/locks", admin, s.unlockRecords},
-		{"GET /api/zones/{zone}/history", admin, s.listVersions},
+		{"GET /api/zones/{zone}/history", viewer, s.listVersions},
 		{"POST /api/zones/{zone}/history/{version}/restore", admin, s.restoreVersion},
-		{"GET /api/deleted-zones", admin, s.listDeletedZones},
-		{"GET /api/zones/{zone}/records", admin, s.listRecords},
+		{"GET /api/deleted-zones", viewer, s.listDeletedZones},
+		{"GET /api/zones/{zone}/records", viewer, s.listRecords},
 		{"POST /api/zones/{zone}/records", admin, s.createRecord},
 		{"POST /api/zones/{zone}/records:batch", admin, s.changeRecords},
 		{"PUT /api/zones/{zone}/records/{id}", admin, s.replaceRecord},
 		{"DELETE /api/zones/{zone}/records/{id}", admin, s.deleteRecord},
-		{"GET /api/statistics", admin, s.getStatistics},
+		{"GET /api/statistics", viewer, s.getStatistics},
 		{"PUT /api/statistics", admin, s.setStatistics},
-		{"GET /api/querylog", admin, s.getQueryLog},
+		{"GET /api/querylog", viewer, s.getQueryLog},
 		{"PUT /api/querylog", admin, s.setQueryLog},
-		{"GET /api/config/named", admin, s.getOptions},
+		{"GET /api/config/named", viewer, s.getOptions},
 		{"PUT /api/config/named", admin, s.setOptions},
-		{"GET /api/bind/status", admin, s.bindStatus},
+		{"GET /api/bind/status", viewer, s.bindStatus},
 		{"POST /api/bind/reload", admin, s.bindReload},
 		{"POST /api/bind/reconfig", admin, s.bindReconfig},
 		{"POST /api/bind/restart", admin, s.bindRestart},
@@ -135,7 +160,7 @@ func New(o Options) http.Handler {
 // nothing else, without a login. It is for a socket whose permissions decide
 // who may ask.
 func NewReader(o Options) http.Handler {
-	s := newServer(o)
+	s := newHandlers(o)
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/info", s.info)
 	mux.HandleFunc("GET /api/zones", s.listZones)
@@ -143,22 +168,7 @@ func NewReader(o Options) http.Handler {
 }
 
 func newServer(o Options) *server {
-	s := &server{
-		version:        o.Version,
-		named:          o.Named,
-		conf:           o.Conf,
-		zones:          o.Zones,
-		journal:        o.Journal,
-		traffic:        o.Traffic,
-		dig:            o.Dig,
-		statisticsPort: o.StatisticsPort,
-		token:          o.Token,
-		remoteToken:    o.RemoteToken,
-		hosts:          o.Hosts,
-		sessions:       auth.NewSessions(o.SessionTimeout),
-		password:       o.Password,
-		savePassword:   o.SavePassword,
-	}
+	s := &server{handlers: newHandlers(o), gate: newGate(o)}
 	for _, rt := range s.routes() {
 		s.mux.HandleFunc(rt.pattern, func(w http.ResponseWriter, r *http.Request) {
 			if s.authorize(w, r, rt.access) {
@@ -174,7 +184,7 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if _, pattern := s.mux.Handler(r); pattern == "" {
 		w = muxError{w}
 	}
-	s.mux.ServeHTTP(w, r)
+	s.mux.ServeHTTP(w, s.behindProxy(r))
 }
 
 func setHeaders(w http.ResponseWriter) {
@@ -195,76 +205,6 @@ func (m muxError) WriteHeader(status int) {
 }
 
 func (m muxError) Write(text []byte) (int, error) { return len(text), nil }
-
-// authorize answers the request itself when it returns false.
-func (s *server) authorize(w http.ResponseWriter, r *http.Request, need access) bool {
-	if need == anyone {
-		return true
-	}
-	if token, ok := bearerToken(r); ok {
-		// A token that leaks is then of no use elsewhere. Before the comparison,
-		// so that other hosts cannot even try tokens.
-		if !s.remoteToken && !fromThisHost(r) {
-			slog.Warn("API token from another host", "client", clientAddr(r), "path", r.URL.Path)
-			writeError(w, http.StatusForbidden, "token_not_local",
-				"The API token only works on this server, unless auth.remote_token is set.")
-			return false
-		}
-		if !sameSecret(token, s.token) {
-			slog.Warn("wrong API token", "client", clientAddr(r), "path", r.URL.Path)
-			writeError(w, http.StatusUnauthorized, "unauthorized", "The API token is wrong.")
-			return false
-		}
-		return true
-	}
-	sess, ok := s.session(r)
-	if !ok {
-		writeError(w, http.StatusUnauthorized, "unauthorized", "Log in first, or send the API token.")
-		return false
-	}
-	// A browser adds the cookie to every request, no matter which site caused
-	// it. Only the UI itself knows the CSRF token.
-	if r.Method != http.MethodGet && r.Method != http.MethodHead &&
-		!sameSecret(r.Header.Get("X-CSRF-Token"), sess.CSRF) {
-		slog.Warn("missing or wrong CSRF token", "client", clientAddr(r), "path", r.URL.Path)
-		writeError(w, http.StatusForbidden, "csrf", "The X-CSRF-Token header is missing or wrong.")
-		return false
-	}
-	return true
-}
-
-// fromThisHost reports whether the client runs on this server. The bindhole
-// command connects to the address that listen names, which need not be a
-// loopback one, so the server's own address counts too.
-func fromThisHost(r *http.Request) bool {
-	client := clientAddr(r)
-	if client.IsLoopback() {
-		return true
-	}
-	local, ok := r.Context().Value(http.LocalAddrContextKey).(net.Addr)
-	if !ok {
-		return false
-	}
-	addr, err := netip.ParseAddrPort(local.String())
-	return err == nil && addr.Addr().Unmap() == client
-}
-
-func bearerToken(r *http.Request) (token string, ok bool) {
-	scheme, token, _ := strings.Cut(r.Header.Get("Authorization"), " ")
-	return token, strings.EqualFold(scheme, "Bearer")
-}
-
-// sameSecret's timing does not reveal how much of a guess was right. Nothing
-// matches an empty secret.
-func sameSecret(got, secret string) bool {
-	return secret != "" && subtle.ConstantTimeCompare([]byte(got), []byte(secret)) == 1
-}
-
-// clientAddr ignores headers like X-Forwarded-For, as any client can send them.
-func clientAddr(r *http.Request) netip.Addr {
-	addr, _ := netip.ParseAddrPort(r.RemoteAddr)
-	return addr.Addr().Unmap()
-}
 
 const maxBodySize = 64 * 1024
 

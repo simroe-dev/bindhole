@@ -41,10 +41,16 @@ so please do not add Makefile targets that need toolchains on the host.
 | `make lint-shell`     | the shell scripts, with shellcheck      |
 | `make test-installer` | the installer in `installer/`           |
 | `make e2e`            | the built program, against a real BIND  |
+| `make test-upgrade`   | an upgrade from the last release        |
+| `make test-vm`        | the services with SELinux, in a machine |
+| `make test-race`      | the engine, for data races              |
+| `make fuzz`           | the parsers, with random input          |
+| `make check-vulnerabilities` | known flaws in the dependencies  |
 | `make build`          | the full build                          |
 
-Run the ones that concern your change; CI runs all of them. `make test-installer` and
-`make e2e` only work with podman. To run them on another distribution, name it, as in
+Run the ones that concern your change; CI runs all of them. `make test-installer`,
+`make e2e`, `make test-upgrade` and `make test-vm` only work with podman, and the last one
+needs `/dev/kvm`. To run them on another distribution, name it, as in
 `make e2e TEST_IMAGE=fedora:latest`. `make help` lists every target, and
 [docs/development.md](docs/development.md) has more.
 

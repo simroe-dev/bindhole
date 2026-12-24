@@ -54,6 +54,7 @@ nothing_left() {
 
     check 4 systemctl status bindholed
     check 4 systemctl status bindholed-worker
+    check 4 systemctl status bindholed-helper
     check 2 getent passwd bindhole-web
     check 2 getent group bindhole-web
     [[ -z "$(command -v bindhole bindholed)" && ! -e /usr/lib/bindhole ]]
@@ -90,7 +91,7 @@ nothing_left() {
     local named_conf
     named_conf="$(bindholed --get bind.named_conf)"
     cp "${named_conf}" /root/named.conf.saved
-    cp "${zone_dir}/example.com.zone" "${zone_dir}/zzz.example.zone"
+    cp -p "${zone_dir}/example.com.zone" "${zone_dir}/zzz.example.zone"
     sed -i 's/example\.com/zzz.example/g' "${zone_dir}/zzz.example.zone"
     echo "zone \"zzz.example\" { type primary; file \"${zone_dir}/zzz.example.zone\"; };" >>"${named_conf}"
     check 1 uninstall --purge --yes
@@ -112,7 +113,7 @@ nothing_left() {
     local zone_conf zone_dir
     zone_conf="$(bindholed --get bind.zone_conf)"
     zone_dir="$(bindholed --get bind.zone_dir)"
-    cp "${zone_dir}/example.com.zone" "${zone_dir}/by-hand"
+    cp -p "${zone_dir}/example.com.zone" "${zone_dir}/by-hand" # named has to read it
     echo "zone \"by.hand\" { type primary; file \"${zone_dir}/by-hand\"; };" >>"${zone_conf}"
     touch /var/lib/bindhole/backups/notes
     # Locks of a zone that someone has removed by hand.

@@ -1,6 +1,7 @@
 package bind
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -8,9 +9,11 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
-	"syscall"
 	"time"
+
+	"bindhole/engine/internal/safefile"
 )
 
 // Zones manages the directory of zone files. example.com is in
@@ -66,10 +69,14 @@ func (s *Zones) List() ([]string, error) {
 	return names, nil
 }
 
-// lock keeps other changes out meanwhile, and refuses a directory of zones that
+// lock keeps other changes of the zone out meanwhile, and refuses a directory of zones that
 // others than root could change.
-func (s *Zones) lock(ctx context.Context) (unlock func(), err error) {
-	unlock, err = s.StateDir.lock(ctx)
+func (s *Zones) lock(ctx context.Context, name string) (unlock func(), err error) {
+	zone, err := zoneName(name)
+	if err != nil {
+		return nil, refuse(ZoneNotFound, "There is no zone %q.", name)
+	}
+	unlock, err = s.StateDir.lockZone(ctx, zone)
 	if err != nil {
 		return nil, err
 	}
@@ -95,17 +102,10 @@ func checkDir(dir string) error {
 	if err != nil {
 		return err
 	}
-	if !trustedOwner(link) || !trustedOwner(info) || info.Mode().Perm()&0o022 != 0 {
+	if !safefile.OwnedByRoot(link) || !safefile.OnlyRootChanges(info) {
 		return fmt.Errorf("bindhole changes no zones in %s, as others than root can change it: it has to belong to root, with no write access for group or others (see ls -ld %s)", dir, dir)
 	}
 	return nil
-}
-
-// trustedOwner reports whether a file belongs to root, or to the user that runs
-// bindholed.
-func trustedOwner(info fs.FileInfo) bool {
-	owner, ok := info.Sys().(*syscall.Stat_t)
-	return ok && (owner.Uid == 0 || int(owner.Uid) == os.Geteuid())
 }
 
 // Get reads a zone.
@@ -185,7 +185,7 @@ func (s *Zones) Create(ctx context.Context, name string, soa SOA, defaultTTL uin
 // createZone serves Create, Import and the revival of a deleted zone. highest is
 // a serial of the zone that is known from elsewhere, or 0.
 func (s *Zones) createZone(ctx context.Context, zone string, z *Zone, highest uint32) error {
-	unlock, err := s.StateDir.lock(ctx)
+	unlock, err := s.StateDir.lockZone(ctx, zone)
 	if err != nil {
 		return err
 	}
@@ -211,11 +211,16 @@ func (s *Zones) createZone(ctx context.Context, zone string, z *Zone, highest ui
 	if err := checkDir(s.Dir); err != nil {
 		return err
 	}
-	tmp, err := s.writeChecked(ctx, zone, s.Dir, z, readable)
+	tmp, err := s.writeChecked(ctx, zone, s.Dir, z, forNamed(s.Conf.Account))
 	if err != nil {
 		return err
 	}
 	defer os.Remove(tmp)
+	unlockConf, err := s.StateDir.lock(ctx)
+	if err != nil {
+		return err
+	}
+	defer unlockConf()
 	statement, err := s.Conf.addZone(ctx, zone, s.File(zone))
 	if err != nil {
 		return err
@@ -230,7 +235,7 @@ func (s *Zones) createZone(ctx context.Context, zone string, z *Zone, highest ui
 	} else if err != nil {
 		return err
 	}
-	return commitNewZone(statement.commit, s.File(zone))
+	return commitNewZone(func() error { return statement.commit(ctx) }, s.File(zone))
 }
 
 func commitNewZone(commit func() error, file string) error {
@@ -263,17 +268,18 @@ func newZone(name string, soa SOA, defaultTTL uint32, records []Record) (*Zone, 
 	if err != nil {
 		return nil, err
 	}
-	for _, r := range records {
-		if _, err := z.Add(r); err != nil {
-			return nil, err
-		}
+	list, err := z.arrange(records)
+	if err != nil {
+		return nil, err
 	}
-	ns := z.Records("@", "NS")
-	if len(ns) == 0 {
+	ns := slices.IndexFunc(list, func(rec record) bool {
+		return rec.Type == "NS" && strings.EqualFold(rec.name, name)
+	})
+	if ns < 0 {
 		return nil, refuse(InvalidZone, "The zone needs an NS record for its own name, which is @.")
 	}
 	if soa.MName == "" {
-		soa.MName = ns[0].Data[0]
+		soa.MName = list[ns].Data[0]
 	}
 	// Not for reverse zones: nobody reads hostmaster.2.0.192.in-addr.arpa.
 	if soa.RName == "" && !strings.HasSuffix(name, ".arpa.") {
@@ -282,13 +288,57 @@ func newZone(name string, soa SOA, defaultTTL uint32, records []Record) (*Zone, 
 	if err := z.SetSOA(soa, defaultTTL); err != nil {
 		return nil, err
 	}
-	return z, nil
+	for i := range list {
+		if list[i].TTL == nil {
+			list[i].ttl = defaultTTL
+		}
+	}
+	return z, z.appendAll(list)
+}
+
+// arrange checks the first records of a zone, and gives them the order and TTLs that they
+// would get if someone added them one by one: by name, and with one TTL for a name and type.
+func (z *Zone) arrange(records []Record) ([]record, error) {
+	names := map[string]int{strings.ToLower(z.name): 0} // the order; the zone itself is first
+	types := map[nameType]int{}
+	ttls := map[nameType]*uint32{} // the last one that was given
+	seen := map[string]bool{}
+	var list []record
+	for i, r := range records {
+		rec, err := z.check(r, record{})
+		if err != nil {
+			return nil, err
+		}
+		content, set := rec.content(), nameTypeOf(rec)
+		if seen[content] {
+			return nil, errRecordExists()
+		}
+		seen[content] = true
+		if _, ok := names[set.name]; !ok {
+			names[set.name] = i + 1
+		}
+		if _, ok := types[set]; !ok {
+			types[set] = i
+		}
+		ttls[set] = cmp.Or(rec.TTL, ttls[set])
+		list = append(list, rec)
+	}
+	for i := range list {
+		if ttl := ttls[nameTypeOf(list[i])]; ttl != nil {
+			list[i].TTL, list[i].ttl = ttl, *ttl
+		}
+	}
+	slices.SortStableFunc(list, func(a, b record) int {
+		x, y := nameTypeOf(a), nameTypeOf(b)
+		return cmp.Or(cmp.Compare(names[x.name], names[y.name]), cmp.Compare(types[x], types[y]))
+	})
+	return list, nil
 }
 
 // Update applies change to a zone. A changed text gets a new serial and
 // replaces the file, once named-checkzone accepts it.
 func (s *Zones) Update(ctx context.Context, name string, change func(*Zone) error) (*Zone, error) {
-	unlock, err := s.lock(ctx)
+	unlock, err := s.lock(ctx, name)
 	if err != nil {
 		return nil, err
 	}
@@ -329,7 +379,7 @@ func (s *Zones) Update(ctx context.Context, name string, change func(*Zone) erro
 // Delete removes a zone from named.conf, then its file, which stays in the
 // backups. It returns the zone as it was.
 func (s *Zones) Delete(ctx context.Context, name string) (*Zone, error) {
-	unlock, err := s.lock(ctx)
+	unlock, err := s.lock(ctx, name)
 	if err != nil {
 		return nil, err
 	}
@@ -341,6 +391,11 @@ func (s *Zones) Delete(ctx context.Context, name string) (*Zone, error) {
 	if err := s.refuseIfLocked(z.Name()); err != nil {
 		return nil, err
 	}
+	unlockConf, err := s.StateDir.lock(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer unlockConf()
 	statement, err := s.Conf.removeZone(ctx, z.Name())
 	if err != nil {
 		return nil, err
@@ -350,7 +405,9 @@ func (s *Zones) Delete(ctx context.Context, name string) (*Zone, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := commitRemoval(statement.commit, statement.revert, s.File(z.Name())); err != nil {
+	commit := func() error { return statement.commit(ctx) }
+	revert := func() error { return statement.revert(ctx) }
+	if err := commitRemoval(commit, revert, s.File(z.Name())); err != nil {
 		// The history must not list a change that did not happen.
 		_ = os.Remove(s.StateDir.backupPath(z.Name(), stamp))
 		return nil, err
@@ -378,7 +435,7 @@ func commitRemoval(commit, revert func() error, file string) error {
 
 // CheckDelete returns why Delete would refuse a zone, and changes nothing.
 func (s *Zones) CheckDelete(ctx context.Context, name string) error {
-	unlock, err := s.lock(ctx)
+	unlock, err := s.lock(ctx, name)
 	if err != nil {
 		return err
 	}
@@ -390,6 +447,11 @@ func (s *Zones) CheckDelete(ctx context.Context, name string) error {
 	if err := s.refuseIfLocked(z.Name()); err != nil {
 		return err
 	}
+	unlockConf, err := s.StateDir.lock(ctx)
+	if err != nil {
+		return err
+	}
+	defer unlockConf()
 	statement, err := s.Conf.removeZone(ctx, z.Name())
 	if err != nil {
 		return err
@@ -401,9 +463,9 @@ func (s *Zones) CheckDelete(ctx context.Context, name string) error {
 // writeChecked writes the zone to a temporary file in dir, ready to rename, if
 // named-checkzone accepts it. The caller renames or removes it.
 func (s *Zones) writeChecked(
-	ctx context.Context, zone, dir string, z *Zone, set access,
+	ctx context.Context, zone, dir string, z *Zone, set safefile.Access,
 ) (path string, err error) {
-	tmp, err := writeTemp(dir, join(z.entries), set)
+	tmp, err := safefile.Temp(dir, join(z.entries), set)
 	if err != nil {
 		return "", err
 	}

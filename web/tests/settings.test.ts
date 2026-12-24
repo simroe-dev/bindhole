@@ -103,7 +103,7 @@ test("only changed options are saved", async () => {
     },
   ]);
   expect(text()).toContain("The options are saved.");
-  expect(text()).toContain("BIND does not use them yet");
+  expect(text()).toContain("BIND does not use yet");
   expect(field("Answer queries from").value).toBe("192.0.2.0/24\nlocalhost");
   expect(button("Save options").getAttribute("aria-disabled")).toBe("true");
 });

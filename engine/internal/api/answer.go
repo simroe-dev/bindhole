@@ -4,7 +4,7 @@ import "net/http"
 
 // testRecord answers with what named serves for a name right now, so that it
 // shows whether a change is live.
-func (s *server) testRecord(w http.ResponseWriter, r *http.Request) {
+func (s *handlers) testRecord(w http.ResponseWriter, r *http.Request) {
 	z, err := s.zones.Get(r.PathValue("zone"))
 	if err != nil {
 		bindError(w, r, err)

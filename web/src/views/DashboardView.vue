@@ -20,8 +20,8 @@ const {
   load: loadStatistics,
 } = useLoad(api.getStatistics);
 
-// The layout loads BIND's state once per page; this one also refreshes it, but
-// not in the background, which would keep the session alive.
+// The layout loads BIND's state once per page; this one also refreshes it. That
+// must not keep the session of someone alive who has gone away.
 const refreshTime = 30_000; // ms
 let timer: ReturnType<typeof setInterval>;
 onMounted(() => {
@@ -29,8 +29,8 @@ onMounted(() => {
   void loadStatistics();
   timer = setInterval(() => {
     if (!document.hidden) {
-      void bind.load();
-      void loadStatistics();
+      void bind.load("background");
+      void loadStatistics("", "background");
     }
   }, refreshTime);
 });

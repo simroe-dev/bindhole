@@ -15,7 +15,8 @@ const checkTimeout = 30 * time.Second
 
 // Checkzone runs named-checkzone, which has the last word on a zone file.
 type Checkzone struct {
-	Path string // the named-checkzone binary
+	Path    string // the named-checkzone binary
+	Account *Account
 }
 
 // Check returns an *Error if named would not load file as the zone. The notes
@@ -25,7 +26,8 @@ func (c Checkzone) Check(ctx context.Context, zone, file string) (notes []string
 	read := func(output string) []string { return checkNotes(output, zone, file) }
 	// -k fail: by default it passes names that named refuses, like my_host.
 	// -i local: else it looks up other zones' names, and hangs without a resolver.
-	notes, ok, err := runCheck(ctx, "named-checkzone", c.Path, read, "-k", "fail", "-i", "local", zone, file)
+	checkzone := program{"named-checkzone", c.Path, c.Account}
+	notes, ok, err := runCheck(ctx, checkzone, read, "-k", "fail", "-i", "local", zone, file)
 	if err != nil || ok {
 		return notes, err
 	}
@@ -34,7 +36,8 @@ func (c Checkzone) Check(ctx context.Context, zone, file string) (notes []string
 
 // Checkconf runs named-checkconf, which has the last word on named.conf.
 type Checkconf struct {
-	Path string // the named-checkconf binary
+	Path    string // the named-checkconf binary
+	Account *Account
 }
 
 // Check returns an *Error if named would not accept the configuration. The
@@ -49,33 +52,34 @@ func (c Checkconf) Check(ctx context.Context, names *strings.Replacer, args ...s
 		}
 		return lines
 	}
-	lines, ok, err := runCheck(ctx, "named-checkconf", c.Path, read, args...)
+	lines, ok, err := runCheck(ctx, program{"named-checkconf", c.Path, c.Account}, read, args...)
 	if err != nil || ok {
 		return lines, err
 	}
 	return lines, refuse(ConfigRejected, "named would not accept this configuration: %s.", strings.Join(lines, "; "))
 }
 
-func runCheck(ctx context.Context, name, path string, read func(string) []string, args ...string) (notes []string, ok bool, err error) {
+func runCheck(
+	ctx context.Context, check program, read func(string) []string, args ...string,
+) (notes []string, ok bool, err error) {
 	ctx, cancel := context.WithTimeout(ctx, checkTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, path, args...)
+	cmd := check.command(ctx, args...)
 	cmd.Dir = "/" // as systemd does it for named, as long as there is no directory option
-	cmd.WaitDelay = time.Second
 	out, err := cmd.Output()
 	notes = read(string(out))
 	if err == nil {
 		return notes, true, nil
 	}
 	if ctx.Err() != nil {
-		return nil, false, fmt.Errorf("%s: %w", name, ctx.Err())
+		return nil, false, fmt.Errorf("%s: %w", check.name, ctx.Err())
 	}
 	exit, isExit := errors.AsType[*exec.ExitError](err)
 	if !isExit {
-		return nil, false, fmt.Errorf("%s: %w", name, err)
+		return nil, false, fmt.Errorf("%s: %w", check.name, err)
 	}
 	if exit.ExitCode() != 1 || notes == nil { // not a verdict on the file
-		return nil, false, fmt.Errorf("%s: %w %s", name, err, bytes.TrimSpace(exit.Stderr))
+		return nil, false, fmt.Errorf("%s: %w %s", check.name, err, bytes.TrimSpace(exit.Stderr))
 	}
 	return notes, false, nil
 }

@@ -9,49 +9,59 @@ log](features.md) are described on a page of their own.
 | `POST /api/auth`                                   | none             | log in, start a browser session          |
 | `DELETE /api/auth`                                 | session          | log out                                  |
 | `GET /api/auth/session`                            | none             | is this browser logged in?               |
-| `PUT /api/auth/password`                           | session or token | set the web password, end all sessions   |
+| `PUT /api/auth/password`                           | admin or token   | set the web password, end all sessions   |
 | `GET /api/info`                                    | session or token | version of bindhole, status of `named`   |
 | `GET /api/bind/status`                             | session or token | status of `named`                        |
-| `POST /api/bind/reload`                            | session or token | `rndc reload`                            |
-| `POST /api/bind/reconfig`                          | session or token | `rndc reconfig`                          |
-| `POST /api/bind/restart`                           | session or token | `systemctl restart named`                |
+| `POST /api/bind/reload`                            | admin or token   | `rndc reload`                            |
+| `POST /api/bind/reconfig`                          | admin or token   | `rndc reconfig`                          |
+| `POST /api/bind/restart`                           | admin or token   | `systemctl restart named`                |
 | `GET /api/config/named`                            | session or token | show the options of `named`              |
-| `PUT /api/config/named`                            | session or token | change some of them                      |
+| `PUT /api/config/named`                            | admin or token   | change some of them                      |
 | `GET /api/zones`                                   | session or token | list the zones                           |
-| `POST /api/zones`                                  | session or token | create a zone                            |
+| `POST /api/zones`                                  | admin or token   | create a zone                            |
 | `GET /api/zones/{zone}`                            | session or token | settings and warnings of a zone          |
-| `PUT /api/zones/{zone}`                            | session or token | change its SOA record and default TTL    |
-| `DELETE /api/zones/{zone}`                         | session or token | delete it, but keep a backup             |
+| `PUT /api/zones/{zone}`                            | admin or token   | change its SOA record and default TTL    |
+| `DELETE /api/zones/{zone}`                         | admin or token   | delete it, but keep a backup             |
 | `GET /api/zones/{zone}/records`                    | session or token | list records, also `?name=www&type=A`    |
-| `POST /api/zones/{zone}/records`                   | session or token | add a record                             |
-| `PUT /api/zones/{zone}/records/{id}`               | session or token | replace a record, which changes its ID   |
-| `DELETE /api/zones/{zone}/records/{id}`            | session or token | delete a record                          |
-| `POST /api/zones/{zone}/records:batch`             | session or token | several record changes, all or none      |
+| `POST /api/zones/{zone}/records`                   | admin or token   | add a record                             |
+| `PUT /api/zones/{zone}/records/{id}`               | admin or token   | replace a record, which changes its ID   |
+| `DELETE /api/zones/{zone}/records/{id}`            | admin or token   | delete a record                          |
+| `POST /api/zones/{zone}/records:batch`             | admin or token   | several record changes, all or none      |
 | `GET /api/zones/{zone}/history`                    | session or token | earlier versions of a zone, also deleted |
-| `POST /api/zones/{zone}/history/{version}/restore` | session or token | put a zone back as it was                |
+| `POST /api/zones/{zone}/history/{version}/restore` | admin or token   | put a zone back as it was                |
 | `GET /api/deleted-zones`                           | session or token | list deleted zones that have a history   |
 | `GET /api/zones/{zone}/file`                       | session or token | download the zone file                   |
 | `GET /api/zones/{zone}/answer?name=www&type=A`     | session or token | what `named` answers right now           |
 | `GET /api/zones/{zone}/locks`                      | session or token | list the locks of a zone                 |
-| `POST /api/zones/{zone}/locks`                     | session or token | lock the records of a name and type      |
-| `DELETE /api/zones/{zone}/locks?name=www&type=A`   | session or token | unlock them                              |
+| `POST /api/zones/{zone}/locks`                     | admin or token   | lock the records of a name and type      |
+| `DELETE /api/zones/{zone}/locks?name=www&type=A`   | admin or token   | unlock them                              |
 | `GET /api/statistics`                              | session or token | query counts, also `?zone=example.com`   |
-| `PUT /api/statistics`                              | session or token | turn counting on or off                  |
+| `PUT /api/statistics`                              | admin or token   | turn counting on or off                  |
 | `GET /api/querylog`                                | session or token | newest queries, also `?zone=&limit=`     |
-| `PUT /api/querylog`                                | session or token | turn the query log on or off             |
+| `PUT /api/querylog`                                | admin or token   | turn the query log on or off             |
+
+A session is that of the admin, or of a viewer, who can only send `GET` requests.
 
 Scripts send the token from [`token_file`](configuration.md), which only root can read.
-bindholed takes it only from the server itself. For scripts on other computers, set
-`remote_token = true` under `[auth]`.
+bindholed takes it only from the server itself. For scripts on other computers, or behind a
+reverse proxy, set `remote_token = true` under `[auth]`.
 
 ```console
 $ token=$(sudo cat /etc/bindhole/token)
 $ curl -H "Authorization: Bearer $token" http://localhost:8080/api/info
 ```
 
-With [TLS](features.md#tls), use `https://localhost:8443` instead. The certificate need not
-be for `localhost`, so let curl check the key of the server instead of its name, with
-`--insecure --pinnedpubkey "$(sudo bindholed --tls-pin)"`.
+With [TLS](features.md#tls), use `https://localhost:8443`, as the other port refuses requests
+to the API. A self-signed certificate is also for `localhost`, so curl can check it with
+`--cacert /etc/bindhole/tls/fullchain.pem`.
+
+As root, there is a way without a port, a token or a certificate. JSON goes in through
+stdin:
+
+```console
+# bindholed --api "GET zones" </dev/null
+# echo '{"enabled": true}' | bindholed --api "PUT statistics"
+```
 
 Members of the group `bindhole` need no token for `GET /api/info` and `GET /api/zones`.
 `bindholed` answers these two, and nothing else, on `/run/bindhole/bindhole.sock`:
@@ -60,7 +70,7 @@ Members of the group `bindhole` need no token for `GET /api/info` and `GET /api/
 $ bindholed --ask zones
 ```
 
-It prints the answer, and then the HTTP status.
+Both print the answer, and then the HTTP status.
 
 With [`make dev-engine`](development.md), it is in the container:
 `podman exec bindholed-dev cat /tmp/bindhole-token`.
@@ -70,7 +80,12 @@ CSRF token. In such a session, every request other than `GET` must repeat that t
 `X-CSRF-Token` header; `GET /api/auth/session` returns it again after a page
 load. A session ends when it is not used for `session_timeout`, after 24 hours at the
 latest, and when `bindholed` restarts. To change the password in a session, send the old
-one as well, as `current_password`.
+one as well, as `current_password`. With `"role": "viewer"`, the password is that of the
+viewer; an empty one removes the viewer. A request with the header `X-Background: 1` does not
+count as use of the session.
+
+`GET /api/info` has in `pending` what `named` needs before it uses all changes made through
+bindhole: `reload`, `reconfig`, or nothing.
 
 Errors have the form `{"error": {"key": "unauthorized", "message": "…"}}`.
 
@@ -169,8 +184,7 @@ $ curl -H "Authorization: Bearer $token" -H "Content-Type: application/json" \
   upsert of what is there already changes nothing, so a script can safely repeat it.
 - The answer is `{"records": [...]}`, with the records that were added or changed.
   An error message starts with the number of its change, like `Change 2: …`.
-- A batch can change 1000 records. It takes longer the larger the zone is: 100 changes
-  of a zone with 1000 records take about a second.
+- A batch can change 1000 records. For a zone with 5000 records, that takes a few seconds.
 
 ## Options of named
 

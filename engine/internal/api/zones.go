@@ -26,7 +26,7 @@ func summarize(z *bind.Zone) *zoneSummary {
 	return &zoneSummary{z.SOA().Serial, len(z.Records("", ""))}
 }
 
-func (s *server) listZones(w http.ResponseWriter, r *http.Request) {
+func (s *handlers) listZones(w http.ResponseWriter, r *http.Request) {
 	names, err := s.zones.List()
 	if err != nil {
 		bindError(w, r, err)
@@ -45,7 +45,7 @@ func (s *server) listZones(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string][]zoneItem{"zones": list})
 }
 
-func (s *server) getZone(w http.ResponseWriter, r *http.Request) {
+func (s *handlers) getZone(w http.ResponseWriter, r *http.Request) {
 	z, err := s.zones.Get(r.PathValue("zone"))
 	if err != nil {
 		bindError(w, r, err)
@@ -54,7 +54,7 @@ func (s *server) getZone(w http.ResponseWriter, r *http.Request) {
 	s.writeZone(w, r, http.StatusOK, z)
 }
 
-func (s *server) writeZone(w http.ResponseWriter, r *http.Request, status int, z *bind.Zone) {
+func (s *handlers) writeZone(w http.ResponseWriter, r *http.Request, status int, z *bind.Zone) {
 	warnings := s.zones.Notes(r.Context(), z)
 	if warnings == nil {
 		warnings = []string{}
@@ -110,7 +110,7 @@ type newZoneInput struct {
 	File       *string       `json:"file"`
 }
 
-func (s *server) createZone(w http.ResponseWriter, r *http.Request) {
+func (s *handlers) createZone(w http.ResponseWriter, r *http.Request) {
 	var body newZoneInput
 	if !readJSONUpTo(w, r, &body, maxNewZoneSize) {
 		return
@@ -130,11 +130,13 @@ func (s *server) createZone(w http.ResponseWriter, r *http.Request) {
 		bindError(w, r, err)
 		return
 	}
+	// named may still have a deleted zone of this name, which a reconfig keeps.
+	s.changed(bind.NeedsReload)
 	logChange(r, "zone created", z)
 	s.writeZone(w, r, http.StatusCreated, z)
 }
 
-func (s *server) importZone(w http.ResponseWriter, r *http.Request, body newZoneInput) {
+func (s *handlers) importZone(w http.ResponseWriter, r *http.Request, body newZoneInput) {
 	if body.DefaultTTL != nil || body.SOA != (soaInput{}) || body.Records != nil {
 		writeError(w, http.StatusBadRequest, bind.InvalidZone,
 			"With a file, a new zone has only a name besides it.")
@@ -150,12 +152,13 @@ func (s *server) importZone(w http.ResponseWriter, r *http.Request, body newZone
 		bindError(w, r, err)
 		return
 	}
+	s.changed(bind.NeedsReload)
 	logChange(r, "zone imported", z)
 	s.writeZone(w, r, http.StatusCreated, z)
 }
 
 // exportZone answers with the zone file as it is on the server.
-func (s *server) exportZone(w http.ResponseWriter, r *http.Request) {
+func (s *handlers) exportZone(w http.ResponseWriter, r *http.Request) {
 	zone, text, err := s.zones.Export(r.PathValue("zone"))
 	if err != nil {
 		bindError(w, r, err)
@@ -167,7 +170,7 @@ func (s *server) exportZone(w http.ResponseWriter, r *http.Request) {
 	_, _ = io.WriteString(w, text) // fails only if the client is gone
 }
 
-func (s *server) updateZone(w http.ResponseWriter, r *http.Request) {
+func (s *handlers) updateZone(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		DefaultTTL *uint32  `json:"default_ttl"`
 		SOA        soaInput `json:"soa"`
@@ -187,18 +190,19 @@ func (s *server) updateZone(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (s *server) deleteZone(w http.ResponseWriter, r *http.Request) {
+func (s *handlers) deleteZone(w http.ResponseWriter, r *http.Request) {
 	z, err := s.zones.Delete(context.WithoutCancel(r.Context()), r.PathValue("zone"))
 	if err != nil {
 		bindError(w, r, err)
 		return
 	}
+	s.changed(bind.NeedsReconfig)
 	logChange(r, "zone deleted", z)
 	w.WriteHeader(http.StatusNoContent)
 }
 
 // changeZone answers the request itself when it returns false.
-func (s *server) changeZone(w http.ResponseWriter, r *http.Request, change func(*bind.Zone) error) (*bind.Zone, bool) {
+func (s *handlers) changeZone(w http.ResponseWriter, r *http.Request, change func(*bind.Zone) error) (*bind.Zone, bool) {
 	// Someone who hangs up in the middle of a change wants to have it or not,
 	// but not something in between.
 	z, err := s.zones.Update(context.WithoutCancel(r.Context()), r.PathValue("zone"), change)
@@ -206,6 +210,7 @@ func (s *server) changeZone(w http.ResponseWriter, r *http.Request, change func(
 		bindError(w, r, err)
 		return nil, false
 	}
+	s.changed(bind.NeedsReload)
 	return z, true
 }
 

@@ -37,6 +37,7 @@ export const info: Info = {
     last_reload: "done",
     query_logging: false,
   },
+  pending: "",
 };
 
 let unexpected: string[] = [];
@@ -47,9 +48,10 @@ let unexpected: string[] = [];
  * tests may change, and the requests that change something.
  */
 export function serve(more: Record<string, unknown> = {}) {
+  let pending: Info["pending"] = "";
   const answers: Record<string, unknown> = {
     "GET /auth/session": session,
-    "GET /info": info,
+    "GET /info": () => ({ ...info, pending }),
     "GET /deleted-zones": { zones: [] },
     "GET /statistics": { enabled: false, history: [] },
     ...more,
@@ -69,12 +71,24 @@ export function serve(more: Record<string, unknown> = {}) {
     let answer = answers[request];
     if (typeof answer === "function")
       answer = await (answer as (body: unknown) => unknown)(body);
+    if (!(answer instanceof Refusal)) pending = pendingAfter(request, pending);
     if (answer === undefined) return new Response(null, { status: 204 });
     if (!(answer instanceof Refusal)) return Response.json(answer);
     const { status, key, message } = answer;
     return Response.json({ error: { key, message } }, { status });
   });
   return { answers, changes };
+}
+
+/** What bindholed says that BIND has to do, as in engine/internal/api. */
+function pendingAfter(
+  request: string,
+  before: Info["pending"],
+): Info["pending"] {
+  if (request === "POST /bind/reload") return "";
+  if (/^GET|\/auth|\/locks/.test(request)) return before;
+  const reconfig = /^(PUT \/config|DELETE \/zones\/[^/]*$)/.test(request);
+  return reconfig && before === "" ? "reconfig" : "reload";
 }
 
 let app: App | undefined;

@@ -399,7 +399,7 @@ func TestSetOptionsFails(t *testing.T) {
 
 // bindhole does not change a text that it cannot read, or that has no options.
 func TestSetFailsOnBrokenText(t *testing.T) {
-	recursion := option{name: "recursion", kind: boolKind}
+	recursion := option{name: "recursion", kind: boolKind{}}
 	if _, err := recursion.set("options {\n", true); err == nil {
 		t.Error("a brace without its counterpart: got no error")
 	}

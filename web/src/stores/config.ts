@@ -10,7 +10,7 @@ export const useConfigStore = defineStore("config", () => {
 
   async function save(changes: Partial<NamedOptions>): Promise<void> {
     config.value = await api.setOptions(changes);
-    useBindStore().changed("reconfig");
+    void useBindStore().load();
   }
 
   return { config, error, load, save };

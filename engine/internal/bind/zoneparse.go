@@ -20,6 +20,7 @@ type Zone struct {
 	defaultTTL uint32
 	hasTTL     bool // there is a $TTL
 	lineEnd    string
+	draft      bool // edits do not read the text again, see settle
 }
 
 // entry is what BIND takes for one line: a record or a directive, which
@@ -28,6 +29,13 @@ type Zone struct {
 type entry struct {
 	line  int // where it starts
 	words []word
+}
+
+func (e entry) isRecord() bool {
+	if first := e.words[0].text; first != "" {
+		return !strings.HasPrefix(first, "$")
+	}
+	return len(e.words) > 1
 }
 
 // word is a word as written, and the gap to the next: blanks, comments,

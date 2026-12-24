@@ -6,13 +6,18 @@ are the defaults:
 
 ```toml
 listen = "0.0.0.0:8080"             # web UI and REST API; "[::]:8080" adds IPv6
-tls = false                         # true: TLS on tls_port, and listen redirects to it
+tls = false                         # true: TLS on tls_port, and listen redirects to it;
+                                    # the installer sets it for a new installation
 tls_port = 8443                     # on the address of listen
+hsts = false                        # true: browsers must use TLS for this name from now on
+trusted_proxies = []                # reverse proxies that say who the client is
 state_dir = "/var/lib/bindhole"     # has the backups of changed files, and the locks
-keep_versions = 0                   # backups of each file that stay; 0: all
+keep_versions = 0                   # backups of each file that stay; 0: all; the installer
+                                    # writes 100 into a new file
 
 [auth]
 password_hash = ""                  # argon2id; while empty, web login is off
+viewer_password_hash = ""           # for logins that change nothing
 token_file = "/etc/bindhole/token"  # API token, created on the first start
 remote_token = false                # true: the token works from other computers too
 session_timeout = "30m"             # for a browser session that is not used
@@ -24,6 +29,7 @@ checkzone = "/usr/bin/named-checkzone"
 checkconf = "/usr/bin/named-checkconf"
 dig = "/usr/bin/dig"                 # for testing records
 service = "named"                   # the systemd unit for a restart
+user = ""                           # that BIND runs as; empty: named or bind
 named_conf = "/etc/bind/named.conf"
 zone_conf = "/etc/bind/named.conf.bindhole"  # gets a statement for each new zone
 zone_dir = "/etc/bind/zones"        # has a file example.com.zone for example.com
@@ -56,14 +62,43 @@ The installer makes `zone_dir`. It has to belong to root, and only root may writ
 bindhole changes no zones there: it writes them as root, so nobody else may be able to swap
 a file under its hands.
 
+After a change of `zone_dir`, `state_dir`, or the directory of `named_conf` or `zone_conf`,
+run the installer again: `bindholed-worker` can only write to the directories that the
+installer has put into its unit.
+
+`bindholed` runs the programs in this file, so it does not start if others than root can
+change it.
+
+## Reverse proxies
+
+A reverse proxy hides who sends a request. Name it, and `bindholed` takes the address of the
+client from the header `X-Forwarded-For` instead, for its log and to count wrong passwords:
+
+```toml
+trusted_proxies = ["127.0.0.1"]
+```
+
+It ignores that header from everyone else. If the proxy sends `X-Forwarded-Proto: https`, the
+session cookie is `Secure`. Requests with one of the usual headers of proxies never count as
+from the server itself, so the API token needs `remote_token` behind a proxy.
+
 ## Services
 
-bindhole runs as two services. `bindholed` serves the web UI as the user `bindhole-web`, and
-passes on what the UI and the API ask for. `bindholed-worker` checks the logins and changes
-BIND, as root. Only `bindholed` reaches it, through `/run/bindhole/worker.sock`. `systemctl
-restart bindholed` restarts both. To change how one of them runs, use `systemctl edit` with
-its name.
+bindhole runs as three services, so that each has only the rights that it needs:
+
+| Service            | User           | What it does                                                |
+|--------------------|----------------|-------------------------------------------------------------|
+| `bindholed`        | `bindhole-web` | serves the web UI, and passes requests to the API on        |
+| `bindholed-worker` | `root`, but can write only to the directories of BIND and the backups | checks logins and changes BIND |
+| `bindholed-helper` | `root`         | takes a few orders from the worker                          |
+
+The helper opens the ports for `bindholed`, saves the hash of a new password, restarts BIND,
+and replaces the files of BIND that are right in `/etc`, as on Fedora and openSUSE. When it
+starts, it creates the API token and the certificate if they are missing. The worker runs
+`named-checkzone`, `named-checkconf`, `rndc`, `dig` and `journalctl` as the user of BIND.
+
+They reach each other through sockets in `/run/bindhole`. `systemctl restart bindholed`
+restarts all three. To change how one of them runs, use `systemctl edit` with its name.
 
 If bindhole runs in a container, the container needs the capability `SYS_ADMIN`. Without it,
-systemd cannot sandbox a service that runs as a user of its own, and `bindholed` does not
-start.
+systemd cannot sandbox the services, and `bindholed` does not start.

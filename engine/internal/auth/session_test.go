@@ -11,7 +11,7 @@ import (
 func TestSessionTimeout(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		s := NewSessions(30 * time.Minute)
-		sess := s.Start()
+		sess := s.Start(Admin)
 		if left := time.Until(sess.Expires); left != 30*time.Minute {
 			t.Errorf("a new session expires in %v", left)
 		}
@@ -36,7 +36,7 @@ func TestSessionMaxAge(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		s := NewSessions(30 * time.Minute)
 		started := time.Now()
-		sess := s.Start()
+		sess := s.Start(Admin)
 		for {
 			time.Sleep(time.Minute)
 			if _, ok := s.Use(sess.ID); !ok {
@@ -54,7 +54,7 @@ func TestSessionMaxAge(t *testing.T) {
 
 func TestSessionEnd(t *testing.T) {
 	s := NewSessions(time.Hour)
-	a, b, c := s.Start(), s.Start(), s.Start()
+	a, b, c := s.Start(Admin), s.Start(Admin), s.Start(Admin)
 	if a.ID == b.ID || a.CSRF == b.CSRF || a.ID == a.CSRF {
 		t.Error("session secrets repeat")
 	}
@@ -79,10 +79,10 @@ func TestExpiredSessionsAreRemoved(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		s := NewSessions(time.Hour)
 		for range 10 {
-			s.Start()
+			s.Start(Admin)
 		}
 		time.Sleep(time.Hour)
-		s.Start()
+		s.Start(Admin)
 		if n := len(s.byID); n != 1 {
 			t.Errorf("%d sessions in memory, want 1", n)
 		}

@@ -61,7 +61,7 @@ func (s *Zones) RecordLocks(z *Zone) ([]RecordLock, error) {
 // LockRecords locks the records of a name and type, which need not have any yet:
 // then nobody can add some.
 func (s *Zones) LockRecords(ctx context.Context, zone string, want RecordLock) (RecordLock, error) {
-	unlock, err := s.StateDir.lock(ctx)
+	unlock, err := s.lock(ctx, zone)
 	if err != nil {
 		return RecordLock{}, err
 	}
@@ -91,7 +91,7 @@ func (s *Zones) LockRecords(ctx context.Context, zone string, want RecordLock) (
 
 // UnlockRecords allows changes of the records of a name and type again.
 func (s *Zones) UnlockRecords(ctx context.Context, zone string, which RecordLock) error {
-	unlock, err := s.StateDir.lock(ctx)
+	unlock, err := s.lock(ctx, zone)
 	if err != nil {
 		return err
 	}

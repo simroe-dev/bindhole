@@ -14,6 +14,8 @@ import (
 	"testing"
 
 	"bindhole/engine/internal/config"
+	"bindhole/engine/internal/helper"
+	"bindhole/engine/internal/socket"
 )
 
 // freeAddress was free just now.
@@ -50,7 +52,6 @@ func TestRedirect(t *testing.T) {
 		{"443", "ns1", "/", "https://ns1/"},
 		{"8443", "[2001:db8::1]:8080", "/", "https://[2001:db8::1]:8443/"},
 		{"443", "[::1]", "/", "https://[::1]/"},
-		{"443", "192.0.2.1:80", "/api/zones", "https://192.0.2.1/api/zones"},
 	} {
 		req := httptest.NewRequest("GET", tc.target, nil)
 		req.Host = tc.host
@@ -58,6 +59,29 @@ func TestRedirect(t *testing.T) {
 		redirect(tc.port).ServeHTTP(rec, req)
 		if got := rec.Header().Get("Location"); rec.Code != 307 || got != tc.want {
 			t.Errorf("%s: got %d to %q, want 307 to %q", tc.host, rec.Code, got, tc.want)
+		}
+	}
+	// A program that follows redirects must learn that it sends its password in the clear.
+	rec := httptest.NewRecorder()
+	redirect("443").ServeHTTP(rec, httptest.NewRequest("POST", "/api/auth", nil))
+	if rec.Code != 403 || !strings.Contains(rec.Body.String(), "needs_tls") {
+		t.Errorf("the API: got %d %s", rec.Code, rec.Body)
+	}
+}
+
+func TestStrictTransport(t *testing.T) {
+	for _, on := range []bool{false, true} {
+		l, err := net.Listen("tcp4", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer l.Close()
+		listeners := []net.Listener{l, l}
+		ui := secure(helper.Web{TLSPort: "443", HSTS: on}, nil, http.NotFoundHandler(), listeners)[0]
+		rec := httptest.NewRecorder()
+		ui.Handler.ServeHTTP(rec, httptest.NewRequest("GET", "/", nil))
+		if got := rec.Header().Get("Strict-Transport-Security"); (got != "") != on {
+			t.Errorf("hsts = %t: the header is %q", on, got)
 		}
 	}
 }
@@ -75,7 +99,7 @@ func startTLS(t *testing.T) (path, plain, secure string) {
 	prepend(t, path, "tls = true\ntls_port = "+port+"\n")
 	at := testSockets(t)
 	startWorker(t, path, at)
-	startFront(t, at)
+	startWeb(t, at)
 	return path, plain, secure
 }
 
@@ -133,12 +157,12 @@ func TestRunWithHalfACertificate(t *testing.T) {
 		t.Fatal(err)
 	}
 	at := testSockets(t)
-	err := runWorker(t.Context(), path, at)
+	err := runHelper(t.Context(), path, at)
 	if err == nil || !strings.Contains(err.Error(), "privkey.pem is missing") {
 		t.Errorf("got %v", err)
 	}
-	if err := runFront(t.Context(), at.front); err == nil {
-		t.Error("the web UI starts without the worker")
+	if err := runWeb(t.Context(), at); err == nil {
+		t.Error("the web UI starts without the helper")
 	}
 	if conn, err := net.Dial("tcp4", plain); err == nil {
 		conn.Close()
@@ -197,21 +221,6 @@ func TestSystemPortsKeepTheHost(t *testing.T) {
 	}
 }
 
-func TestPrintPin(t *testing.T) {
-	path := writeConfig(t, "127.0.0.1:8080")
-	certs := certFiles(path)
-	if _, err := certs.Create([]string{"ns1"}); err != nil {
-		t.Fatal(err)
-	}
-	var out strings.Builder
-	if err := printPin(path).do(t.Context(), path, &out); err != nil {
-		t.Fatal(err)
-	}
-	if pin, err := certs.Pin(); err != nil || out.String() != pin+"\n" {
-		t.Errorf("got %q, want %q, %v", out.String(), pin, err)
-	}
-}
-
 func TestSocket(t *testing.T) {
 	me, err := user.Current()
 	if err != nil {
@@ -222,13 +231,13 @@ func TestSocket(t *testing.T) {
 		t.Fatal(err)
 	}
 	path := filepath.Join(t.TempDir(), "bindhole.sock")
-	first, err := listenSocket(path, group.Name)
+	first, err := socket.Listen(path, group.Name)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer first.Close()
 	// As after a crash, the socket of the first one is still there.
-	second, err := listenSocket(path, group.Name)
+	second, err := socket.Listen(path, group.Name)
 	if err != nil {
 		t.Fatal(err)
 	}

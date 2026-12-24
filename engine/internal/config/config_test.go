@@ -189,6 +189,9 @@ func TestLoadRejects(t *testing.T) {
 		{`tls_port = 0`, "tls_port: "},
 		{`tls_port = 65536`, "tls_port"},
 		{"listen = \"127.0.0.1:8443\"\ntls = true", "tls_port: must differ"},
+		{`trusted_proxies = ["proxy"]`, "trusted_proxies: "},
+		{`hsts = true`, "hsts: "},
+		{"tls = true\nhsts = true", "hsts: "},                        // on port 8443, where browsers would not go
 		{"[auth]\nsession_timeout = 1800", "auth.session_timeout: "}, // 1800 ns
 		{"[auth]\nsession_timeout = \"59s\"", "auth.session_timeout: "},
 		{"[auth]\nsession_timeout = \"25h\"", "auth.session_timeout: "},
@@ -253,5 +256,18 @@ func TestDevConfig(t *testing.T) {
 	conf, err := os.ReadFile("../../../dev/named.conf")
 	if want := "\ninclude \"" + cfg.Bind.ZoneConf + "\";\n"; err != nil || !strings.Contains(string(conf), want) {
 		t.Errorf("dev/named.conf does not have the line %s: %v", want, err)
+	}
+}
+
+// Whoever can change the file can have root run any program.
+func TestLoadRefusesOthersFile(t *testing.T) {
+	path := writeConfig(t, "")
+	for _, mode := range []os.FileMode{0o620, 0o602, 0o666} {
+		if err := os.Chmod(path, mode); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Load(path); err == nil || !strings.Contains(err.Error(), "others than root can change this file") {
+			t.Errorf("%o: got %v", mode, err)
+		}
 	}
 }

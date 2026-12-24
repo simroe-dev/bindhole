@@ -50,7 +50,9 @@ who is not root is asked for sudo.
   --check         only show the installed and the newest version
   --version V     install release V, such as v1.2.1, also an older one
   --yes           do not ask any questions, not even for a web UI password
-  --tls           use TLS for the web UI
+  --tls           use TLS for the web UI, as a new installation does anyway
+  --no-tls        no TLS for a new installation: others on the network can then read the
+                  password
   --system-ports  port 80 in place of 8080, and with TLS 443 in place of 8443
 TEXT
 }
@@ -65,7 +67,7 @@ parse_arguments() {
                 version="$2"
                 shift
                 ;;
-            --yes) options+=("$1") ;;
+            --yes | --no-tls) options+=("$1") ;;
             --tls | --system-ports)
                 options+=("$1")
                 web=yes

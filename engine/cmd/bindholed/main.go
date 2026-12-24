@@ -1,6 +1,6 @@
-// Command bindholed manages the local BIND server via a REST API and web UI. It runs as two
-// processes: one has the web ports, as a user without rights, and a worker, which is root,
-// checks the logins and changes BIND.
+// Command bindholed manages the local BIND server via a REST API and web UI. It runs as three
+// processes. The web process has the ports, as a user without rights. The worker checks the
+// logins and changes BIND. The helper does for it what needs all rights of root.
 package main
 
 import (
@@ -27,80 +27,27 @@ import (
 // version is a var, as the build sets it with -ldflags "-X main.version=...".
 var version = "dev"
 
-// Exemption: over 60 lines because the flags and what they do are one flat list.
 func main() {
-	var job job
-	configPath := flag.String("config", config.DefaultPath, "path of the config `file`")
-	showVersion := flag.Bool("version", false, "print the version and exit")
-	flag.Func("get", "print the setting with this `key`, like bind.zone_dir, and exit", func(key string) error {
-		job = getSetting(key)
-		return nil
-	})
-	flag.Func("add-include", "add the include line for the zones of bindhole to this `file`,\nwhich is named.conf or a part of it, and exit", func(path string) error {
-		job = addInclude(path)
-		return nil
-	})
-	remove := flag.Bool("remove-include", false, "remove that line if bindhole has no more zones, and exit")
-	check := flag.Bool("check-delete", false, "fail if bindhole cannot delete all zones, and exit")
-	reopen := flag.Bool("remove-defaults", false, "remove what bindholed closed in named.conf, and exit")
-	var web webOptions
-	flag.BoolVar(&web.tls, "enable-tls", false, "set tls = true in the config file, and exit")
-	flag.BoolVar(&web.systemPorts, "system-ports", false,
-		"move the web UI to port 80, and 443 with TLS, in the config file, and exit")
-	pin := flag.Bool("tls-pin", false, "print the pin of the TLS certificate for curl, and exit")
-	asked := flag.String("ask", "", "print what bindholed answers on its socket for `path`, and exit")
-	asWorker := flag.Bool("worker", false,
-		"check logins and change BIND for the web UI, as bindholed-worker.service does as root")
-	flag.Parse()
-	if flag.NArg() > 0 {
-		fmt.Fprintf(os.Stderr, "bindholed: unexpected argument %q\n", flag.Arg(0))
-		os.Exit(2)
-	}
-	if *showVersion {
-		fmt.Println(version)
-		return
-	}
 	slog.SetDefault(slog.New(slog.NewTextHandler(os.Stderr, nil)))
-
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-	// Not a job, as it needs no config file, which only root can read.
-	if *asked != "" {
-		if err := ask(ctx, socketPath, *asked, os.Stdout); err != nil {
-			fmt.Fprintln(os.Stderr, "bindholed:", err)
-			os.Exit(1)
-		}
+	chosen, err := parseFlags(os.Args[1:], os.Stderr)
+	if errors.Is(err, flag.ErrHelp) {
 		return
-	}
-	switch {
-	case *remove:
-		job = removeInclude
-	case *check:
-		job = checkDelete
-	case *reopen:
-		job = removeDefaults
-	case *pin:
-		job = printPin(*configPath)
-	case web != (webOptions{}):
-		job = setUpWeb(*configPath, web)
-	}
-	if job != nil {
-		if err := job.do(ctx, *configPath, os.Stdout); err != nil {
-			fmt.Fprintln(os.Stderr, "bindholed:", err)
-			os.Exit(1)
-		}
-		return
-	}
-	var err error
-	if *asWorker {
-		err = runWorker(ctx, *configPath, sockets{workerSocket, frontUser, socketPath, socketGroup})
-	} else {
-		err = runFront(ctx, workerSocket)
 	}
 	if err != nil {
-		slog.Error("bindholed failed", "error", err)
-		os.Exit(1)
+		os.Exit(2) // parseFlags has printed why
 	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	err = chosen.run(ctx)
+	stop()
+	if err == nil {
+		return
+	}
+	if chosen.daemon {
+		slog.Error("bindholed failed", "error", err)
+	} else {
+		fmt.Fprintln(os.Stderr, "bindholed:", err)
+	}
+	os.Exit(1)
 }
 
 // serve tells systemd that the servers listen, and runs them until ctx is done or one fails.
@@ -126,10 +73,10 @@ func serve(ctx context.Context, servers []webServer) error {
 
 // applyDefaults has BIND closed, or opened again, as bindhole.conf says. A
 // failure does not stop bindholed, as its UI helps to correct named.conf.
-func applyDefaults(ctx context.Context, cfg config.Config) {
+func applyDefaults(ctx context.Context, conf *bind.NamedConf, rndc bind.Rndc) {
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
-	changes, skipped, err := namedConf(cfg).ApplyDefaults(ctx)
+	changes, skipped, err := conf.ApplyDefaults(ctx)
 	if len(skipped) > 0 {
 		slog.Warn("cannot edit these options of named, check them by hand", "options", skipped)
 	}
@@ -140,7 +87,6 @@ func applyDefaults(ctx context.Context, cfg config.Config) {
 		return
 	}
 	slog.Info("options of named changed", "options", strings.Join(changes, "; "))
-	rndc := bind.Rndc{Path: cfg.Bind.Rndc, Key: cfg.Bind.RndcKey}
 	if err := rndc.Reconfig(ctx); err != nil {
 		slog.Warn("named does not use the new options yet", "error", err)
 	}
@@ -159,10 +105,13 @@ func shutDown(ctx context.Context, server *http.Server, timeout time.Duration) e
 	return nil
 }
 
-// named combines rndc with systemd, as rndc cannot restart the server.
+// restarter does what rndc cannot.
+type restarter interface{ Restart(context.Context) error }
+
+// named is all that the API needs to control BIND.
 type named struct {
 	bind.Rndc
-	bind.Service
+	restarter
 }
 
 // startSampler keeps the history of the statistics until the returned function
@@ -188,21 +137,37 @@ func readStatistics(conf *bind.NamedConf) func(context.Context) (bind.Statistics
 	}
 }
 
-func namedConf(cfg config.Config) *bind.NamedConf {
+// programs are what bindholed runs as the user of named.
+type programs struct {
+	account *bind.Account
+	rndc    bind.Rndc
+}
+
+func findPrograms(cfg config.Config) (programs, error) {
+	account, err := bind.FindAccount(cfg.Bind.User)
+	if err != nil {
+		return programs{}, err
+	}
+	rndc := bind.Rndc{Path: cfg.Bind.Rndc, Key: cfg.Bind.RndcKey, Account: account}
+	return programs{account: account, rndc: rndc}, nil
+}
+
+func (p programs) namedConf(cfg config.Config) *bind.NamedConf {
 	return &bind.NamedConf{
 		Path:      cfg.Bind.NamedConf,
 		ZoneConf:  cfg.Bind.ZoneConf,
 		StateDir:  bind.StateDir{Dir: cfg.StateDir, Keep: cfg.KeepVersions},
-		Checkconf: bind.Checkconf{Path: cfg.Bind.Checkconf},
+		Checkconf: bind.Checkconf{Path: cfg.Bind.Checkconf, Account: p.account},
+		Account:   p.account,
 		Insecure:  cfg.Bind.InsecureDefaults,
 	}
 }
 
-func newZones(cfg config.Config, conf *bind.NamedConf) *bind.Zones {
+func (p programs) zones(cfg config.Config, conf *bind.NamedConf) *bind.Zones {
 	return &bind.Zones{
 		Dir:       cfg.Bind.ZoneDir,
 		StateDir:  conf.StateDir,
-		Checkzone: bind.Checkzone{Path: cfg.Bind.Checkzone},
+		Checkzone: bind.Checkzone{Path: cfg.Bind.Checkzone, Account: p.account},
 		Conf:      conf,
 		Serial:    cfg.Bind.Serial,
 	}
@@ -226,10 +191,14 @@ func notifyReady() error {
 
 // listen keeps 0.0.0.0 to IPv4: with "tcp" it would take IPv6 too, past a
 // firewall that only covers IPv4.
-func listen(address string) (net.Listener, error) {
+func listen(address string) (*net.TCPListener, error) {
 	network := "tcp"
 	if addr, err := netip.ParseAddrPort(address); err == nil && addr.Addr().Is4() {
 		network = "tcp4"
 	}
-	return net.Listen(network, address)
+	resolved, err := net.ResolveTCPAddr(network, address)
+	if err != nil {
+		return nil, err
+	}
+	return net.ListenTCP(network, resolved)
 }

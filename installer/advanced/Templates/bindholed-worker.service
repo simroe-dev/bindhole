@@ -1,17 +1,18 @@
 # Each new version of bindhole replaces this file. To change the service:
 # systemctl edit bindholed-worker
 #
-# It checks the logins and changes BIND, as root. It listens only on two sockets in
-# /run/bindhole: requests from the network come through bindholed.service, which starts it.
+# It checks the logins and changes BIND. It listens only on sockets in /run/bindhole: requests
+# from the network come through bindholed.service, which starts it.
 
 [Unit]
 Description=bindhole, changes BIND for the web interface
 Documentation=man:bindhole(8)
+Requires=bindholed-helper.service
+After=network.target named.service bindholed-helper.service
 # A stop or restart of bindholed takes it along.
 PartOf=bindholed.service
-After=network.target named.service
-# For the unit of an older bindhole, which does not say so: what a restart does here, such as
-# removing /run/bindhole, has to be over before that one starts.
+# For the unit of an older bindhole, which does not say so: a stop here has to be over before
+# that one starts.
 Before=bindholed.service
 
 [Service]
@@ -25,12 +26,29 @@ RestartSec=5
 # than the 45s of Fedora.
 KillMode=mixed
 TimeoutStopSec=90
-# For the sockets of the web UI and of the group bindhole.
-RuntimeDirectory=bindhole
-# It needs root for files in /etc and to restart BIND, but not for these:
+# It is root for the files of BIND, but must not become root of the whole system. So it can
+# only write here, where nothing is run as root. The installer adds the directories of
+# bindhole.conf. For files right in /etc and a restart of BIND, it asks the helper.
+ProtectSystem=strict
+# Not in "strict" any more with ProtectProc= and others. Root's systemd-tmpfiles takes orders
+# from there, for example.
+ReadOnlyPaths=/run
+ReadWritePaths=/run/bindhole -/etc/named -/etc/named.d
+@WRITE_PATHS@
+# With these, it could ask systemd or a container engine to run something as root.
+TemporaryFileSystem=/run/systemd
+BindReadOnlyPaths=/run/systemd/notify -/run/systemd/resolve
+InaccessiblePaths=-/run/dbus -/run/docker.sock -/run/podman -/run/containerd
+InaccessiblePaths=-/run/crio -/run/libvirt -/run/user
+# It only asks BIND on this machine.
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictNetworkInterfaces=lo
+# For files of other users, such as zone files that named owns, and to run the programs of
+# BIND as its user.
+CapabilityBoundingSet=CAP_CHOWN CAP_DAC_OVERRIDE CAP_FOWNER CAP_KILL CAP_SETGID CAP_SETUID
 NoNewPrivileges=yes
-ProtectSystem=yes
 ProtectHome=yes
+ProtectProc=invisible
 PrivateTmp=yes
 PrivateDevices=yes
 ProtectClock=yes
@@ -44,7 +62,6 @@ MemoryDenyWriteExecute=yes
 RestrictNamespaces=yes
 RestrictRealtime=yes
 RestrictSUIDSGID=yes
-RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
 SystemCallArchitectures=native
-# Root's rights over files of other users, such as zone files that named owns. No others.
-CapabilityBoundingSet=CAP_CHOWN CAP_DAC_OVERRIDE CAP_FOWNER
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM

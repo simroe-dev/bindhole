@@ -14,12 +14,12 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
-	"syscall"
 	"testing"
 	"time"
 
 	"bindhole/engine/internal/auth"
 	"bindhole/engine/internal/config"
+	"bindhole/engine/internal/socket"
 	"bindhole/engine/internal/worker"
 )
 
@@ -44,6 +44,7 @@ rndc = "/nonexistent/rndc"
 checkzone = %q
 checkconf = %q
 service = "not-a-unit-of-bindhole"
+user = "root"
 named_conf = %q
 zone_conf = %q
 zone_dir = %q
@@ -115,7 +116,8 @@ func testSockets(t *testing.T) sockets {
 	}
 	dir := t.TempDir()
 	return sockets{
-		front: filepath.Join(dir, "worker.sock"), frontUser: me.Username,
+		helper: filepath.Join(dir, "helper.sock"), ports: filepath.Join(dir, "ports.sock"),
+		worker: filepath.Join(dir, "worker.sock"), webUser: me.Username,
 		reader: filepath.Join(dir, "bindhole.sock"), readerGroup: group.Name,
 	}
 }
@@ -155,17 +157,28 @@ func start(t *testing.T, run func(context.Context) error) (stop func()) {
 	return stop
 }
 
+func startHelper(t *testing.T, path string, at sockets) (stop func()) {
+	t.Helper()
+	return start(t, func(ctx context.Context) error { return runHelper(ctx, path, at) })
+}
+
+// startWorker also starts the helper, without which no worker runs.
 func startWorker(t *testing.T, path string, at sockets) (stop func()) {
 	t.Helper()
-	return start(t, func(ctx context.Context) error { return runWorker(ctx, path, at) })
+	stopHelper := startHelper(t, path, at)
+	stopWorker := start(t, func(ctx context.Context) error { return runWorker(ctx, path, at) })
+	return func() {
+		stopWorker()
+		stopHelper()
+	}
 }
 
-func startFront(t *testing.T, at sockets) (stop func()) {
+func startWeb(t *testing.T, at sockets) (stop func()) {
 	t.Helper()
-	return start(t, func(ctx context.Context) error { return runFront(ctx, at.front) })
+	return start(t, func(ctx context.Context) error { return runWeb(ctx, at) })
 }
 
-// readToken reads the token that the worker has made next to the config file.
+// readToken reads the token that the helper has made next to the config file.
 func readToken(t *testing.T, configPath string) string {
 	t.Helper()
 	data, err := os.ReadFile(filepath.Join(filepath.Dir(configPath), "token"))
@@ -184,7 +197,7 @@ func TestFirstStartAndRestart(t *testing.T) {
 	const body = `{"password":"battery staple"}`
 
 	stopWorker := startWorker(t, path, at)
-	stopFront := startFront(t, at)
+	stopWebUI := startWeb(t, at)
 	token := readToken(t, path)
 	if status, text := request(t, "POST", url+"/api/auth", "", body); status != 403 {
 		t.Errorf("login without a password set: got %d %s", status, text)
@@ -193,16 +206,16 @@ func TestFirstStartAndRestart(t *testing.T) {
 		t.Fatalf("setting the password: got %d %s", status, text)
 	}
 	// The process of the web UI may start again while the worker goes on.
-	stopFront()
-	stopFront = startFront(t, at)
+	stopWebUI()
+	stopWebUI = startWeb(t, at)
 	if status, text := request(t, "POST", url+"/api/auth", "", body); status != 200 {
 		t.Errorf("login after the web UI started again: got %d %s", status, text)
 	}
-	stopFront()
+	stopWebUI()
 	stopWorker()
 
 	startWorker(t, path, at)
-	startFront(t, at)
+	startWeb(t, at)
 	if status, text := request(t, "POST", url+"/api/auth", "", body); status != 200 {
 		t.Errorf("login after the restart: got %d %s", status, text)
 	}
@@ -212,13 +225,13 @@ func TestFirstStartAndRestart(t *testing.T) {
 	}
 }
 
-// What the web UI's process passes on, the worker does with the paths and programs of the
+// What the web process passes on, the worker does with the paths and programs of the
 // config file.
 func TestWorkerChangesBind(t *testing.T) {
 	address, at := freeAddress(t), testSockets(t)
 	path := writeConfig(t, address)
 	startWorker(t, path, at)
-	startFront(t, at)
+	startWeb(t, at)
 	url, token := "http://"+address, readToken(t, path)
 
 	dir := filepath.Dir(path)
@@ -269,22 +282,22 @@ func TestWorkerChangesBind(t *testing.T) {
 	}
 }
 
-// Whoever takes over the web UI's process still needs a login for everything else, and gets
+// Whoever takes over the web process still needs a login for everything else, and gets
 // nothing to log in with.
 func TestWorkerTrustsNoRequest(t *testing.T) {
 	at, path := testSockets(t), writeConfig(t, freeAddress(t))
 	hash := auth.NewHash("correct horse")
-	if err := config.SavePasswordHash(path, hash); err != nil {
+	if err := config.SavePasswordHash(path, auth.Admin, hash); err != nil {
 		t.Fatal(err)
 	}
 	startWorker(t, path, at)
 	token := readToken(t, path)
-	transport := worker.NewClient(at.front).Transport()
+	transport := worker.NewClient(at.worker).Transport()
 	for _, tc := range []struct {
 		method, path, body string
 		status             int
 	}{
-		{"GET", "/settings", "", 200},
+		{"GET", "/settings", "", 404},
 		{"GET", "/api/zones", "", 401},
 		{"POST", "/api/bind/reload", "", 401},
 		{"PUT", "/api/auth/password", `{"password":"battery staple"}`, 401},
@@ -317,11 +330,11 @@ func TestWorkerTrustsNoRequest(t *testing.T) {
 func TestWithoutWorker(t *testing.T) {
 	address, at := freeAddress(t), testSockets(t)
 	path := writeConfig(t, address)
-	if err := runFront(t.Context(), at.front); err == nil || !strings.Contains(err.Error(), "worker") {
-		t.Errorf("starting without a worker: got %v", err)
+	if err := runWeb(t.Context(), at); err == nil || !strings.Contains(err.Error(), "helper") {
+		t.Errorf("starting without the helper: got %v", err)
 	}
 	stopWorker := startWorker(t, path, at)
-	startFront(t, at)
+	startWeb(t, at)
 	stopWorker()
 	status, text := request(t, "GET", "http://"+address+"/api/info", readToken(t, path), "")
 	if status != 502 || !strings.Contains(text, `"no_worker"`) {
@@ -347,13 +360,13 @@ func TestRun(t *testing.T) {
 	if data, err := os.ReadFile(named); err != nil || !strings.Contains(string(data), "version none;") {
 		t.Errorf("%v, named.conf is\n%s", err, data)
 	}
-	if err := runFront(t.Context(), at.front); !errors.Is(err, syscall.EADDRINUSE) {
+	if err := runWeb(t.Context(), at); err == nil || !strings.Contains(err.Error(), "address already in use") {
 		t.Errorf("with a busy port: got %v", err)
 	}
 	free.Close()
 
 	// From the message to systemd on, the port has to be open.
-	startFront(t, at)
+	startWeb(t, at)
 	if status, text := request(t, "GET", "http://"+address+"/api/auth/session", "", ""); status != 200 {
 		t.Errorf("got %d %s", status, text)
 	}
@@ -384,7 +397,11 @@ func TestJobs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	applyDefaults(t.Context(), cfg)
+	used, err := findPrograms(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	applyDefaults(t.Context(), used.namedConf(cfg), used.rndc)
 	do("remove defaults", removeDefaults,
 		namedConf+": allow-transfer removed; version removed; hostname removed\n")
 	do("remove defaults again", removeDefaults, "")
@@ -419,11 +436,12 @@ func TestRunWithoutNotify(t *testing.T) {
 	}
 	missing := filepath.Join(t.TempDir(), "missing")
 	t.Setenv("NOTIFY_SOCKET", missing)
-	check("the worker", runWorker(t.Context(), path, at))
+	check("the helper", runHelper(t.Context(), path, at))
 
-	startWorker(t, path, at)
+	startHelper(t, path, at)
 	t.Setenv("NOTIFY_SOCKET", missing)
-	check("the web UI", runFront(t.Context(), at.front))
+	check("the worker", runWorker(t.Context(), path, at))
+	check("the web UI", runWeb(t.Context(), at))
 }
 
 func TestRunWithoutConfig(t *testing.T) {
@@ -432,11 +450,60 @@ func TestRunWithoutConfig(t *testing.T) {
 	}
 }
 
-func TestListenFrontWithoutUser(t *testing.T) {
+func TestSocketWithoutUser(t *testing.T) {
 	at := testSockets(t)
-	if l, err := listenFront(at.front, "no-such-user"); err == nil {
+	if l, err := socket.ListenFor(at.worker, "no-such-user"); err == nil {
 		l.Close()
 		t.Error("there is a socket without its user")
+	}
+}
+
+// Two flags that each want something else must not leave it to chance which one wins.
+func TestFlags(t *testing.T) {
+	for _, tc := range []struct{ args, flag string }{ // no flag: refused
+		{"", "none"},
+		{"--worker", "worker"},
+		{"--helper --config /x", "helper"},
+		{"--enable-tls --system-ports", webFlags},
+		{"--get listen", "get"},
+		{"--worker --version", "worker"}, // how the units find an older bindhole
+		{"--worker --helper", ""},
+		{"--get listen --check-delete", ""},
+		{"--enable-tls --remove-include", ""},
+		{"--ask info --get listen", ""},
+		{"nonsense", ""},
+	} {
+		var messages strings.Builder
+		c, err := parseFlags(strings.Fields(tc.args), &messages)
+		if tc.flag == "" {
+			if err == nil || messages.Len() == 0 {
+				t.Errorf("%s: got %v and the message %q", tc.args, err, messages.String())
+			}
+			continue
+		}
+		if err != nil || strings.TrimPrefix(tc.flag, "none") != c.flag {
+			t.Errorf("%s: got %v, %+v", tc.args, err, c)
+		}
+	}
+}
+
+// Root's commands go to the worker without a port.
+func TestCallAPI(t *testing.T) {
+	path, at := writeConfig(t, freeAddress(t)), testSockets(t)
+	startWorker(t, path, at)
+	call := func(call, body, want string) {
+		t.Helper()
+		var out strings.Builder
+		err := callAPI(at.worker, call, strings.NewReader(body)).do(t.Context(), path, &out)
+		if err != nil || !strings.Contains(out.String(), want) {
+			t.Errorf("%s: got %q, %v", call, out.String(), err)
+		}
+	}
+	call("GET zones", "", "\n200")
+	call("PUT auth/password", `{"password":"battery staple"}`, "\n204")
+	call("DELETE zones/missing.test", "", "\n404")
+	if err := callAPI(at.worker, "zones", nil).do(t.Context(), path, io.Discard); err == nil {
+		t.Error("no error without a method")
 	}
 }
 

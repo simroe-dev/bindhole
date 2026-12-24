@@ -10,7 +10,7 @@ import (
 	"testing"
 )
 
-// front returns the handler of the web UI's process, for a worker with these options.
+// front returns the handler of the web process, for a worker with these options.
 func front(t *testing.T, o Options) http.Handler {
 	t.Helper()
 	worker := httptest.NewServer(Forwarded(New(o)))
@@ -47,7 +47,7 @@ func TestForward(t *testing.T) {
 	}
 }
 
-// The worker decides by the addresses and the TLS that the web UI's process sees, whatever a
+// The worker decides by the addresses and the TLS that the web process sees, whatever a
 // client says about them.
 func TestForwardedConnection(t *testing.T) {
 	const server, other = "192.0.2.1:8080", "192.0.2.7:40000"
@@ -116,5 +116,22 @@ func TestForwardWithoutWorker(t *testing.T) {
 	res := newClient(t, srv).expect(502, "no_worker", "GET", "/api/info", "")
 	if res.header.Get("Cache-Control") != "no-store" {
 		t.Error("the answer may be cached")
+	}
+}
+
+// Behind a proxy on this server, the token would else work for all its clients.
+func TestForwardKeepsProxyHeaders(t *testing.T) {
+	handler := front(t, options(t))
+	for header, status := range map[string]int{"": 200, "X-Forwarded-For": 403, "Via": 403} {
+		r := httptest.NewRequestWithContext(t.Context(), "GET", "/api/info", nil)
+		r.RemoteAddr = "127.0.0.1:40000"
+		r.Header.Set("Authorization", "Bearer "+testToken)
+		if header != "" {
+			r.Header.Set(header, "192.0.2.7")
+		}
+		w := httptest.NewRecorder()
+		if handler.ServeHTTP(w, r); w.Code != status {
+			t.Errorf("%q: got %d %s, want %d", header, w.Code, w.Body, status)
+		}
 	}
 }

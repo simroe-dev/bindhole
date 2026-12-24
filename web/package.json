@@ -11,7 +11,8 @@
     "lint": "eslint --max-warnings 0 .",
     "lint:format": "prettier --check .",
     "typecheck": "vue-tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "test:real": "vitest run --mode real"
   },
   "dependencies": {
     "pinia": "^4.1.0",

@@ -74,7 +74,7 @@ func TestNewZonesAreCounted(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer ch.discard()
-	if err := ch.commit(); err != nil {
+	if err := ch.commit(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	want := channelOn9530 + "zone \"d.test\" {\n\ttype primary;\n\tfile \"/z/d.test.zone\";\n" +

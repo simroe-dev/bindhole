@@ -12,13 +12,18 @@ $ make test-web         # eslint + prettier + vue-tsc + vitest in a node contain
 $ make lint-shell       # shellcheck over the installer and its tests
 $ make test-installer   # installs, upgrades and removes bindhole in a container
 $ make e2e              # installs it in a container, and uses it from another one
+$ make test-upgrade     # upgrades the last release there, and goes back
+$ make test-vm          # installs it in a virtual machine with SELinux enforcing
+$ make test-race        # go test with the race detector
+$ make fuzz             # random input for the parsers, for FUZZ_TIME=30s each
+$ make check-vulnerabilities  # known flaws in the dependencies, from the network
 $ make dev-engine       # engine alone on http://localhost:8080, password: bindhole
 $ make dev              # engine :8080 + Vite dev server :5173 for the browser
 ```
 
 Override the runtime with `make CONTAINER=docker <target>`. That works for all targets but
-`make test-installer` and `make e2e`, which need podman, as they start a container with
-systemd. Those two use Debian 13, unless you name another system, like
+`make test-installer`, `make test-upgrade`, `make test-vm` and `make e2e`, which need podman,
+as they start a container with systemd, or a machine. The first two and `make e2e` use Debian 13, unless you name another system, like
 `make e2e TEST_IMAGE=fedora:latest`. Cache volumes (`bindhole-gocache`, `bindhole-gomod`,
 `bindhole-nodemodules`) keep repeat runs fast; `make distclean` removes them.
 
@@ -58,9 +63,10 @@ builds with `make dist` and publishes the files that
 [`installer/online-install.sh`](../installer/online-install.sh) downloads. Do not create the
 release by hand.
 
-1. Set the new version in `README.md`, `SECURITY.md`, `web/package.json` and
+1. Set `UPGRADE_FROM` in the `Makefile` to the last release, and run `make test-upgrade`.
+2. Set the new version in `README.md`, `SECURITY.md`, `web/package.json` and
    `web/package-lock.json`, and commit.
-2. Tag and push:
+3. Tag and push:
 
    ```console
    $ git tag v1.2.0

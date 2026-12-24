@@ -1,0 +1,49 @@
+# Each new version of bindhole replaces this file. To change the service:
+# systemctl edit bindholed-helper
+#
+# As root, it does the few things that bindholed-worker.service must not be able to do: it
+# opens the ports of the web interface, saves passwords, restarts BIND, and writes the files
+# of BIND that are right in /etc. It takes orders only through sockets in /run/bindhole.
+
+[Unit]
+Description=bindhole, does what needs all rights of root
+Documentation=man:bindhole(8)
+After=network.target
+# A stop or restart of bindholed takes it along.
+PartOf=bindholed.service
+Before=bindholed-worker.service bindholed.service
+
+[Service]
+Type=notify
+# An older bindhole has no helper. After going back to one, nothing starts here.
+ExecCondition=/bin/sh -c 'exec /usr/local/bin/bindholed --helper --version >/dev/null 2>&1'
+ExecStart=/usr/local/bin/bindholed --helper
+Restart=on-failure
+RestartSec=5
+KillMode=mixed
+# Longer than a restart of BIND may take.
+TimeoutStopSec=120
+# For the sockets of all three services. The worker sees no new directory, so it stays.
+RuntimeDirectory=bindhole
+RuntimeDirectoryPreserve=restart
+CapabilityBoundingSet=CAP_CHOWN CAP_DAC_OVERRIDE CAP_FOWNER CAP_NET_BIND_SERVICE
+NoNewPrivileges=yes
+ProtectSystem=yes
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectClock=yes
+ProtectControlGroups=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM

@@ -31,7 +31,11 @@ func getSetting(key string) job {
 // addInclude adds the line to named.conf without which bindhole cannot add zones.
 func addInclude(path string) job {
 	return func(ctx context.Context, cfg config.Config, out io.Writer) error {
-		conf := namedConf(cfg)
+		used, err := findPrograms(cfg)
+		if err != nil {
+			return err
+		}
+		conf := used.namedConf(cfg)
 		added, err := conf.AddInclude(ctx, path)
 		if err != nil {
 			return err
@@ -46,7 +50,11 @@ func addInclude(path string) job {
 }
 
 func removeInclude(ctx context.Context, cfg config.Config, out io.Writer) error {
-	conf := namedConf(cfg)
+	used, err := findPrograms(cfg)
+	if err != nil {
+		return err
+	}
+	conf := used.namedConf(cfg)
 	path, err := conf.RemoveInclude(ctx)
 	if err != nil {
 		return err
@@ -63,7 +71,11 @@ func removeInclude(ctx context.Context, cfg config.Config, out io.Writer) error 
 // --purge.
 func removeDefaults(ctx context.Context, cfg config.Config, out io.Writer) error {
 	cfg.Bind.InsecureDefaults = true
-	changes, _, err := namedConf(cfg).ApplyDefaults(ctx)
+	used, err := findPrograms(cfg)
+	if err != nil {
+		return err
+	}
+	changes, _, err := used.namedConf(cfg).ApplyDefaults(ctx)
 	if err != nil || changes == nil {
 		return err
 	}
@@ -119,29 +131,22 @@ func portsFree(now, next config.Config) error {
 	return nil
 }
 
+// webAddresses has the one of the web UI first.
 func webAddresses(cfg config.Config) []string {
 	if !cfg.TLS {
 		return []string{cfg.Listen}
 	}
-	return []string{cfg.Listen, cfg.TLSAddress()}
-}
-
-// printPin gives the bindhole command what curl needs to know the certificate.
-func printPin(configPath string) job {
-	return func(_ context.Context, _ config.Config, out io.Writer) error {
-		pin, err := certFiles(configPath).Pin()
-		if err != nil {
-			return err
-		}
-		_, err = fmt.Fprintln(out, pin)
-		return err
-	}
+	return []string{cfg.TLSAddress(), cfg.Listen}
 }
 
 // checkDelete lets uninstall.sh --purge see every refusal before it deletes the
 // first zone.
 func checkDelete(ctx context.Context, cfg config.Config, _ io.Writer) error {
-	zones := newZones(cfg, namedConf(cfg))
+	used, err := findPrograms(cfg)
+	if err != nil {
+		return err
+	}
+	zones := used.zones(cfg, used.namedConf(cfg))
 	names, err := zones.List()
 	if err != nil {
 		return err

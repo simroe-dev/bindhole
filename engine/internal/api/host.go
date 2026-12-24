@@ -12,7 +12,7 @@ var localSuffixes = []string{".localhost", ".local", ".home.arpa", ".internal"}
 
 // knownHost stops DNS rebinding: a website that points its own name at this
 // server could else try passwords through the browser of someone on the LAN.
-func (s *server) knownHost(host string) bool {
+func (g *gate) knownHost(host string) bool {
 	if name, _, err := net.SplitHostPort(host); err == nil {
 		host = name
 	}
@@ -25,5 +25,5 @@ func (s *server) knownHost(host string) bool {
 	}
 	local := func(suffix string) bool { return strings.HasSuffix(host, suffix) }
 	same := func(name string) bool { return strings.EqualFold(host, strings.TrimSuffix(name, ".")) }
-	return slices.ContainsFunc(localSuffixes, local) || slices.ContainsFunc(s.hosts, same)
+	return slices.ContainsFunc(localSuffixes, local) || slices.ContainsFunc(g.hosts, same)
 }

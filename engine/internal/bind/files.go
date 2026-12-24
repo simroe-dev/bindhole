@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
@@ -14,9 +15,11 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
+
+	"bindhole/engine/internal/safefile"
 )
 
-// StateDir holds the lock and the backups; every change to a file of BIND goes
+// StateDir holds the locks and the backups; every change to a file of BIND goes
 // through it.
 type StateDir struct {
 	Dir  string
@@ -29,12 +32,23 @@ const lockTimeout = 20 * time.Second
 // rely on it.
 const stampLayout = "20060102T150405.000000Z"
 
-// lock keeps other changes by bindhole out meanwhile, from other processes too.
+// lock keeps other changes of named.conf by bindhole out meanwhile, from other processes
+// too. Whoever also needs lockZone has to take that one first.
 func (d StateDir) lock(ctx context.Context) (unlock func(), err error) {
-	if err := os.MkdirAll(d.Dir, 0o755); err != nil {
+	return lockFile(ctx, filepath.Join(d.Dir, "lock"))
+}
+
+// lockZone keeps other changes of one zone out, but none of other zones.
+func (d StateDir) lockZone(ctx context.Context, zone string) (unlock func(), err error) {
+	return lockFile(ctx, filepath.Join(d.Dir, "zone-locks", zone))
+}
+
+// lockFile never removes the file: someone else may be waiting for it.
+func lockFile(ctx context.Context, path string) (unlock func(), err error) {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return nil, err
 	}
-	f, err := os.OpenFile(filepath.Join(d.Dir, "lock"), os.O_RDWR|os.O_CREATE, 0o600)
+	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o600)
 	if err != nil {
 		return nil, err
 	}
@@ -84,20 +98,32 @@ func readFile(path string) (file, error) {
 	return file{path, info, string(data)}, err
 }
 
-// access sets who may use a new file. It works on the open file, never on its
-// name: named can change some of the directories that bindholed writes in, and
-// could make the name a link to any file.
-type access func(*os.File) error
-
-// private leaves the file to root alone, as os.CreateTemp made it.
-func private(*os.File) error { return nil }
-
 // readable is for a new file that named, another user, has to read.
 func readable(f *os.File) error { return f.Chmod(0o644) }
 
+// forNamed is for a new file with zone data or a configuration: besides root, only the
+// group of named may read it.
+func forNamed(account *Account) safefile.Access {
+	if account == nil {
+		return readable
+	}
+	return func(f *os.File) error {
+		return errors.Join(f.Chown(-1, int(account.Gid)), f.Chmod(0o640))
+	}
+}
+
+// privateOr is for copies of the configuration, which can have keys: besides root, only named
+// may read them.
+func privateOr(account *Account) safefile.Access {
+	if account == nil {
+		return safefile.Private
+	}
+	return forNamed(account)
+}
+
 // accessOf is for a file that replaces old: named must not lose its access to
 // it, and nobody must gain any.
-func accessOf(old file) access {
+func accessOf(old file) safefile.Access {
 	return func(f *os.File) error {
 		if owner, ok := old.info.Sys().(*syscall.Stat_t); ok {
 			if err := f.Chown(int(owner.Uid), int(owner.Gid)); err != nil {
@@ -111,51 +137,16 @@ func accessOf(old file) access {
 	}
 }
 
-// writeTemp leaves renaming or removing the file to the caller.
-func writeTemp(dir, text string, set access) (path string, err error) {
-	tmp, err := os.CreateTemp(dir, ".bindhole-*")
-	if err != nil {
-		return "", err
-	}
-	_, err = tmp.WriteString(text)
-	if err == nil {
-		err = set(tmp)
-	}
-	if err := errors.Join(err, tmp.Sync(), tmp.Close()); err != nil {
-		os.Remove(tmp.Name())
-		return "", err
-	}
-	return tmp.Name(), nil
-}
-
 // writeState replaces a JSON file in the state directory as a whole.
 func writeState(path string, v any) error {
 	data, err := json.MarshalIndent(v, "", "  ")
 	if err != nil {
 		return err
 	}
-	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
-	tmp, err := writeTemp(dir, string(data)+"\n", private)
-	if err != nil {
-		return err
-	}
-	if err := os.Rename(tmp, path); err != nil {
-		_ = os.Remove(tmp) // a leftover temporary file does no harm
-		return err
-	}
-	return SyncDir(dir)
-}
-
-// SyncDir makes a new name in a directory survive a power cut.
-func SyncDir(dir string) error {
-	f, err := os.Open(dir)
-	if err != nil {
-		return err
-	}
-	return errors.Join(f.Sync(), f.Close())
+	return safefile.Replace(path, string(data)+"\n", safefile.Private)
 }
 
 // create links tmp to path: unlike a rename, that fails if the name was just
@@ -164,7 +155,7 @@ func create(tmp, path string) error {
 	if err := os.Link(tmp, path); err != nil {
 		return err
 	}
-	if err := SyncDir(filepath.Dir(path)); err != nil {
+	if err := safefile.SyncDir(filepath.Dir(path)); err != nil {
 		return errors.Join(err, os.Remove(path))
 	}
 	return nil
@@ -178,7 +169,7 @@ func (d StateDir) replace(name string, old file, tmp string) error {
 	if err := os.Rename(tmp, old.path); err != nil {
 		return err
 	}
-	return SyncDir(filepath.Dir(old.path))
+	return safefile.SyncDir(filepath.Dir(old.path))
 }
 
 // copyAttributes keeps the access that owner and mode do not cover: ACL and
@@ -198,7 +189,9 @@ func copyAttributes(from string, to *os.File) error {
 	}
 	// Where bindhole may not set the label, the file has the one of its directory.
 	if n, err := syscall.Getxattr(from, label, value); err == nil {
-		unix.Fsetxattr(fd, label, value[:n], 0)
+		if err := unix.Fsetxattr(fd, label, value[:n], 0); err != nil && err != syscall.ENOTSUP {
+			slog.Warn("the new file has the SELinux label of its directory", "file", from, "error", err)
+		}
 	}
 	return nil
 }
@@ -211,8 +204,7 @@ func (d StateDir) backup(name string, old file) (stamp string, err error) {
 	}
 	stamp = time.Now().UTC().Format(stampLayout)
 	path := d.backupPath(name, stamp)
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-	if err != nil {
+	if err := safefile.Create(path, old.text, 0o600); err != nil {
 		return "", err
 	}
 	defer func() {
@@ -220,13 +212,6 @@ func (d StateDir) backup(name string, old file) (stamp string, err error) {
 			_ = os.Remove(path) // if it stays, the history only lists one change too many
 		}
 	}()
-	_, err = f.WriteString(old.text)
-	if err := errors.Join(err, f.Sync(), f.Close()); err != nil {
-		return "", err
-	}
-	if err := SyncDir(filepath.Dir(path)); err != nil {
-		return "", err
-	}
 	now, err := os.ReadFile(old.path)
 	if err != nil {
 		return "", err

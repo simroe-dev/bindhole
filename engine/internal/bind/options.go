@@ -1,19 +1,15 @@
 package bind
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
-	"net/netip"
 	"reflect"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
-	"unicode"
 	"unicode/utf8"
 )
 
@@ -48,32 +44,27 @@ type RateLimit struct {
 type option struct {
 	name string
 	kind optionKind
-	bits int // how long an address has to be, or 0 for any
 }
-
-type optionKind int
-
-const (
-	listenKind  optionKind = iota // a Listen
-	addressKind                   // a list of strings
-	boolKind
-	textKind
-	rateKind // a RateLimit
-)
 
 // knownOptions are those that bindhole can edit.
 var knownOptions = []option{
-	{"listen-on", listenKind, 32},
-	{"listen-on-v6", listenKind, 128},
-	{"allow-query", addressKind, 0},
-	{"allow-transfer", addressKind, 0},
-	{"recursion", boolKind, 0},
-	{"version", textKind, 0},
-	{"hostname", textKind, 0},
-	{"server-id", textKind, 0},
-	{"querylog", boolKind, 0},
-	{"rate-limit", rateKind, 0},
-	{allowRecursion, addressKind, 0}, // the last one, as closedValue goes by the others
+	{"listen-on", listenKind{bits: 32}},
+	{"listen-on-v6", listenKind{bits: 128}},
+	{"allow-query", addressKind{}},
+	{"allow-transfer", addressKind{}},
+	{"recursion", boolKind{}},
+	{"version", textKind{words: []string{"none"}}},
+	{"hostname", textKind{words: []string{"none"}}},
+	{"server-id", textKind{words: []string{"none", "hostname"}}}, // the name of the server
+	{"querylog", boolKind{}},
+	{"rate-limit", rateKind{}},
+	{allowRecursion, addressKind{}}, // the last one, as closedValue goes by the others
+}
+
+// isListen reports whether several statements of the option add up.
+func (opt option) isListen() bool {
+	_, ok := opt.kind.(listenKind)
+	return ok
 }
 
 // Options returns the options as they are in the file. named may still work with
@@ -132,7 +123,7 @@ func (c *NamedConf) writeOptions(
 		return nil, err
 	}
 	defer ch.discard()
-	return changes, ch.commit()
+	return changes, ch.commit(ctx)
 }
 
 func (c *confFile) options() (*confFile, part, error) {
@@ -183,7 +174,7 @@ func (c *confFile) readOptions(block part) *Options {
 			found = append(found, st.String()+";")
 		}
 		// An unseen include may set the option, or add another listen-on.
-		if unseen != nil && (found == nil || opt.kind == listenKind) {
+		if unseen != nil && (found == nil || opt.isListen()) {
 			editable = false
 			found = append(found, unseen...)
 		}
@@ -291,7 +282,7 @@ func (e *optionEdit) change(opt option, raw json.RawMessage) error {
 	if value == nil {
 		e.changes = append(e.changes, opt.name+" removed")
 	} else {
-		e.changes = append(e.changes, opt.name+" "+opt.write(value))
+		e.changes = append(e.changes, opt.name+" "+opt.kind.write(value))
 	}
 	return nil
 }
@@ -345,194 +336,14 @@ func (opt option) read(st statement) (value any, ok bool) {
 	if !utf8.ValidString(st.String()) { // JSON could not show it
 		return nil, false
 	}
-	if opt.kind == rateKind {
-		return readRate(st)
-	}
-	parts := st.parts[1:]
-	var port *uint16
-	if opt.kind == listenKind && len(parts) == 3 && strings.EqualFold(parts[0].text, "port") {
-		n, err := strconv.ParseUint(parts[1].text, 10, 16)
-		if err != nil || strings.HasPrefix(parts[1].text, "0") { // BIND reads 010 as 8
-			return nil, false
-		}
-		port = new(uint16(n))
-		parts = parts[2:]
-	}
-	if len(parts) != 1 {
-		return nil, false
-	}
-	p := parts[0]
-	switch opt.kind {
-	case boolKind:
-		v, ok := parseBool(p.text)
-		return v, ok
-	case textKind:
-		return opt.readText(p)
-	}
-	list := []string{}
-	for _, element := range p.block {
-		list = append(list, element.String())
-	}
-	if opt.kind == listenKind {
-		return Listen{port, list}, p.block != nil
-	}
-	return list, p.block != nil
+	return opt.kind.read(st)
 }
 
-// keyword finds the word that a textKind option takes without quotes, such as
-// none, which makes named answer nothing.
-func (opt option) keyword(s string) (string, bool) {
-	words := []string{"none"}
-	if opt.name == "server-id" {
-		words = append(words, "hostname") // the name of the server
-	}
-	i := slices.IndexFunc(words, func(w string) bool { return strings.EqualFold(w, s) })
-	if i < 0 {
-		return "", false
-	}
-	return words[i], true
-}
-
-// readText fails for a word without quotes that is no keyword.
-func (opt option) readText(p part) (string, bool) {
-	if word, ok := opt.keyword(p.text); ok {
-		return word, true
-	}
-	text := p.value()
-	if _, ok := opt.keyword(text); ok { // a quoted keyword is a text: the quotes tell it apart
-		return p.text, true
-	}
-	return text, strings.HasPrefix(p.text, `"`)
-}
-
-// parse accepts whatever old has, as BIND accepted it, however unusual.
 func (opt option) parse(raw json.RawMessage, old any) (any, error) {
 	if string(raw) == "null" {
 		return nil, nil
 	}
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.DisallowUnknownFields()
-	switch opt.kind {
-	case listenKind:
-		var v Listen
-		if dec.Decode(&v) != nil {
-			return nil, errors.New(`it must look like {"port": 53, "addresses": ["any"]}, or be null`)
-		}
-		if v.Port != nil && *v.Port == 0 {
-			return nil, errors.New("0 is not a port")
-		}
-		before, _ := old.(Listen)
-		return v, opt.checkList(v.Addresses, before.Addresses)
-	case addressKind:
-		var v []string
-		if dec.Decode(&v) != nil {
-			return nil, errors.New(`it must be a list like ["localhost", "192.0.2.0/24"], or null`)
-		}
-		before, _ := old.([]string)
-		return v, opt.checkList(v, before)
-	case boolKind:
-		var v bool
-		if dec.Decode(&v) != nil {
-			return nil, errors.New("it must be true, false or null")
-		}
-		return v, nil
-	case rateKind:
-		var v RateLimit
-		if dec.Decode(&v) != nil {
-			return nil, errors.New(`it must look like {"responses_per_second": 10}, or be null`)
-		}
-		if n := v.ResponsesPerSecond; v != old && (n < 1 || n > 1000) {
-			return nil, errors.New("responses_per_second must be from 1 to 1000")
-		}
-		return v, nil
-	default:
-		var v string
-		if dec.Decode(&v) != nil {
-			return nil, errors.New("it must be a text or null")
-		}
-		if word, ok := opt.keyword(v); ok {
-			return word, nil
-		}
-		if v != old && (len(v) > 255 || strings.ContainsAny(v, `"\`) || strings.ContainsFunc(v, unicode.IsControl)) {
-			return nil, errors.New(`it must not have more than 255 characters, quotes, backslashes, or control characters`)
-		}
-		return v, nil
-	}
-}
-
-// checkList checks the elements that are new, and puts them in the usual form.
-func (opt option) checkList(list, old []string) error {
-	if len(list) == 0 && (list == nil || old == nil || len(old) > 0) {
-		return errors.New(`the list is empty. If you mean no address at all, use ["none"]`)
-	}
-	for i, element := range list {
-		if slices.Contains(old, element) {
-			continue
-		}
-		checked, err := opt.checkAddress(element)
-		if err != nil {
-			return err
-		}
-		list[i] = checked
-	}
-	return nil
-}
-
-var aclName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_.-]*$`)
-
-// checkAddress takes an address, network or ACL name, maybe negated with !.
-// named-checkconf checks that the ACL exists.
-func (opt option) checkAddress(element string) (string, error) {
-	rest := strings.TrimPrefix(element, "!")
-	if aclName.MatchString(rest) {
-		return element, nil
-	}
-	var addr netip.Addr
-	checked := ""
-	if network, err := netip.ParsePrefix(rest); err == nil {
-		if network != network.Masked() {
-			return "", fmt.Errorf("%s is no network, the address before the slash must be %s", rest, network.Masked().Addr())
-		}
-		addr, checked = network.Addr(), network.String()
-	} else if addr, err = netip.ParseAddr(rest); err == nil && addr.Zone() == "" {
-		checked = addr.String()
-	} else {
-		return "", fmt.Errorf("%q is not an address, a network like 192.0.2.0/24, or the name of an ACL", element)
-	}
-	// named-checkconf does not notice this.
-	if opt.bits != 0 && opt.bits != addr.BitLen() {
-		return "", fmt.Errorf("%s does not work here, listen-on is for IPv4 and listen-on-v6 for IPv6", rest)
-	}
-	return strings.TrimSuffix(element, rest) + checked, nil
-}
-
-func (opt option) write(value any) string {
-	switch v := value.(type) {
-	case RateLimit:
-		list := []string{fmt.Sprintf("responses-per-second %d", v.ResponsesPerSecond)}
-		if v.LogOnly {
-			list = append(list, "log-only yes")
-		}
-		return writeList(list)
-	case Listen:
-		if v.Port != nil {
-			return fmt.Sprintf("port %d %s", *v.Port, writeList(v.Addresses))
-		}
-		return writeList(v.Addresses)
-	case []string:
-		return writeList(v)
-	case bool:
-		if v {
-			return "yes"
-		}
-		return "no"
-	case string:
-		if _, ok := opt.keyword(v); ok { // without quotes, it is not a text
-			return v
-		}
-		return `"` + v + `"`
-	}
-	return ""
+	return opt.kind.parse(raw, old)
 }
 
 func writeList(list []string) string { return "{ " + strings.Join(list, "; ") + "; }" }
@@ -548,37 +359,13 @@ func (opt option) set(text string, value any) (string, error) {
 	}
 	i := slices.IndexFunc(block.block, func(st statement) bool { return st.keyword() == opt.name })
 	if i < 0 {
-		return appendTo(text, block, opt.name+" "+opt.write(value)), nil
+		return appendTo(text, block, opt.name+" "+opt.kind.write(value)), nil
 	}
 	st := block.block[i]
-	last := st.parts[len(st.parts)-1]
-	switch v := value.(type) {
-	case nil:
+	if value == nil {
 		return removeStatement(text, st), nil
-	case RateLimit:
-		return setRate(text, v)
-	case []string:
-		return changeList(text, last, v), nil
-	case Listen:
-		text = changeList(text, last, v.Addresses)
-		switch name, hasPort := st.parts[0], len(st.parts) > 2; {
-		case hasPort && v.Port != nil:
-			return replacePart(text, st.parts[2], strconv.Itoa(int(*v.Port))), nil
-		case hasPort:
-			return text[:st.parts[1].start] + text[last.start:], nil
-		case v.Port != nil:
-			return text[:name.end] + fmt.Sprintf(" port %d", *v.Port) + text[name.end:], nil
-		}
-		return text, nil
 	}
-	word := opt.write(value)
-	if last.start == st.parts[0].end { // version"x"
-		word = " " + word
-	}
-	if strings.HasPrefix(text[last.end:], "/*") { // version "x"/* y */
-		word += " "
-	}
-	return replacePart(text, last, word), nil
+	return opt.kind.change(text, st, value)
 }
 
 func parseBool(text string) (value, ok bool) {

@@ -20,6 +20,13 @@ export default defineConfig(({ mode }) => ({
   },
   test: {
     environment: "happy-dom",
+    // tests/real needs a server, which `make e2e` has.
+    include: [mode === "real" ? "tests/real/*.test.ts" : "tests/*.test.ts"],
+    env: loadEnv(mode, ".", "BINDHOLE_"),
+    // The page comes from that server, so that requests and cookies work as in a browser.
+    environmentOptions: {
+      happyDOM: { url: loadEnv(mode, ".", "BINDHOLE_").BINDHOLE_SERVER },
+    },
     restoreMocks: true,
     unstubGlobals: true,
   },

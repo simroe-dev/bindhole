@@ -5,117 +5,80 @@ import (
 	"crypto/tls"
 	"errors"
 	"fmt"
-	"io"
-	"io/fs"
 	"log/slog"
 	"net"
 	"net/http"
 	"net/url"
 	"os"
-	"os/user"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"time"
 
+	"bindhole/engine/internal/api"
 	"bindhole/engine/internal/config"
+	"bindhole/engine/internal/helper"
+	"bindhole/engine/internal/socket"
 	"bindhole/engine/internal/tlscert"
+	"bindhole/engine/internal/webui"
 	"bindhole/engine/internal/worker"
 )
 
-// Through socketPath, the members of socketGroup run bindhole status and bindhole zones list
-// without sudo. The process of the web UI, which runs as frontUser, reaches the worker at
-// workerSocket. systemd makes the directory of both.
-const (
-	socketPath   = "/run/bindhole/bindhole.sock"
-	socketGroup  = "bindhole"
-	workerSocket = "/run/bindhole/worker.sock"
-	frontUser    = "bindhole-web"
-)
+// sockets are where the processes reach each other. systemd makes the directory.
+type sockets struct {
+	helper  string // takes the orders of the worker, so it is only for root
+	ports   string // gives webUser the ports of the web UI
+	worker  string // gets what webUser passes on
+	webUser string
+	// Here the members of readerGroup run bindhole status and bindhole zones list without
+	// sudo.
+	reader, readerGroup string
+}
+
+var systemSockets = sockets{
+	helper:      "/run/bindhole/helper.sock",
+	ports:       "/run/bindhole/ports.sock",
+	worker:      "/run/bindhole/worker.sock",
+	webUser:     "bindhole-web",
+	reader:      "/run/bindhole/bindhole.sock",
+	readerGroup: "bindhole",
+}
+
+// runWeb serves the web UI, and passes the requests of the API on to the worker. It gets none
+// of the secrets that logins are checked against.
+func runWeb(ctx context.Context, at sockets) error {
+	web, listeners, err := helper.ReceivePorts(ctx, at.ports)
+	if err != nil {
+		return err
+	}
+	client := worker.NewClient(at.worker)
+	mux := http.NewServeMux()
+	mux.Handle("/", webui.Handler())
+	mux.Handle("/api/", api.Forward(client.Transport()))
+	address := listeners[0].Addr()
+	if web.TLSPort == "" {
+		slog.Info("bindholed started", "version", version, "listen", address, "tls", false)
+		return serve(ctx, []webServer{newServer(mux, listeners[0])})
+	}
+	if err := client.Refresh(ctx); err != nil {
+		return errors.Join(fmt.Errorf("get the TLS certificate from the worker: %w", err),
+			listeners[0].Close(), listeners[1].Close())
+	}
+	watching, stop := context.WithCancel(ctx)
+	defer stop()
+	go client.Watch(watching)
+	slog.Info("bindholed started", "version", version, "listen", address, "tls", true)
+	return serve(ctx, secure(web, client.Certificate, mux, listeners))
+}
 
 // openSocket returns a server for the socket, or none, and then these two
 // commands need sudo.
 func openSocket(path, group string, handler http.Handler) []webServer {
-	listener, err := listenSocket(path, group)
+	listener, err := socket.Listen(path, group)
 	if err != nil {
 		slog.Warn("there is no socket for bindhole status without sudo", "error", err)
 		return nil
 	}
 	return []webServer{newServer(handler, listener)}
-}
-
-// listenFront listens for the process of the web UI, which runs as the user name. The worker
-// believes what it says about its clients, so only that user and root may connect.
-func listenFront(path, name string) (net.Listener, error) {
-	u, err := user.Lookup(name)
-	if err != nil {
-		return nil, fmt.Errorf("the user of the web UI: %w", err)
-	}
-	uid, err := strconv.ParseUint(u.Uid, 10, 32)
-	if err != nil {
-		return nil, fmt.Errorf("user %s: %w", name, err)
-	}
-	group, err := user.LookupGroupId(u.Gid)
-	if err != nil {
-		return nil, err
-	}
-	listener, err := listenSocket(path, group.Name)
-	if err != nil {
-		return nil, err
-	}
-	return worker.Only(listener, 0, uint32(uid)), nil
-}
-
-// listenSocket listens at path for root and the members of group.
-func listenSocket(path, group string) (*net.UnixListener, error) {
-	g, err := user.LookupGroup(group)
-	if err != nil {
-		return nil, err
-	}
-	gid, err := strconv.Atoi(g.Gid)
-	if err != nil {
-		return nil, fmt.Errorf("group %s: %w", group, err)
-	}
-	// A bindholed that was killed leaves its socket behind.
-	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return nil, err
-	}
-	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
-	if err != nil {
-		return nil, err
-	}
-	// Until then only root may connect, as the umask of the unit takes the
-	// right to write from others.
-	if err := errors.Join(os.Chown(path, -1, gid), os.Chmod(path, 0o660)); err != nil {
-		return nil, errors.Join(err, listener.Close())
-	}
-	return listener, nil
-}
-
-// ask prints what bindholed answers for path on socket, and then the HTTP status.
-// The bindhole command asks like this and not with curl, as AppArmor profiles can
-// keep curl from the socket.
-func ask(ctx context.Context, socket, path string, out io.Writer) error {
-	transport := &http.Transport{
-		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			return new(net.Dialer).DialContext(ctx, "unix", socket)
-		},
-	}
-	client := http.Client{Transport: transport, Timeout: 200 * time.Second}
-	address := "http://localhost/api/" + path
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
-	if err != nil {
-		return err
-	}
-	response, err := client.Do(request)
-	if err != nil {
-		return err
-	}
-	_, err = io.Copy(out, response.Body)
-	if err == nil {
-		_, err = fmt.Fprintf(out, "\n%d", response.StatusCode)
-	}
-	return errors.Join(err, response.Body.Close())
 }
 
 // webServer is a server with the port that it listens on.
@@ -145,28 +108,25 @@ func (s webServer) serve() error {
 // getCertificate is the GetCertificate of a tls.Config.
 type getCertificate func(*tls.ClientHelloInfo) (*tls.Certificate, error)
 
-// openWeb opens the ports of the web UI. The first server has the UI. With TLS,
-// a second one redirects from Listen to it.
-func openWeb(at worker.Settings, cert getCertificate, handler http.Handler) ([]webServer, error) {
-	listener, err := listen(at.Listen)
-	if err != nil {
-		return nil, err
+// secure has the UI on the first port, with TLS, and a redirect to it on the second one.
+func secure(
+	web helper.Web, cert getCertificate, ui http.Handler, listeners []net.Listener,
+) []webServer {
+	if web.HSTS {
+		ui = strictTransport(ui)
 	}
-	if at.TLSListen == "" {
-		return []webServer{newServer(handler, listener)}, nil
-	}
-	_, port, err := net.SplitHostPort(at.TLSListen)
-	if err != nil {
-		return nil, errors.Join(err, listener.Close())
-	}
-	secure, err := listen(at.TLSListen)
-	if err != nil {
-		return nil, errors.Join(err, listener.Close())
-	}
-	server := newServer(handler, secure)
+	server := newServer(ui, listeners[0])
 	server.TLSConfig = &tls.Config{MinVersion: tls.VersionTLS12, GetCertificate: cert}
-	slog.Info("redirecting to HTTPS", "from", listener.Addr())
-	return []webServer{server, newServer(redirect(port), listener)}, nil
+	slog.Info("redirecting to HTTPS", "from", listeners[1].Addr())
+	return []webServer{server, newServer(redirect(web.TLSPort), listeners[1])}
+}
+
+// strictTransport keeps browsers that have been here once off plain HTTP, for half a year.
+func strictTransport(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Strict-Transport-Security", "max-age=15768000")
+		next.ServeHTTP(w, r)
+	})
 }
 
 // stopWeb stops the web UI before the redirect, which has no running changes.
@@ -178,9 +138,12 @@ func stopWeb(ctx context.Context, servers []webServer) error {
 	return errors.Join(failed...)
 }
 
-// redirect sends a browser to the same name and page at the TLS port.
+// redirect sends a browser to the same name and page at the TLS port. The API refuses: a
+// program that follows a redirect would go on to send its password without TLS first.
 func redirect(port string) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/", api.RefusePlainHTTP)
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		host := r.Host
 		if name, _, err := net.SplitHostPort(host); err == nil {
 			host = name
@@ -196,6 +159,7 @@ func redirect(port string) http.Handler {
 		// Temporary, as browsers cache a permanent one, even after TLS is off again.
 		http.Redirect(w, r, target.String(), http.StatusTemporaryRedirect)
 	})
+	return mux
 }
 
 // certFiles are at a fixed place next to the config file, so that an ACME

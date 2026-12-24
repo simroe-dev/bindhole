@@ -80,7 +80,9 @@ async function restore(): Promise<void> {
 <template>
   <div class="mb-6">
     <p class="text-sm">
-      <RouterLink v-if="zoneHistory?.deleted" to="/zones">Zones</RouterLink>
+      <RouterLink v-if="zoneHistory?.deleted || zoneHistory?.broken" to="/zones"
+        >Zones</RouterLink
+      >
       <RouterLink v-else :to="{ name: 'zone', params: { zone } }">
         {{ zone }}
       </RouterLink>
@@ -92,6 +94,10 @@ async function restore(): Promise<void> {
   </div>
 
   <LoadError :error="error" class="mb-6" @retry="load()" />
+  <AlertBox v-if="zoneHistory?.broken" kind="warn" class="mb-6">
+    <p>{{ zoneHistory.broken }}</p>
+    <p>Restore a version to replace this file. It stays in the backups.</p>
+  </AlertBox>
   <p v-if="zoneHistory?.versions.length === 0" class="panel">
     bindhole has no earlier version of this zone.
   </p>
@@ -123,6 +129,9 @@ async function restore(): Promise<void> {
         <li v-if="change.more > 0">and {{ change.more }} more</li>
         <li v-if="change.version.settings">
           The settings of the zone changed.
+        </li>
+        <li v-else-if="change.version.unreadable">
+          bindhole cannot read what this change led to.
         </li>
         <li v-else-if="change.lines.length === 0">No record changed.</li>
       </ul>

@@ -6,9 +6,11 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+
+	"bindhole/engine/internal/bind"
 )
 
-func (s *server) getOptions(w http.ResponseWriter, r *http.Request) {
+func (s *handlers) getOptions(w http.ResponseWriter, r *http.Request) {
 	options, err := s.conf.Options(r.Context())
 	if err != nil {
 		bindError(w, r, err)
@@ -18,7 +20,7 @@ func (s *server) getOptions(w http.ResponseWriter, r *http.Request) {
 }
 
 // setOptions keeps the options that are not in the request.
-func (s *server) setOptions(w http.ResponseWriter, r *http.Request) {
+func (s *handlers) setOptions(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Options map[string]json.RawMessage `json:"options"`
 	}
@@ -31,6 +33,7 @@ func (s *server) setOptions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if changes != nil {
+		s.changed(bind.NeedsReconfig)
 		slog.Info("options of named changed", "client", clientAddr(r), "options", strings.Join(changes, "; "))
 	}
 	s.getOptions(w, r)

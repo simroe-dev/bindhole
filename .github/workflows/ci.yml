@@ -22,12 +22,29 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [test-engine, test-web, lint-shell]
+        target: [test-engine, test-race, fuzz, test-web, lint-shell, check-vulnerabilities]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - run: make ${{ matrix.target }}
+
+  # What an upgrade from the last release, and SELinux, need.
+  machines:
+    name: make ${{ matrix.target }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [test-upgrade, test-vm]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # test-upgrade builds the last release from its tag
+      # With sudo, as podman without root needs a user who is logged in for these.
+      - run: sudo make ${{ matrix.target }}
 
   # The newest release of each system that the installer supports.
   systems:

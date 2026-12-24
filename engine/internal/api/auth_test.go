@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -162,7 +163,7 @@ func TestCSRF(t *testing.T) {
 func TestSetPassword(t *testing.T) {
 	var saved []auth.Hash
 	o := options(t)
-	o.SavePassword = func(h auth.Hash) error {
+	o.SavePassword = func(_ context.Context, _ auth.Role, h auth.Hash) error {
 		saved = append(saved, h)
 		return nil
 	}
@@ -195,7 +196,7 @@ func TestSetPassword(t *testing.T) {
 func TestSetPasswordInSession(t *testing.T) {
 	var saved []auth.Hash
 	o := options(t)
-	o.SavePassword = func(h auth.Hash) error {
+	o.SavePassword = func(_ context.Context, _ auth.Role, h auth.Hash) error {
 		saved = append(saved, h)
 		return nil
 	}
@@ -236,7 +237,7 @@ func TestSetPasswordInSession(t *testing.T) {
 // A stolen session must not be a way around the limit for logins.
 func TestSetPasswordLimit(t *testing.T) {
 	o := options(t)
-	o.SavePassword = func(auth.Hash) error {
+	o.SavePassword = func(context.Context, auth.Role, auth.Hash) error {
 		t.Error("a password was saved")
 		return nil
 	}
@@ -271,7 +272,7 @@ func TestSetPasswordForgetsAttempts(t *testing.T) {
 
 func TestSetPasswordNotSaved(t *testing.T) {
 	o := options(t)
-	o.SavePassword = func(auth.Hash) error { return errors.New("read-only file system") }
+	o.SavePassword = func(context.Context, auth.Role, auth.Hash) error { return errors.New("read-only file system") }
 	c := newClient(t, serve(t, o))
 	c.mustLogin(testPassword)
 	res := c.expect(500, "not_saved", "PUT", "/api/auth/password", `{"password":"battery staple"}`,
@@ -292,7 +293,7 @@ func TestSetPasswordNotSaved(t *testing.T) {
 func TestLoginDuringPasswordChange(t *testing.T) {
 	saving, proceed := make(chan struct{}), make(chan struct{})
 	o := options(t)
-	o.SavePassword = func(auth.Hash) error {
+	o.SavePassword = func(context.Context, auth.Role, auth.Hash) error {
 		close(saving)
 		<-proceed
 		return nil

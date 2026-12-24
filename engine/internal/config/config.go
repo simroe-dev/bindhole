@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -18,6 +19,7 @@ import (
 
 	"bindhole/engine/internal/auth"
 	"bindhole/engine/internal/bind"
+	"bindhole/engine/internal/safefile"
 )
 
 // DefaultPath is where the installer puts the config file.
@@ -28,19 +30,23 @@ type Config struct {
 	Listen       string   `toml:"listen"`        // host:port of the web UI and the API
 	TLS          bool     `toml:"tls"`           // serve them with TLS, at tls_port
 	TLSPort      uint16   `toml:"tls_port"`      // listen then only redirects to it
+	HSTS         bool     `toml:"hsts"`          // browsers must use TLS for this name
 	AllowedHosts []string `toml:"allowed_hosts"` // more names that logins may use
-	StateDir     string   `toml:"state_dir"`     // has the backups of changed files
-	KeepVersions int      `toml:"keep_versions"` // newest backups of each file that stay; 0: all
-	Auth         Auth     `toml:"auth"`
-	Bind         Bind     `toml:"bind"`
+	// TrustedProxies are the addresses or networks of proxies that say who the client is.
+	TrustedProxies []string `toml:"trusted_proxies"`
+	StateDir       string   `toml:"state_dir"`     // has the backups of changed files
+	KeepVersions   int      `toml:"keep_versions"` // newest backups of each file that stay; 0: all
+	Auth           Auth     `toml:"auth"`
+	Bind           Bind     `toml:"bind"`
 }
 
 // Auth is the [auth] table.
 type Auth struct {
-	PasswordHash   auth.Hash     `toml:"password_hash"`   // empty: no web login
-	TokenFile      string        `toml:"token_file"`      // created if missing
-	RemoteToken    bool          `toml:"remote_token"`    // the token also works from other hosts
-	SessionTimeout time.Duration `toml:"session_timeout"` // of an unused session
+	PasswordHash   auth.Hash     `toml:"password_hash"`        // empty: no web login
+	ViewerHash     auth.Hash     `toml:"viewer_password_hash"` // for a login that changes nothing
+	TokenFile      string        `toml:"token_file"`           // created if missing
+	RemoteToken    bool          `toml:"remote_token"`         // the token also works from other hosts
+	SessionTimeout time.Duration `toml:"session_timeout"`      // of an unused session
 }
 
 // Bind is the [bind] table.
@@ -51,6 +57,7 @@ type Bind struct {
 	Checkconf string `toml:"checkconf"`
 	Dig       string `toml:"dig"`     // asks named what it answers
 	Service   string `toml:"service"` // the systemd unit of named
+	User      string `toml:"user"`    // of named; empty: named or bind
 	NamedConf string `toml:"named_conf"`
 	ZoneConf  string `toml:"zone_conf"` // has the zone statements of bindhole
 	ZoneDir   string `toml:"zone_dir"`
@@ -92,6 +99,14 @@ func defaults() Config {
 // Load requires the file: the defaults could open the API to a network that the
 // lost file kept out.
 func Load(path string) (Config, error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return Config{}, err
+	}
+	// It names programs that bindholed runs as root.
+	if !safefile.OnlyRootChanges(info) {
+		return Config{}, fmt.Errorf("%s: others than root can change this file: run chown root and chmod 600 on it", path)
+	}
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return Config{}, err
@@ -172,7 +187,27 @@ func (c Config) validateWeb() error {
 	if c.TLS && port == strconv.Itoa(int(c.TLSPort)) {
 		return errors.New("tls_port: must differ from the port of listen, which redirects to it")
 	}
+	if c.HSTS && !(c.TLS && c.TLSPort == 443) {
+		return errors.New("hsts: needs tls = true and tls_port = 443, as browsers then use no other port")
+	}
 	return nil
+}
+
+// Proxies returns TrustedProxies as networks.
+func (c Config) Proxies() ([]netip.Prefix, error) {
+	var networks []netip.Prefix
+	for _, text := range c.TrustedProxies {
+		network, err := netip.ParsePrefix(text)
+		if err != nil {
+			addr, addrErr := netip.ParseAddr(text)
+			if addrErr != nil {
+				return nil, fmt.Errorf("trusted_proxies: %q is not an address or network", text)
+			}
+			network = netip.PrefixFrom(addr, addr.BitLen())
+		}
+		networks = append(networks, network)
+	}
+	return networks, nil
 }
 
 func (c Config) validate() error {
@@ -187,6 +222,9 @@ func (c Config) validate() error {
 		if host == "" || strings.ContainsAny(host, ":/ ") {
 			return fmt.Errorf("allowed_hosts: %q is not a host name, leave out http:// and the port", host)
 		}
+	}
+	if _, err := c.Proxies(); err != nil {
+		return err
 	}
 	if c.KeepVersions < 0 {
 		return errors.New("keep_versions: must be 0, which keeps all, or more")

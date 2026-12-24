@@ -1,16 +1,18 @@
 import { defineStore } from "pinia";
-import { ref } from "vue";
+import { computed, ref } from "vue";
 import { api } from "../api";
 import { setCsrfToken, type Session } from "../api/client";
 
 export const useAuthStore = defineStore("auth", () => {
-  const loggedIn = ref(false);
+  const session = ref<Session>({ valid: false });
+  const loggedIn = computed(() => session.value.valid);
+  const isViewer = computed(() => session.value.role === "viewer");
   let asked = false;
 
-  function use(session: Session): void {
+  function use(next: Session): void {
     asked = true;
-    loggedIn.value = session.valid;
-    setCsrfToken(session.csrf ?? "");
+    session.value = next;
+    setCsrfToken(next.csrf ?? "");
   }
 
   /** After a page load only bindholed knows: scripts cannot read the cookie. */
@@ -34,5 +36,5 @@ export const useAuthStore = defineStore("auth", () => {
     use({ valid: false });
   }
 
-  return { loggedIn, check, login, logout, setPassword };
+  return { loggedIn, isViewer, check, login, logout, setPassword };
 });

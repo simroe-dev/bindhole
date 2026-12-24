@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"time"
 
 	"bindhole/engine/internal/bind"
 )
@@ -17,7 +18,7 @@ type namedStatus struct {
 	*bind.Status        // its fields are left out if it is nil
 }
 
-func (s *server) namedStatus(ctx context.Context) namedStatus {
+func (s *handlers) namedStatus(ctx context.Context) namedStatus {
 	st, err := s.named.Status(ctx)
 	if err != nil {
 		return namedStatus{Error: err.Error()}
@@ -25,33 +26,39 @@ func (s *server) namedStatus(ctx context.Context) namedStatus {
 	return namedStatus{Reachable: true, Status: &st}
 }
 
-func (s *server) bindStatus(w http.ResponseWriter, r *http.Request) {
+func (s *handlers) bindStatus(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, s.namedStatus(r.Context()))
 }
 
-func (s *server) bindReload(w http.ResponseWriter, r *http.Request) {
-	s.control(w, r, "reload", s.named.Reload)
+func (s *handlers) bindReload(w http.ResponseWriter, r *http.Request) {
+	s.control(w, r, bind.NeedsReload, s.named.Reload)
 }
 
-func (s *server) bindReconfig(w http.ResponseWriter, r *http.Request) {
-	s.control(w, r, "reconfig", s.named.Reconfig)
+func (s *handlers) bindReconfig(w http.ResponseWriter, r *http.Request) {
+	s.control(w, r, bind.NeedsReconfig, s.named.Reconfig)
 }
 
 // bindRestart checks first: after a failed reload named goes on, but after a
 // failed start there is no named.
-func (s *server) bindRestart(w http.ResponseWriter, r *http.Request) {
+func (s *handlers) bindRestart(w http.ResponseWriter, r *http.Request) {
 	if err := s.conf.CheckStart(r.Context()); err != nil {
 		bindError(w, r, err)
 		return
 	}
-	s.control(w, r, "restart", s.named.Restart)
+	s.control(w, r, restart, s.named.Restart)
 }
 
-func (s *server) control(w http.ResponseWriter, r *http.Request, command string, run func(context.Context) error) {
+// restart covers all that a reload does.
+const restart bind.Need = "restart"
+
+func (s *handlers) control(
+	w http.ResponseWriter, r *http.Request, command bind.Need, run func(context.Context) error,
+) {
 	log := slog.With("command", command, "client", clientAddr(r))
 	// named finishes the command even if the client hangs up. Wait for the
 	// result in any case, so that it gets into the log.
 	ctx := context.WithoutCancel(r.Context())
+	start := time.Now()
 	if err := run(ctx); err != nil {
 		message := err.Error()
 		// If the configuration is the reason, rndc only says "failure".
@@ -63,5 +70,9 @@ func (s *server) control(w http.ResponseWriter, r *http.Request, command string,
 		return
 	}
 	log.Info("command for named done")
+	if command == restart {
+		command = bind.NeedsReload
+	}
+	s.did(command, start)
 	w.WriteHeader(http.StatusNoContent)
 }

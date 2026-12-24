@@ -1,0 +1,17 @@
+[Unit]
+Description=The tests of make test-vm
+After=multi-user.target
+
+[Service]
+Type=oneshot
+Environment=BINDHOLE_TEST=yes
+# Not with /bin/bash: SELinux takes that for a script of the system, and lets it do less with
+# the files of BIND than an admin who has logged in.
+ExecStart=/usr/local/bin/vm-inside
+StandardOutput=tty
+StandardError=tty
+TTYPath=/dev/ttyS0
+ExecStopPost=/usr/bin/systemctl --no-block poweroff
+
+[Install]
+WantedBy=graphical.target multi-user.target

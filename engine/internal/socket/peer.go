@@ -1,4 +1,4 @@
-package worker
+package socket
 
 import (
 	"errors"
@@ -31,7 +31,7 @@ func (l userListener) Accept() (net.Conn, error) {
 		if err == nil && slices.Contains(l.uids, uid) {
 			return conn, nil
 		}
-		slog.Warn("refused a connection to the worker", "uid", uid, "error", err)
+		slog.Warn("refused a connection to a socket", "uid", uid, "error", err)
 		conn.Close() // nothing was read from it, so nothing is lost
 	}
 }

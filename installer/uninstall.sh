@@ -80,10 +80,11 @@ remove_web_user() {
 
 remove_program() {
     quietly systemctl disable --now bindholed || true
-    # In case bindholed could not take the worker with it.
-    quietly systemctl stop bindholed-worker || true
+    # In case bindholed could not take these with it.
+    quietly systemctl stop bindholed-worker bindholed-helper || true
     rm -f /etc/systemd/system/bindholed.service \
-        /etc/systemd/system/bindholed-worker.service
+        /etc/systemd/system/bindholed-worker.service \
+        /etc/systemd/system/bindholed-helper.service
     systemctl daemon-reload
     rm -f /usr/local/bin/bindhole /usr/local/share/man/man8/bindhole.8 \
         /usr/local/share/bash-completion/completions/bindhole
@@ -109,7 +110,12 @@ delete_state() {
         find "${state_dir}/locks" -maxdepth 1 -type f -name '*.json' -delete
         rmdir --ignore-fail-on-non-empty "${state_dir}/locks"
     fi
-    rm -f "${state_dir}/lock" "${state_dir}/defaults.json" "${token_file}" \
+    # Empty files, one for each zone that there has been.
+    if [[ -d "${state_dir}/zone-locks" ]]; then
+        find "${state_dir}/zone-locks" -maxdepth 1 -type f -empty -delete
+        rmdir --ignore-fail-on-non-empty "${state_dir}/zone-locks"
+    fi
+    rm -f "${state_dir}/lock" "${state_dir}/defaults.json" "${state_dir}/pending.json" "${token_file}" \
         /etc/bindhole/bindhole.conf
     # The certificate and key, or an ACME client's links to them.
     if [[ -d /etc/bindhole/tls ]]; then

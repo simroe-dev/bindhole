@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"bindhole/engine/internal/safefile"
 )
 
 // NamedConf is named's configuration, of one or more files. bindhole edits the
@@ -18,7 +20,44 @@ type NamedConf struct {
 	ZoneConf  string // bindhole's own file, which named.conf has to include
 	StateDir  StateDir
 	Checkconf Checkconf
-	Insecure  bool // keeps BIND's defaults, see ApplyDefaults
+	Account   *Account // of named, which has to read what is checked
+	Insecure  bool     // keeps BIND's defaults, see ApplyDefaults
+	// Etc writes the files that are right in /etc, or is nil if bindholed itself may do it.
+	Etc FileWriter
+}
+
+// FileWriter gives a file a new text, if it still has the old one. An empty old text also
+// makes a file that is missing.
+type FileWriter interface {
+	ReplaceFile(ctx context.Context, path, old, text string) error
+}
+
+// ReplaceFile does what a FileWriter does, for a file of the configuration.
+func ReplaceFile(path, old, text string) error {
+	f, err := readFile(path)
+	if errors.Is(err, fs.ErrNotExist) && old == "" {
+		return safefile.Create(path, text, 0o644)
+	}
+	if err != nil {
+		return err
+	}
+	if f.text != old {
+		return fmt.Errorf("someone else has just changed %s", path)
+	}
+	return safefile.Replace(f.path, text, accessOf(f))
+}
+
+// isOutside reports whether only Etc can write the file.
+func (c *NamedConf) isOutside(path string) bool {
+	return c.Etc != nil && filepath.Dir(path) == "/etc"
+}
+
+// tempFile is for a new text of path. It is next to it, if this process may write there.
+func (c *NamedConf) tempFile(path, text string, set safefile.Access) (string, error) {
+	if c.isOutside(path) {
+		return safefile.Temp(c.StateDir.Dir, text, set)
+	}
+	return safefile.Temp(filepath.Dir(path), text, set)
 }
 
 var sameNames = strings.NewReplacer() // for a check without temporary files
@@ -156,21 +195,21 @@ func (c *confFile) unread() (reasons []string) {
 // confChange is a new text for a file of the configuration. named-checkconf has
 // accepted the whole configuration with it.
 type confChange struct {
-	stateDir StateDir
-	old      file
-	text     string
-	tmp      string   // the path of a file with the text
-	zones    []string // the output of named-checkconf -l
+	conf  *NamedConf
+	old   file
+	text  string
+	tmp   string   // the path of a file with the text
+	zones []string // the output of named-checkconf -l
 }
 
 // prepare checks a new text for a file of the configuration. The caller commits
 // or discards it.
 func (c *NamedConf) prepare(ctx context.Context, root *confFile, old file, text string) (*confChange, error) {
-	tmp, err := writeTemp(filepath.Dir(old.path), text, accessOf(old))
+	tmp, err := c.tempFile(old.path, text, accessOf(old))
 	if err != nil {
 		return nil, err
 	}
-	ch := &confChange{stateDir: c.StateDir, old: old, text: text, tmp: tmp}
+	ch := &confChange{conf: c, old: old, text: text, tmp: tmp}
 	if ch.zones, err = c.checkWith(ctx, root, old.path, tmp); err != nil {
 		ch.discard()
 		return nil, err
@@ -178,24 +217,36 @@ func (c *NamedConf) prepare(ctx context.Context, root *confFile, old file, text 
 	return ch, nil
 }
 
-func (ch *confChange) commit() error {
+func (ch *confChange) commit(ctx context.Context) error {
 	if ch.text == ch.old.text {
 		return nil
 	}
-	return ch.stateDir.replace(filepath.Base(ch.old.path), ch.old, ch.tmp)
+	return ch.conf.install(ctx, ch.old, ch.text, ch.tmp)
+}
+
+// install replaces old with text, which tmp has.
+func (c *NamedConf) install(ctx context.Context, old file, text, tmp string) error {
+	name := filepath.Base(old.path)
+	if !c.isOutside(old.path) {
+		return c.StateDir.replace(name, old, tmp)
+	}
+	if _, err := c.StateDir.backup(name, old); err != nil {
+		return err
+	}
+	return c.Etc.ReplaceFile(ctx, old.path, old.text, text)
 }
 
 // revert puts back what commit replaced, and refuses if the file has changed
 // since.
-func (ch *confChange) revert() error {
-	tmp, err := writeTemp(filepath.Dir(ch.old.path), ch.old.text, accessOf(ch.old))
+func (ch *confChange) revert(ctx context.Context) error {
+	tmp, err := ch.conf.tempFile(ch.old.path, ch.old.text, accessOf(ch.old))
 	if err != nil {
 		return err
 	}
 	defer os.Remove(tmp) // it is gone already if all goes well
 	committed := ch.old
 	committed.text = ch.text
-	return ch.stateDir.replace(filepath.Base(ch.old.path), committed, tmp)
+	return ch.conf.install(ctx, committed, ch.old.text, tmp)
 }
 
 // discard is safe after commit, so it can be deferred.
@@ -203,33 +254,45 @@ func (ch *confChange) discard() { os.Remove(ch.tmp) }
 
 // checkWith validates tmp as the content of target before anything is replaced.
 func (c *NamedConf) checkWith(ctx context.Context, root *confFile, target, tmp string) (zones []string, err error) {
-	// Only for root, as there can be keys in named.conf.
 	dir, err := os.MkdirTemp(c.StateDir.Dir, "check-*")
 	if err != nil {
 		return nil, err
 	}
 	defer os.RemoveAll(dir)
-	names := []string{tmp, target}
-	path, err := root.stage(dir, target, tmp, &names)
+	// Only for root and named, as there can be keys in named.conf.
+	if c.Account != nil {
+		if err := errors.Join(os.Chown(dir, -1, int(c.Account.Gid)), os.Chmod(dir, 0o750)); err != nil {
+			return nil, err
+		}
+	}
+	s := staging{dir: dir, target: target, tmp: tmp, names: []string{tmp, target},
+		set: privateOr(c.Account)}
+	path, err := s.stage(root)
 	if err != nil {
 		return nil, err
 	}
-	return c.Checkconf.Check(ctx, strings.NewReplacer(names...), "-l", path)
+	return c.Checkconf.Check(ctx, strings.NewReplacer(s.names...), "-l", path)
 }
 
-// stage returns the file to check: copies in dir of the files that lead to
-// target, with includes that point at tmp. names gets each copy's path and its
-// real one.
-func (c *confFile) stage(dir, target, tmp string, names *[]string) (string, error) {
-	if c.path == target {
-		return tmp, nil
+// staging makes copies in dir of the files that lead to target, with includes that point at
+// tmp.
+type staging struct {
+	dir, target, tmp string
+	names            []string // each copy's path and the real one
+	set              safefile.Access
+}
+
+// stage returns the file to check: tmp, a copy, or c itself if it does not lead to target.
+func (s *staging) stage(c *confFile) (string, error) {
+	if c.path == s.target {
+		return s.tmp, nil
 	}
 	text := c.text
 	for _, inc := range slices.Backward(c.includes) { // so that the places stay right
 		if inc.file == nil {
 			continue
 		}
-		path, err := inc.file.stage(dir, target, tmp, names)
+		path, err := s.stage(inc.file)
 		if err != nil {
 			return "", err
 		}
@@ -240,9 +303,12 @@ func (c *confFile) stage(dir, target, tmp string, names *[]string) (string, erro
 	if text == c.text {
 		return c.path, nil
 	}
-	path := filepath.Join(dir, fmt.Sprintf("%d.conf", len(*names)))
-	*names = append(*names, path, c.path)
-	return path, os.WriteFile(path, []byte(text), 0o600)
+	path, err := safefile.Temp(s.dir, text, s.set)
+	if err != nil {
+		return "", err
+	}
+	s.names = append(s.names, path, c.path)
+	return path, nil
 }
 
 // load returns the configuration and bindhole's file, which it may not include
@@ -278,15 +344,17 @@ func (c *NamedConf) zoneConf(ctx context.Context) (root, own *confFile, err erro
 }
 
 func (c *NamedConf) createZoneConf(ctx context.Context) error {
-	tmp, err := writeTemp(filepath.Dir(c.ZoneConf),
-		"// bindhole adds a statement here for each new zone, and removes it with the zone.\n",
-		readable)
+	const text = "// bindhole adds a statement here for each new zone, and removes it with the zone.\n"
+	tmp, err := c.tempFile(c.ZoneConf, text, readable)
 	if err != nil {
 		return err
 	}
 	defer os.Remove(tmp)
 	if _, err := c.Checkconf.Check(ctx, strings.NewReplacer(tmp, c.ZoneConf), tmp); err != nil {
 		return err
+	}
+	if c.isOutside(c.ZoneConf) {
+		return c.Etc.ReplaceFile(ctx, c.ZoneConf, "", text)
 	}
 	return create(tmp, c.ZoneConf)
 }
@@ -324,7 +392,7 @@ func (c *NamedConf) AddInclude(ctx context.Context, path string) (added bool, er
 		return false, err
 	}
 	defer ch.discard()
-	return true, ch.commit()
+	return true, ch.commit(ctx)
 }
 
 // RemoveInclude undoes AddInclude, and returns the file that had the statement,
@@ -372,7 +440,7 @@ func (c *NamedConf) RemoveInclude(ctx context.Context) (path string, err error) 
 		return "", err
 	}
 	defer ch.discard()
-	return f.path, ch.commit()
+	return f.path, ch.commit(ctx)
 }
 
 // addZone tolerates a statement that exists already, left over from a lost zone

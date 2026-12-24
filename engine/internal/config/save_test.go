@@ -71,7 +71,7 @@ func TestSavePasswordHash(t *testing.T) {
 			if err := os.Chmod(path, 0o644); err != nil {
 				t.Fatal(err)
 			}
-			if err := SavePasswordHash(path, newHash(t)); err != nil {
+			if err := SavePasswordHash(path, auth.Admin, newHash(t)); err != nil {
 				t.Fatal(err)
 			}
 			got, err := os.ReadFile(path)
@@ -95,6 +95,24 @@ func TestSavePasswordHash(t *testing.T) {
 	}
 }
 
+// The key of the viewer ends like that of the admin, and each has to keep its own value.
+func TestSaveViewerHash(t *testing.T) {
+	path := writeConfig(t, "[auth]\npassword_hash = \"\"\n")
+	if err := SavePasswordHash(path, auth.Viewer, newHash(t)); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(path)
+	if err != nil || cfg.Auth.PasswordHash.IsSet() || !cfg.Auth.ViewerHash.Matches("correct horse") {
+		t.Errorf("got %+v, %v", cfg.Auth, err)
+	}
+	if err := SavePasswordHash(path, auth.Viewer, auth.Hash{}); err != nil {
+		t.Fatal(err)
+	}
+	if cfg, err := Load(path); err != nil || cfg.Auth.ViewerHash.IsSet() {
+		t.Errorf("after the removal: %+v, %v", cfg.Auth, err)
+	}
+}
+
 // A failed edit must leave the file as it was.
 func TestSavePasswordHashRefuses(t *testing.T) {
 	for name, text := range map[string]string{
@@ -108,7 +126,7 @@ func TestSavePasswordHashRefuses(t *testing.T) {
 		"unknown key":       "[auth]\npassword_hash = \"\"\ncolour = 1\n",
 	} {
 		path := writeConfig(t, text)
-		if err := SavePasswordHash(path, newHash(t)); err == nil {
+		if err := SavePasswordHash(path, auth.Admin, newHash(t)); err == nil {
 			got, readErr := os.ReadFile(path)
 			t.Errorf("%s: no error, the file is now %q, %v", name, got, readErr)
 			continue
@@ -132,7 +150,7 @@ func TestSavePasswordHashFollowsSymlink(t *testing.T) {
 	if err := os.Symlink(target, link); err != nil {
 		t.Fatal(err)
 	}
-	if err := SavePasswordHash(link, newHash(t)); err != nil {
+	if err := SavePasswordHash(link, auth.Admin, newHash(t)); err != nil {
 		t.Fatal(err)
 	}
 	if info, err := os.Lstat(link); err != nil || info.Mode()&os.ModeSymlink == 0 {

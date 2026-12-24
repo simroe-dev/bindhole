@@ -26,7 +26,11 @@ const status = computed(() => {
     ? { text: "BIND is running", color: "bg-good" }
     : { text: "BIND is not reachable", color: "bg-bad" };
 });
-watch(() => route.path, bind.load, { immediate: true });
+watch(
+  () => route.path,
+  () => bind.load(),
+  { immediate: true },
+);
 
 // A new page load, so that nothing of the session stays in memory.
 const { error, run: logout } = useTask(async () => {
@@ -66,6 +70,9 @@ const { error, run: logout } = useTask(async () => {
         <p class="flex items-center gap-2 text-muted md:px-3">
           <span class="size-2 rounded-full" :class="status.color"></span>
           {{ status.text }}
+        </p>
+        <p v-if="auth.isViewer" class="text-muted md:px-3">
+          This login can only look.
         </p>
         <button
           type="button"

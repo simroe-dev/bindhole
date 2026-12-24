@@ -92,14 +92,17 @@ with_scripts() {
 api() { with_scripts 'api "$@"' "$@"; }
 
 # The tests restart bindholed more often than systemd allows in 10 seconds.
-forget_starts() { systemctl reset-failed bindholed bindholed-worker 2>/dev/null || true; }
+forget_starts() {
+    systemctl reset-failed bindholed bindholed-worker bindholed-helper 2>/dev/null || true
+}
 
 # everything: all files that an upgrade must not change.
 everything() {
     local named_conf zone_dir
     named_conf="$(bindholed --get bind.named_conf)"
     zone_dir="$(bindholed --get bind.zone_dir)"
-    head -n 1000 /etc/bindhole/* "${named_conf}"* "${zone_dir}"/*
+    head -n 1000 /etc/bindhole/{bindhole.conf,token} "${named_conf}"* "${zone_dir}"/*
+    cat /etc/bindhole/tls/*
 }
 
 create_zone() {
@@ -108,10 +111,29 @@ create_zone() {
         {"name": "ns1", "type": "A", "data": ["192.0.2.1"]}]}' >/dev/null
 }
 
-# login PASSWORD: prints the HTTP status.
+# login PASSWORD: prints the HTTP status. The certificate is self-signed.
 login() {
-    jq -n --arg password "$1" '$ARGS.named' | curl --silent --output /dev/null --write-out '%{http_code}' \
-        --header 'Content-Type: application/json' --data-binary @- "$(with_scripts api_url)/api/auth"
+    jq -n --arg password "$1" '$ARGS.named' |
+        curl --silent --insecure --output /dev/null --write-out '%{http_code}' \
+            --header 'Content-Type: application/json' --data-binary @- \
+            "$(with_scripts web_url)/api/auth"
+}
+
+# in_worker SCRIPT: runs it as root with all the limits of bindholed-worker.service, and prints
+# its output.
+in_worker() {
+    local dropin=/etc/systemd/system/bindholed-worker.service.d/probe.conf
+    mkdir -p "${dropin%/*}"
+    printf '%s\n' "$1" >/usr/local/bin/probe
+    printf '[Service]\nExecStartPre=/bin/bash -c "bash /usr/local/bin/probe >%s 2>&1"\n' \
+        /var/lib/bindhole/probe >"${dropin}"
+    systemctl daemon-reload
+    systemctl restart bindholed
+    cat /var/lib/bindhole/probe
+    rm -r "${dropin%/*}" /usr/local/bin/probe /var/lib/bindhole/probe
+    systemctl daemon-reload
+    systemctl restart bindholed
+    forget_starts
 }
 
 # make_stranger: a client of BIND that is in no network of this server, as it is behind a

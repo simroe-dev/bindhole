@@ -23,7 +23,6 @@ RUN CGO_ENABLED=0 go build -trimpath \
 	-ldflags "-s -w -X main.version=${VERSION}" \
 	-o /usr/local/bin/bindholed ./cmd/bindholed
 
-FROM docker.io/library/debian:bookworm-slim
+# Only carries the binary to `make build`: bindholed needs systemd and BIND around it.
+FROM scratch
 COPY --from=engine /usr/local/bin/bindholed /usr/local/bin/bindholed
-EXPOSE 8080 8443
-ENTRYPOINT ["/usr/local/bin/bindholed"]

@@ -35,6 +35,7 @@ func (z *Zone) insert(rec record) (int, error) {
 	}
 	i := z.placeFor(rec)
 	before := z.records[i]
+	rec.origin, rec.ttlBefore, rec.ttlAfter = before.origin, int64(before.ttlAfter), before.ttlAfter
 	words := ed.open(before.entry)
 	if last := &words[len(words)-1]; !strings.HasSuffix(last.gap, "\n") {
 		last.gap += z.lineEnd // the file's last line had no newline
@@ -67,7 +68,8 @@ func (z *Zone) Replace(id string, r Record) (Record, error) {
 
 func (z *Zone) put(i int, rec record) error {
 	old := z.records[i]
-	rec.key = old.key
+	rec.key, rec.origin = old.key, old.origin
+	rec.ttlBefore, rec.ttlAfter = old.ttlBefore, old.ttlAfter
 	ed := z.begin()
 	if rec.ttl != old.ttl || !rec.shareTTL(old) {
 		z.spreadTTL(ed, rec)
@@ -163,6 +165,10 @@ func (ed *edit) open(i int) []word {
 // finish takes the edit only if reading the new text gives exactly the expected
 // records, as a record can depend on the lines before it.
 func (z *Zone) finish(ed *edit) error {
+	if z.draft {
+		z.settle(ed)
+		return nil
+	}
 	next, err := parseZone(z.name, join(ed.entries))
 	same := func(a, b record) bool {
 		return a.content() == b.content() && (a.ttl == b.ttl || a.Type == "SOA")
@@ -176,6 +182,33 @@ func (z *Zone) finish(ed *edit) error {
 	}
 	*z = *next
 	return nil
+}
+
+// settle takes the edit without reading the whole text again, which would take too long after
+// each change of a batch. finish then has to check the text at the end, and notices if the
+// file is so unusual that the places noted here are wrong.
+func (z *Zone) settle(ed *edit) {
+	at := 0
+	for i := range ed.records {
+		for !ed.entries[at].isRecord() {
+			at++
+		}
+		rec, words := &ed.records[i], ed.entries[at].words
+		same := rec.typeAt > 0 && &words[0] == &z.entries[rec.entry].words[0]
+		rec.entry = at
+		at++
+		if same {
+			continue
+		}
+		places := record{origin: rec.origin}
+		_, _ = places.readFields(words) // bindhole wrote them, and finish checks the text
+		rec.classAt, rec.ttlAt, rec.typeAt = places.classAt, places.ttlAt, places.typeAt
+		rec.TTL = nil
+		if rec.ttlAt > 0 || rec.ttl != ed.defaultTTL {
+			rec.TTL = new(rec.ttl)
+		}
+	}
+	z.entries, z.records, z.defaultTTL = ed.entries, ed.records, ed.defaultTTL
 }
 
 func errRecordExists() *Error {

@@ -11,16 +11,19 @@ serves the web interface as the user
 .BR bindhole\-web ,
 without the rights of root. Its worker, the service
 .BR bindholed\-worker ,
-runs as root, checks the logins, edits the zone files and the configuration of BIND, and lets
+checks the logins, edits the zone files and the configuration of BIND, and lets
 .BR named\-checkzone (1)
 and
 .BR named\-checkconf (1)
-check every change before BIND can see it. The command
+check every change before BIND can see it. The service
+.B bindholed\-helper
+does the few things that need all rights of root: it opens the ports, saves passwords,
+restarts BIND, and writes the files of BIND that are right in /etc. The command
 .B bindhole
 controls it and BIND from the command line.
 .PP
-The web interface listens on port 8080, or with TLS on port 8443, to which port 8080 then
-redirects. Zones and records can only be changed there, or with the API that it uses. It
+The web interface listens on port 8443 with TLS, to which port 8080 redirects, or without
+TLS on port 8080. Zones and records can only be changed there, or with the API that it uses. It
 can also let BIND count queries and log them, and shows the counts and the newest queries.
 The query log is in the journal of
 .BR named .
@@ -63,6 +66,10 @@ For a zone that it cannot edit, show the reason.
 Set the password of the web interface. The command asks for it, or reads it from a pipe.
 It needs at least 8 characters. All browsers have to log in again after that.
 .TP
+.B password viewer
+Set a second password, for logins that see everything but cannot change anything. An empty
+line on a pipe removes it.
+.TP
 .B version
 Show the versions of bindhole and BIND.
 .TP
@@ -102,20 +109,28 @@ The installer option
 .B \-\-system\-ports
 moves it to port 80, and
 .B tls_port
-to 443.
+to 443. The API does not redirect, but refuses requests without TLS.
 .TP
 .BR tls " = \(dqfalse\(dq"
 With \(dqtrue\(dq, the web interface and the API use TLS on
 .BR tls_port ,
 with the certificate in
 .IR /etc/bindhole/tls .
-If there is none, bindholed creates a self\-signed one. The installer option
-.B \-\-tls
-sets it.
+If there is none, bindholed creates a self\-signed one. The installer sets this to
+\(dqtrue\(dq for a new installation, unless it runs with
+.BR \-\-no\-tls ,
+and to nothing else on an upgrade, unless it runs with
+.BR \-\-tls .
 .TP
 .BR tls_port " = \(dq8443\(dq"
 The port for TLS, on the address of
 .BR listen .
+.TP
+.BR hsts " = \(dqfalse\(dq"
+With \(dqtrue\(dq, bindholed tells browsers to use only TLS for the name of the server, for
+half a year. That holds for all web sites of that name, and there is no way back, so turn it
+on only with a certificate that browsers trust. It needs port 443 as
+.BR tls_port .
 .TP
 .BR allowed_hosts " = []"
 Names under which browsers may log in, like [\(dqns1.example.com\(dq]. IP addresses, the
@@ -123,12 +138,18 @@ host name of the server, names without a dot and names that end in .localhost, .
 \&.home.arpa or .internal always work. This keeps other websites from guessing the
 password through your browser.
 .TP
+.BR trusted_proxies " = []"
+Addresses or networks of reverse proxies, like [\(dq127.0.0.1\(dq]. From these, bindholed
+takes the address of the client in the header X\-Forwarded\-For, for its log and to limit
+wrong passwords for each client. From others, it ignores that header.
+.TP
 .BR state_dir " = \(dq/var/lib/bindhole\(dq"
 The directory with the backups of changed files, and the locks of records.
 .TP
 .BR keep_versions " = \(dq0\(dq"
 How many backups of each file to keep, the newest ones. With 0, bindhole keeps all of them.
-The history of a zone is made of its backups, so it goes back as far as they do.
+The history of a zone is made of its backups, so it goes back as far as they do. The
+installer writes 100 into a new configuration file.
 .SS [auth]
 .TP
 .BR password_hash " = \(dq\(dq"
@@ -136,14 +157,20 @@ A hash of the password, which
 .B bindhole password
 writes. If it is empty, nobody can log in to the web interface.
 .TP
+.BR viewer_password_hash " = \(dq\(dq"
+A hash of the password for logins that cannot change anything, which
+.B bindhole password viewer
+writes.
+.TP
 .BR token_file " = \(dq/etc/bindhole/token\(dq"
 The file with the token for the API. bindholed creates it when it is missing. Who knows the
 token can do everything that the web interface can do.
 .TP
 .BR remote_token " = \(dqfalse\(dq"
 Whether the token also works from other computers. While false, bindholed takes it only
-from the server itself, so that a leaked token is of no use elsewhere. Behind a reverse
-proxy on the server, every request comes from the server.
+from the server itself, so that a leaked token is of no use elsewhere. Requests through a
+reverse proxy do not count as from the server, if the proxy adds one of the usual headers,
+such as X\-Forwarded\-For or Via.
 .TP
 .BR session_timeout " = \(dq30m\(dq"
 A browser has to log in again if it does nothing for this time, or after 24 hours.
@@ -163,6 +190,9 @@ has to include it.
 The directory with the zone files that bindhole manages. Their names are like
 .IR example.com.zone .
 It has to belong to root, and only root may write in it, or bindhole changes no zones there.
+After a change of a directory here or of
+.BR state_dir ,
+run the installer again: it allows the worker to write there.
 .TP
 .BR statistics_port " = \(dq58053\(dq"
 The port on this server where BIND serves statistics to bindholed, once they are turned on
@@ -198,9 +228,19 @@ if it is not the usual one.
 .BR service " = \(dqnamed\(dq"
 The name of BIND for
 .BR systemctl (1).
+.TP
+.BR user " = \(dq\(dq"
+The user that BIND runs as. bindholed runs the programs of BIND as this user, too. If it is
+empty, that is
+.B named
+or
+.BR bind ,
+whichever exists.
 .SH SECURITY
-The web interface runs without the rights of root. The worker, which has them, listens only
-on sockets of this server, and checks every login, session and token. Someone who takes over
+The web interface runs without the rights of root. The worker listens only on sockets of
+this server, and checks every login, session and token. It can write only to the directories
+of BIND's zones and configuration and of the backups, and cannot reach systemd. For the rest
+it asks the helper, which takes four orders and no others. Someone who takes over
 the web interface gets nothing from the worker without a login, but sees the passwords of
 those who log in from then on, and has the key of the TLS certificate.
 .PP
@@ -221,7 +261,7 @@ and
 in
 .IR /etc/bindhole/tls ,
 for example with a deploy hook that copies both there. bindholed reads them again on its
-own. Logins under the name in such a certificate need that name in
+own within seconds. Logins under the name in such a certificate need that name in
 .BR allowed_hosts .
 .PP
 While the statistics are on, every user of this server can read them on
@@ -230,7 +270,8 @@ with the names of the zones.
 .SH FILES
 .TP
 .I /etc/bindhole/bindhole.conf
-The configuration of bindholed. Only root can read it.
+The configuration of bindholed. Only root can read it. If others can change it, bindholed
+does not start.
 .TP
 .I /etc/bindhole/tls/
 For TLS: the certificate with its chain,
@@ -241,6 +282,12 @@ and its key,
 .I /run/bindhole/worker.sock
 Through this socket, the web interface passes requests on to the worker.
 .TP
+.I /run/bindhole/helper.sock
+Through this socket, the worker gives its orders to the helper.
+.TP
+.I /run/bindhole/ports.sock
+Through this socket, the web interface gets its open ports from the helper.
+.TP
 .I /run/bindhole/bindhole.sock
 Through this socket, the members of the group
 .B bindhole
@@ -250,8 +297,10 @@ and
 .BR "zones list" .
 .TP
 .I /var/lib/bindhole/backups/
-Every file of BIND that bindhole has changed, as it was before the change. bindhole never
-deletes these files.
+Every file of BIND that bindhole has changed, as it was before the change. bindhole deletes
+the oldest ones if there are more of a file than
+.B keep_versions
+allows.
 .TP
 .I /var/lib/bindhole/locks/
 The locks of records, which keep them as they are. There is one file for each zone that has

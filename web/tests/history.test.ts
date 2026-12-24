@@ -59,7 +59,7 @@ test("restore a version from the zone page", async () => {
   expect(changes).toEqual([{ request: `POST ${path}/history/v1002/restore` }]);
   expect(texts("h1")).toEqual(["example.com"]);
   expect(text()).toContain("The zone example.com is restored.");
-  expect(text()).toContain("BIND does not use them yet");
+  expect(text()).toContain("BIND does not use yet");
 });
 
 test("restore a deleted zone from the list of zones", async () => {
@@ -121,4 +121,22 @@ test("a zone without an earlier version", async () => {
   serveHistory({ deleted: false, versions: [], more: false });
   await open(`${path}/history`);
   expect(text()).toContain("bindhole has no earlier version of this zone.");
+});
+
+test("a zone that bindhole cannot read any more", async () => {
+  const broken = "bindhole cannot edit it: line 9: $GENERATE is not supported.";
+  const { answers, changes } = serveHistory({
+    deleted: false,
+    broken,
+    versions: [version(1004, { unreadable: true })],
+    more: false,
+  });
+  answers["GET /zones"] = { zones: [{ name: "example.com", error: broken }] };
+  await open("/zones");
+  await click("Restore an earlier version");
+  expect(text()).toContain(broken);
+  expect(text()).toContain("bindhole cannot read what this change led to.");
+  await click("Restore the version with serial 1004");
+  await click("Restore");
+  expect(changes).toEqual([{ request: `POST ${path}/history/v1004/restore` }]);
 });

@@ -10,11 +10,14 @@ it safely edits zone files and `named.conf`, validates and applies changes via
 ## Repository layout
 
 - `Makefile` — the container entry point; every target runs in an OCI image via `$(CONTAINER)` (default podman)
-- `Dockerfile` — multi-stage production build (web → engine with embedded dist → runtime image)
-- `engine/cmd/bindholed/` — daemon entry point: the web UI's process and, with `--worker`, the root worker; one-time jobs for the installer (`--get`, `--add-include`, `--remove-include`), and `--ask` for the `bindhole` command
-- `engine/internal/worker/` — the socket between these two processes: where to listen, TLS certificate, and who may connect; `engine/internal/api/forward.go` passes the requests through it
+- `Dockerfile` — multi-stage build of the binary (web → engine with embedded dist)
+- `engine/cmd/bindholed/` — daemon entry point: the web process, with `--worker` the worker and with `--helper` the helper; one-time jobs for the installer (`--get`, `--add-include`, `--remove-include`), and `--ask` and `--api` for the `bindhole` command
+- `engine/internal/worker/` — what the web process gets from the worker: the TLS certificate; `engine/internal/api/forward.go` passes the requests on
+- `engine/internal/helper/` — the orders that the helper takes from the worker, and the open ports that it gives to the web process
+- `engine/internal/socket/` — the unix sockets between them, and who may connect
+- `engine/internal/safefile/` — writes files whole, with the right access
 - `engine/internal/config/` — TOML config loading + validation
-- `engine/internal/api/` — REST handlers, one file per area
+- `engine/internal/api/` — REST handlers, one file per area; `gate.go` decides who may do what
 - `engine/internal/auth/` — argon2id password hash, sessions + CSRF, bearer API token
 - `engine/internal/bind/` — the core: zone tokenizer/editor, named.conf parser/editor, validation gate, history of zones, rndc control, query counts and query log
 - `engine/internal/webui/` — `go:embed` of the built UI
@@ -22,7 +25,7 @@ it safely edits zone files and `named.conf`, validates and applies changes via
 - `web/tests/` — vitest; `helpers.ts` runs the whole UI against a fake `bindholed`
 - `installer/` — online-install.sh (downloads a release: one-line install and `bindhole update`), install.sh (installs it)/uninstall.sh, `bindhole` CLI, `advanced/Scripts/`, `advanced/Templates/`, bash completion, manpage
 - `release/` — `package.sh`, which makes the files of a release for `make dist`
-- `test/` — `run.sh` (BATS in distro containers), `installer/` (the tests and the image that they run in), `e2e/` (a server and a client, each in a container)
+- `test/` — `run.sh` (BATS in distro containers), `installer/` (the tests and the image that they run in), `e2e/` (a server and a client, each in a container), `upgrade/` (from the last release), `vm/` (a machine with SELinux)
 - `.github/workflows/` — `ci.yml` runs the targets of the `Makefile`; `release.yml` publishes a release of a `v*` tag, after `ci.yml`
 - `docs/` — the REST API, features in detail, settings and development; keep it in step with the code
 - `.devcontainer/` — dev container: Go + Node 26 + shellcheck + BATS + bind9utils
@@ -41,7 +44,10 @@ it safely edits zone files and `named.conf`, validates and applies changes via
 - Engine: `make test-engine` (gofmt check + go vet + go test). Zone-editor and named.conf tests use fixture files in `engine/internal/bind/testdata/` and a **fake `named-checkzone`** and **`named-checkconf`** wired through the configurable validator paths — no BIND installation needed for unit tests.
 - Web: `make test-web` (eslint + prettier + vue-tsc + vitest). Tests of pages find buttons and fields by the text that a user sees, and check what was sent to the API.
 - Installer: `make lint-shell` (shellcheck is enforced, CI runs it) and `make test-installer` (BATS in a Debian container with systemd). These tests install, upgrade and remove BIND and bindhole for real; only what cannot be real there has stand-ins. `make test-installer TEST_IMAGE=fedora:latest` runs them on another distribution: do that for each one that a change concerns.
-- End-to-end: `make e2e` — installs the binary of `make build` like on a server, in a container with systemd, and uses it over a podman network from another container. There, `test/e2e/client.bats` changes zones and options like the web UI does, and asks the real BIND with `dig` whether it serves the result. It also takes a `TEST_IMAGE`.
+- End-to-end: `make e2e` — installs the binary of `make build` like on a server, in a container with systemd, and uses it over a podman network from another container. There, `test/e2e/client.bats` changes zones and options like the web UI does, and asks the real BIND with `dig` whether it serves the result. It also takes a `TEST_IMAGE`. Then `web/tests/real/` runs the UI itself against that server: `web/tests/helpers.ts` only says what the API should answer.
+- Upgrades: `make test-upgrade` goes from the last release (`UPGRADE_FROM`) to this source, back and forward again. Run it after changes to units, users, settings or the installer.
+- Machine: `make test-vm` runs the command tests with SELinux enforcing. Containers do not apply all limits of systemd, such as `RestrictNetworkInterfaces`, so run it after changes to the units.
+- Units: some directives switch off others without a word (`ProtectProc` opens `/run` again). "The worker cannot become root of the whole system" in `command.bats` looks from inside, so add there what a change could open.
 - Run the relevant target(s) before proposing changes; CI runs the full set.
 - Add or update tests for any behavioural change.
 
@@ -56,22 +62,24 @@ it safely edits zone files and `named.conf`, validates and applies changes via
 
 ## Security considerations
 
-- `bindholed` is two processes. The one with the web ports runs as `bindhole-web`, and passes everything under `/api/` on, without looking at it. The worker (`--worker`) runs as root, checks every login, session and token, and edits files under `/etc/bind`; quote and validate everything, and treat all API input as untrusted. What it does for requests without a login has to stay as little as possible.
-- The web UI's process is what attackers reach first, so the worker must not trust it with more than it needs. Without a login, it gets only the addresses to listen on and the TLS certificate with its key (`worker.Settings`): add no secret there. The worker believes only what that process alone sees: the addresses of a connection, and whether it has TLS (`api.Forward`). So it answers only on `/run/bindhole/worker.sock` (`root:bindhole-web`, 0660, and the user is checked).
+- `bindholed` is three processes: the web process, the worker and the helper. Use these names. The web process runs as `bindhole-web`, and passes everything under `/api/` on, without looking at it. The worker (`--worker`) checks every login, session and token, and edits BIND's files; quote and validate everything, and treat all API input as untrusted. What it does for requests without a login has to stay as little as possible.
+- The worker is root, but its unit must keep it from becoming root of the system: it writes only to the directories in `ReadWritePaths`, and reaches neither systemd nor D-Bus. Nothing that root runs or trusts may be in those directories. What needs more is an order to the helper (`--helper`), which has to stay small, check each order by itself, and never take a path, unit or program from the worker.
+- The worker runs the programs of BIND as BIND's user (`bind.Account`). A new external program has to do so, too.
+- The web process is what attackers reach first, so the worker must not trust it with more than it needs. Without a login, it gets only the TLS certificate with its key from the worker, and its open ports from the helper: add no secret there. The worker believes only what that process alone sees: the addresses of a connection, and whether it has TLS (`api.Forward`). So it answers only on `/run/bindhole/worker.sock` (`root:bindhole-web`, 0660, and the user is checked).
 - Zone and `named.conf` writes are gated: temp file → `named-check*` → atomic rename, with timestamped backups in `/var/lib/bindhole/backups/`. Never write a zone file in place, and never skip the validation gate.
-- `named` is not trusted with root's files: on Fedora and openSUSE it can create files next to the zone directory. Set owner, mode and attributes of a new file through the open file (`writeTemp`), never by its path, and refuse a zone directory that others than root can change (`checkDir`).
+- `named` is not trusted with root's files: on Fedora and openSUSE it can create files next to the zone directory. Set owner, mode and attributes of a new file through the open file (`safefile.Access`), never by its path, and refuse a zone directory that others than root can change (`checkDir`).
 - At start, `bindholed` closes zone transfers and BIND's CHAOS answers where `named.conf`
   does not set them (`bind.insecure_defaults`). Never change a value that is set.
 - Without `allow-recursion`, BIND takes the list of `allow-query`: `any` there makes an open
   resolver. So every change of the options goes through `changeOptions`, which limits it.
-- Secrets live in `/etc/bindhole/` (config with the argon2id password hash + bearer API token, mode 0600, root-owned). The web UI defaults to `0.0.0.0:8080` — keep the README's firewall/localhost-bind warning accurate.
+- Secrets live in `/etc/bindhole/` (config with the argon2id password hash + bearer API token, mode 0600, root-owned). A new installation has the web UI on `0.0.0.0:8443` with TLS, and an upgrade keeps what there is — keep the README's firewall/localhost-bind warning accurate.
 - The TLS certificate and key are in `/etc/bindhole/tls/`, where ACME clients may own them:
-  the worker creates a pair only if neither file exists and never writes over one. With
+  the helper creates a pair only if neither file exists and never writes over one. With
   `tls = true` it never falls back to plain HTTP.
 - `installer/online-install.sh` is piped into `bash` and installs as root, with `sudo` for a user who is not root: its code stays in functions that only the last lines run, so that a cut-off download does nothing, and only a version that looks like one goes into a URL. `BINDHOLE_RELEASES` is for the tests.
-- All users of a system can see the arguments of its processes. In the scripts, the API token and passwords go through pipes only.
+- All users of a system can see the arguments of its processes. In the scripts, passwords go through pipes only, and the API token not at all: `bindholed --api` reads it.
 - Members of the group `bindhole` run `bindhole status` and `zones list` without `sudo`, through `/run/bindhole/bindhole.sock` (`root:bindhole`, 0660). It answers only `GET /api/info` and `GET /api/zones`, without a login (`api.NewReader`): add nothing there that changes something, or that these users must not see. The command asks with `bindholed --ask`, not `curl`, as AppArmor profiles can keep `curl` from the socket.
-- Login is rate-limited and only answers known host names (against DNS rebinding); browser sessions use a cookie + `X-CSRF-Token` header; CLI/automation uses the bearer token, which only works from the server itself unless `auth.remote_token` is set.
+- Login is rate-limited and only answers known host names (against DNS rebinding); browser sessions use a cookie + `X-CSRF-Token` header, and those of a viewer reach only routes with the access `viewer`, which must change nothing; automation uses the bearer token, which only works from the server itself unless `auth.remote_token` is set.
 - Zone files containing `$GENERATE`/`$INCLUDE` or other unsupported syntax must be rejected for editing with a clear error, never guessed at.
 - The engine sends a strict `Content-Security-Policy`: the UI cannot use inline scripts or styles, `data:` URLs, or anything from another server. Never use `v-html`, as names and texts in zone files are untrusted.
 - `web/.npmrc` keeps npm from running scripts of packages and from installing versions that are younger than a week. Leave it that way, and be slow to add dependencies: what is in the UI can do everything that the admin can.

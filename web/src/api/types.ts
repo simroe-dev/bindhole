@@ -69,10 +69,12 @@ export interface ZoneVersion {
   removed: DnsRecord[]; // by the change
   settings: boolean; // the change was to the zone settings, too
   deletion: boolean; // the change deleted the zone
+  unreadable?: boolean; // bindhole cannot read what the change led to
 }
 
 export interface ZoneHistory {
   deleted: boolean; // the zone is gone, but can be restored
+  broken?: string; // why bindhole cannot read the zone
   versions: ZoneVersion[]; // the newest first
   more: boolean; // there are older versions
 }
@@ -94,6 +96,7 @@ export type NamedStatus =
 export interface Info {
   version: string;
   named: NamedStatus;
+  pending: "" | "reload" | "reconfig"; // before BIND uses all changes
 }
 
 export type BindCommand = "reload" | "reconfig" | "restart";

@@ -14,7 +14,10 @@ import (
 )
 
 // Dig asks named what it answers, with the dig command.
-type Dig struct{ Path string }
+type Dig struct {
+	Path    string
+	Account *Account
+}
 
 // Answer is what named answers to one query.
 type Answer struct {
@@ -53,7 +56,7 @@ func (d Dig) Ask(
 	ctx, cancel := context.WithTimeout(ctx, digTimeout)
 	defer cancel()
 	// -r ignores .digrc, and -q and -t keep the two from being read as options.
-	out, err := exec.CommandContext(ctx, d.Path, "-r", "@"+server.Addr().String(),
+	out, err := program{"dig", d.Path, d.Account}.command(ctx, "-r", "@"+server.Addr().String(),
 		"-p", strconv.Itoa(int(server.Port())), "+tcp", "+norecurse", "+tries=1", "+time=5",
 		"+noall", "+comments", "+answer", "+authority", "-q", owner, "-t", rtype).CombinedOutput()
 	if err != nil {

@@ -18,7 +18,7 @@ import {
 } from "./helpers";
 
 const page = "/zones/example.com";
-const pending = "BIND does not use them yet";
+const pending = "BIND does not use yet";
 
 function serveZone(records: DnsRecord[], more: Record<string, unknown> = {}) {
   return serve({

@@ -27,7 +27,7 @@ Usage: bindhole <command>
   reconfig     let BIND read its configuration again, but only the zones that are new
   restart      stop BIND and start it again
   zones list   list the zones that bindhole manages
-  password     set the password of the web UI
+  password     set the password of the web UI, or with viewer one that only lets look
   version      show the versions of bindhole and BIND
   update       update bindhole to its newest release, or only --check for one
   help         show this text
@@ -62,6 +62,10 @@ case "$*" in
     password)
         as_root "$@"
         change_password
+        ;;
+    "password viewer")
+        as_root "$@"
+        change_password viewer
         ;;
     version | -v | --version) show_version ;;
     update | "update "* | -up | "-up "*) # -up, as in `pihole -up`

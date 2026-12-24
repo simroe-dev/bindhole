@@ -29,7 +29,7 @@ func withLocks(records []bind.Record, locks []bind.RecordLock) []listedRecord {
 }
 
 // zoneAndLocks answers the request itself when it returns false.
-func (s *server) zoneAndLocks(
+func (s *handlers) zoneAndLocks(
 	w http.ResponseWriter, r *http.Request,
 ) (*bind.Zone, []bind.RecordLock, bool) {
 	z, err := s.zones.Get(r.PathValue("zone"))
@@ -45,7 +45,7 @@ func (s *server) zoneAndLocks(
 	return z, locks, true
 }
 
-func (s *server) listLocks(w http.ResponseWriter, r *http.Request) {
+func (s *handlers) listLocks(w http.ResponseWriter, r *http.Request) {
 	_, locks, ok := s.zoneAndLocks(w, r)
 	if !ok {
 		return
@@ -56,7 +56,7 @@ func (s *server) listLocks(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string][]bind.RecordLock{"locks": locks})
 }
 
-func (s *server) lockRecords(w http.ResponseWriter, r *http.Request) {
+func (s *handlers) lockRecords(w http.ResponseWriter, r *http.Request) {
 	var body bind.RecordLock
 	if !readJSON(w, r, &body) {
 		return
@@ -72,7 +72,7 @@ func (s *server) lockRecords(w http.ResponseWriter, r *http.Request) {
 }
 
 // unlockRecords takes the lock from the query, as a name can be "@".
-func (s *server) unlockRecords(w http.ResponseWriter, r *http.Request) {
+func (s *handlers) unlockRecords(w http.ResponseWriter, r *http.Request) {
 	query := r.URL.Query()
 	which := bind.RecordLock{Name: query.Get("name"), Type: query.Get("type")}
 	ctx := context.WithoutCancel(r.Context())

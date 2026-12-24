@@ -8,8 +8,9 @@ Before each change of a zone file or of `named.conf`, the old file goes to
 `/var/lib/bindhole/backups/`. A name has the zone, or the file of `named.conf`, and the
 time in UTC, like `example.com-20261222T142501.123456Z`. Only root can read them.
 
-bindhole keeps all of them. To keep only the newest ones of each file, set
-[`keep_versions`](configuration.md). Apart from that, only `uninstall.sh --purge` deletes them.
+bindhole keeps the newest 100 of each file. [`keep_versions`](configuration.md) changes that,
+and without it, as in a `bindhole.conf` from before 1.3, bindhole keeps all of them.
+`uninstall.sh --purge` deletes them.
 
 The history of a zone is made of its backups. A restore is a change like any other: the
 zone gets a new serial, as secondary servers ignore older data, `named-checkzone` checks
@@ -22,6 +23,10 @@ A version is the zone until a change: its `id`, its `serial`, the time of the ch
 `settings`, and whether it was the `deletion` of the zone. It has the newest 50 versions.
 If `more` is true, there are older ones: add `?before=` with the `id` of the last one to
 get them.
+
+If bindhole cannot read the zone file any more, `broken` says why, and the newest version is
+`unreadable`: bindhole cannot tell what changed. A restore then replaces the file, and
+[locks](#locks) hold against the newest version that bindhole can read.
 
 bindhole cannot restore a backup of `named.conf`. Copy it over the file that it belongs
 to, check it with `named-checkconf`, and run `bindhole reconfig`.
@@ -152,13 +157,13 @@ an `include` that it cannot read, stays as it is, with a warning in its log.
 
 ## TLS
 
-TLS is off at first: the web UI and the API use plain HTTP, on port 8080. To turn it on,
-run `install.sh --tls`, which also works for an upgrade, or set `tls = true` in
+A new installation uses TLS, unless the installer runs with `--no-tls`. An upgrade changes
+nothing. To turn it on then, run `install.sh --tls`, or set `tls = true` in
 `/etc/bindhole/bindhole.conf` and restart `bindholed`.
 
 - The web UI and the API are then on port 8443, the [`tls_port`](configuration.md), at the
-  same address as `listen`. Port 8080 only answers with a `307` redirect to it, so scripts
-  should use the `https` address.
+  same address as `listen`. Port 8080 only answers with a `307` redirect to it, and refuses
+  requests to the API, as a script would otherwise send its password without TLS first.
 - `install.sh --system-ports` uses port 80 in place of 8080, and with TLS port 443 in place
   of 8443. If another program, like a web server, has one of them, the installer changes
   nothing in `bindhole.conf` and stops.
@@ -179,7 +184,7 @@ $ sudo ln -sf /etc/letsencrypt/live/ns1.example.com/privkey.pem /etc/bindhole/tl
 
 With acme.sh, give `--install-cert` these two paths as `--fullchain-file` and `--key-file`.
 
-- `bindholed` reads changed files at the next connection, without a restart. While only one
+- `bindholed` reads changed files within ten seconds, without a restart. While only one
   of them fits, it keeps the old pair.
 - Browsers can only log in under names that `bindholed` knows. So add the name of the
   certificate to `bindhole.conf`, before `[auth]`, like
@@ -190,8 +195,15 @@ With acme.sh, give `--install-cert` these two paths as `--fullchain-file` and `-
 - An expired certificate stays in use, with a warning in the log. For a new self-signed
   one, delete both files and restart `bindholed`.
 
-With TLS, the session cookie is `Secure`. The `bindhole` command checks the key of the
-server against the one on disk, so it works with any certificate.
+- Other users of the server must not be able to read the key. `bindholed` warns in its log if
+  they can.
+
+With TLS, the session cookie is `Secure`. The `bindhole` command does not use the port, so it
+works with any certificate.
+
+Once browsers trust the certificate, and `bindholed` has port 443, `hsts = true` keeps
+browsers from ever using plain HTTP for the name again. That holds for half a year, also for
+other web sites under the same name and if you turn TLS off, so there is no quick way back.
 
 ## Rate limiting
 

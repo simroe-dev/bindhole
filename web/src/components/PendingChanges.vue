@@ -1,16 +1,18 @@
 <script setup lang="ts">
 import { useTask } from "../lib/task";
+import { useAuthStore } from "../stores/auth";
 import { useBindStore } from "../stores/bind";
 import { useNoticesStore } from "../stores/notices";
 import AlertBox from "./AlertBox.vue";
 
 // BIND only reads its files when someone tells it to.
+const auth = useAuthStore();
 const bind = useBindStore();
 const notices = useNoticesStore();
 const { busy, error, run } = useTask(async () => {
   if (!bind.pending) return;
   await bind.run(bind.pending);
-  notices.add("BIND uses your changes now.");
+  notices.add("BIND uses all changes now.");
 });
 </script>
 
@@ -21,9 +23,10 @@ const { busy, error, run } = useTask(async () => {
     class="mb-6 flex flex-wrap items-center gap-x-4 gap-y-2"
   >
     <p class="flex-1 basis-64">
-      Your changes are saved, but BIND does not use them yet.
+      There are saved changes that BIND does not use yet.
     </p>
     <button
+      v-if="!auth.isViewer"
       type="button"
       class="button button-primary"
       :aria-disabled="busy"

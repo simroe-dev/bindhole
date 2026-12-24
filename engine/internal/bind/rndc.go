@@ -7,7 +7,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os/exec"
 	"strings"
 	"time"
 )
@@ -23,8 +22,9 @@ const (
 
 // Rndc controls named through the rndc command.
 type Rndc struct {
-	Path string // the rndc binary
-	Key  string // key file, empty for rndc's own default
+	Path    string // the rndc binary
+	Key     string // key file, empty for rndc's own default
+	Account *Account
 }
 
 // Status is the part of `rndc status` that bindhole uses.
@@ -85,7 +85,8 @@ func (r Rndc) run(ctx context.Context, timeout time.Duration, command ...string)
 	if r.Key != "" {
 		args = []string{"-k", r.Key}
 	}
-	return run(ctx, timeout, "rndc "+command[0], r.Path, append(args, command...)...)
+	rndc := program{"rndc " + command[0], r.Path, r.Account}
+	return run(ctx, timeout, rndc, append(args, command...)...)
 }
 
 // Service is the unit of systemd that runs named.
@@ -97,31 +98,31 @@ type Service struct {
 // Restart does what rndc cannot. A named that rejects its configuration does
 // not come back.
 func (s Service) Restart(ctx context.Context) error {
-	_, err := run(ctx, restartTimeout, "systemctl restart", s.Systemctl, "restart", s.Unit)
+	systemctl := program{"systemctl restart", s.Systemctl, nil}
+	_, err := run(ctx, restartTimeout, systemctl, "restart", s.Unit)
 	return err
 }
 
 var errNoAnswer = errors.New("no answer from named")
 
 // run keeps stderr apart, as rndc also warns there when all is well.
-func run(ctx context.Context, timeout time.Duration, name, path string, args ...string) (string, error) {
+func run(ctx context.Context, timeout time.Duration, what program, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	var stdout, stderr bytes.Buffer
-	cmd := exec.CommandContext(ctx, path, args...)
+	cmd := what.command(ctx, args...)
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
-	cmd.WaitDelay = time.Second // do not wait for a child that outlives the command
 	err := cmd.Run()
 	if err == nil {
 		return stdout.String(), nil
 	}
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-		return "", fmt.Errorf("%s: %w", name, errNoAnswer)
+		return "", fmt.Errorf("%s: %w", what.name, errNoAnswer)
 	}
 	if message := oneLine(stderr.String()); message != "" {
 		return "", errors.New(message)
 	}
-	return "", fmt.Errorf("%s: %w", name, err)
+	return "", fmt.Errorf("%s: %w", what.name, err)
 }
 
 // oneLine also drops the asterisks of the lists in some errors of rndc.

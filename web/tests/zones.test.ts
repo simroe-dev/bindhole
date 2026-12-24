@@ -70,7 +70,7 @@ test("the list of zones", async () => {
   await open("/zones");
   expect(rows()).toEqual([
     "2.0.192.in-addr.arpa 192.0.2.0/24 2 7",
-    "broken.test line 4: $INCLUDE is not supported.",
+    "broken.test line 4: $INCLUDE is not supported. Restore an earlier version",
     "example.com 3 2026010200",
   ]);
   expect(button("example.com").getAttribute("href")).toBe("/zones/example.com");
@@ -115,9 +115,7 @@ test("a new zone with its name server in it", async () => {
   ]);
   expect(currentRoute.value.path).toBe("/zones/example.com");
   expect(text()).toContain("The zone example.com is ready.");
-  expect(text()).toContain("BIND does not use them yet");
-  // A reconfig would keep a deleted zone of the same name.
-  expect(localStorage.getItem("bindhole.pending")).toBe("reload");
+  expect(text()).toContain("BIND does not use yet");
 });
 
 test("a new zone with its name server elsewhere", async () => {

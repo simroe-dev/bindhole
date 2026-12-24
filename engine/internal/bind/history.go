@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"time"
@@ -19,6 +20,8 @@ type Version struct {
 	Removed  []Record  `json:"removed"`  // by that change
 	Settings bool      `json:"settings"` // the change was to the SOA or the default TTL, too
 	Deletion bool      `json:"deletion"` // the change deleted the zone
+	// Unreadable says that bindhole cannot tell what changed, as it cannot read the result.
+	Unreadable bool `json:"unreadable,omitempty"`
 }
 
 // snapshot is a zone as a backup has it.
@@ -29,9 +32,10 @@ type snapshot struct {
 
 // History is a page of what a zone was before its changes.
 type History struct {
-	Deleted  bool      `json:"deleted"`  // the zone is gone, but can be restored
-	Versions []Version `json:"versions"` // the newest first
-	More     bool      `json:"more"`     // there are older versions
+	Deleted  bool      `json:"deleted"`          // the zone is gone, but can be restored
+	Broken   string    `json:"broken,omitempty"` // why bindhole cannot read the zone
+	Versions []Version `json:"versions"`         // the newest first
+	More     bool      `json:"more"`             // there are older versions
 }
 
 // Keeps the time and memory for a request the same, however many backups there are.
@@ -45,7 +49,7 @@ func (s *Zones) History(name, before string) (History, error) {
 	if err != nil {
 		return History{}, notFound
 	}
-	current, exists, err := s.current(zone)
+	now, err := s.current(zone)
 	if err != nil {
 		return History{}, err
 	}
@@ -53,7 +57,7 @@ func (s *Zones) History(name, before string) (History, error) {
 	if err != nil {
 		return History{}, err
 	}
-	stamps, next := all[zone], current // next is nil if the zone has been deleted
+	stamps, next := all[zone], now.zone // next is nil if the zone has been deleted
 	if before != "" {
 		if next, err = s.version(zone, before); err != nil {
 			return History{}, err
@@ -61,11 +65,11 @@ func (s *Zones) History(name, before string) (History, error) {
 		i, _ := slices.BinarySearch(stamps, before)
 		stamps = stamps[:i]
 	}
-	h := History{Deleted: !exists, Versions: []Version{}}
+	h := History{Deleted: now.isGone(), Broken: now.broken, Versions: []Version{}}
 	if err := s.addVersions(&h, zone, stamps, next); err != nil {
 		return History{}, err
 	}
-	if !exists && before == "" && len(h.Versions) == 0 {
+	if h.Deleted && before == "" && len(h.Versions) == 0 {
 		return History{}, notFound
 	}
 	return h, nil
@@ -85,10 +89,14 @@ func (s *Zones) addVersions(h *History, zone string, stamps []string, next *Zone
 			h.More = true
 			break
 		}
-		if s.StateDir.isDeletion(zone, stamp) {
-			next = nil // and not the zone that was created anew later
+		v := versionOf(snapshot{stamp, z}, next)
+		switch {
+		case s.StateDir.isDeletion(zone, stamp):
+			v = versionOf(snapshot{stamp, z}, nil) // whatever was created later
+		case next == nil && h.Broken != "":
+			v.Removed, v.Deletion, v.Unreadable = []Record{}, false, true
 		}
-		h.Versions = append(h.Versions, versionOf(snapshot{stamp, z}, next))
+		h.Versions = append(h.Versions, v)
 		next = z
 	}
 	return nil
@@ -135,10 +143,69 @@ func (s *Zones) Restore(ctx context.Context, name, id string) (*Zone, error) {
 		return nil, err
 	}
 	z, err := s.Update(ctx, zone, putBack(old))
-	if refused, ok := errors.AsType[*Error](err); ok && refused.Key == ZoneNotFound {
+	refused, _ := errors.AsType[*Error](err)
+	switch {
+	case refused == nil:
+		return z, err
+	case refused.Key == ZoneNotFound:
 		return s.revive(ctx, zone, old)
+	case refused.Key == ZoneUnsupported:
+		return s.repair(ctx, zone, old)
 	}
-	return z, err
+	return nil, err
+}
+
+// repair puts old in the place of a zone file that bindhole cannot read, such as one with a
+// mistake that someone made by hand. The file goes to the backups.
+func (s *Zones) repair(ctx context.Context, zone string, old *Zone) (*Zone, error) {
+	unlock, err := s.lock(ctx, zone)
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
+	broken, err := readFile(s.File(zone))
+	if err != nil {
+		return nil, err
+	}
+	if err := checkJournal(s.File(zone), broken.path); err != nil {
+		return nil, err
+	}
+	if err := s.checkRepair(zone, old); err != nil {
+		return nil, err
+	}
+	serial, err := s.serialAfterBackups(zone, 0)
+	if err != nil {
+		return nil, err
+	}
+	if err := old.setSerial(serial); err != nil {
+		return nil, err
+	}
+	tmp, err := s.writeChecked(ctx, zone, filepath.Dir(broken.path), old, accessOf(broken))
+	if err != nil {
+		return nil, err
+	}
+	defer os.Remove(tmp) // it is gone already if all goes well
+	return old, s.StateDir.replace(zone, broken, tmp)
+}
+
+// checkRepair holds the locks against the newest version that bindhole can read.
+func (s *Zones) checkRepair(zone string, old *Zone) error {
+	locks, err := s.StateDir.recordLocks(zone)
+	if err != nil || len(locks) == 0 {
+		return err
+	}
+	all, err := s.StateDir.stamps()
+	if err != nil {
+		return err
+	}
+	for _, stamp := range slices.Backward(all[zone]) {
+		if last, ok, err := s.snapshot(zone, stamp); err != nil {
+			return err
+		} else if ok {
+			return old.checkLocked(locks, last.lockedSets(locks))
+		}
+	}
+	return nil
 }
 
 // putBack keeps the current serial, so that Update counts on from it.
@@ -178,15 +245,27 @@ func (s *Zones) serialAfterBackups(zone string, highest uint32) (uint32, error) 
 	return s.nextSerial(highest), nil
 }
 
-func (s *Zones) current(zone string) (*Zone, bool, error) {
+// present is what the history compares the last backup with: a zone, a reason why bindhole
+// cannot read it, or neither if there is none.
+type present struct {
+	zone   *Zone
+	broken string
+}
+
+func (p present) isGone() bool { return p.zone == nil && p.broken == "" }
+
+func (s *Zones) current(zone string) (present, error) {
 	_, z, err := s.load(zone)
-	if refused, ok := errors.AsType[*Error](err); ok && refused.Key == ZoneNotFound {
-		return nil, false, nil
+	refused, _ := errors.AsType[*Error](err)
+	switch {
+	case refused == nil:
+		return present{zone: z}, err
+	case refused.Key == ZoneNotFound:
+		return present{}, nil
+	case refused.Key == ZoneUnsupported:
+		return present{broken: refused.Message}, nil
 	}
-	if err != nil {
-		return nil, false, err
-	}
-	return z, true, nil
+	return present{}, err
 }
 
 // snapshot skips backups that are no zone file: a file of named.conf can have

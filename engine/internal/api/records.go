@@ -6,7 +6,7 @@ import (
 	"bindhole/engine/internal/bind"
 )
 
-func (s *server) listRecords(w http.ResponseWriter, r *http.Request) {
+func (s *handlers) listRecords(w http.ResponseWriter, r *http.Request) {
 	z, locks, ok := s.zoneAndLocks(w, r)
 	if !ok {
 		return
@@ -16,7 +16,7 @@ func (s *server) listRecords(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string][]listedRecord{"records": list})
 }
 
-func (s *server) createRecord(w http.ResponseWriter, r *http.Request) {
+func (s *handlers) createRecord(w http.ResponseWriter, r *http.Request) {
 	var body, rec bind.Record
 	if !readJSON(w, r, &body) {
 		return
@@ -32,7 +32,7 @@ func (s *server) createRecord(w http.ResponseWriter, r *http.Request) {
 }
 
 // replaceRecord answers with a new ID, as the ID depends on the content.
-func (s *server) replaceRecord(w http.ResponseWriter, r *http.Request) {
+func (s *handlers) replaceRecord(w http.ResponseWriter, r *http.Request) {
 	var body, rec bind.Record
 	if !readJSON(w, r, &body) {
 		return
@@ -52,7 +52,7 @@ const maxBatchSize = 1 << 20
 
 // changeRecords makes all changes of a batch in one change of the zone, or
 // none.
-func (s *server) changeRecords(w http.ResponseWriter, r *http.Request) {
+func (s *handlers) changeRecords(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Changes []bind.Change `json:"changes"`
 	}
@@ -77,7 +77,7 @@ func (s *server) changeRecords(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string][]bind.Record{"records": records})
 }
 
-func (s *server) deleteRecord(w http.ResponseWriter, r *http.Request) {
+func (s *handlers) deleteRecord(w http.ResponseWriter, r *http.Request) {
 	var rec bind.Record
 	z, ok := s.changeZone(w, r, func(z *bind.Zone) (err error) {
 		rec, err = z.Remove(r.PathValue("id"))

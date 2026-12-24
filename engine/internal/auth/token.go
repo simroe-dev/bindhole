@@ -7,6 +7,8 @@ import (
 	"io/fs"
 	"os"
 	"strings"
+
+	"bindhole/engine/internal/safefile"
 )
 
 const minTokenLength = 16
@@ -36,11 +38,9 @@ func LoadToken(path string) (string, error) {
 }
 
 func createToken(path string) (string, error) {
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-	if err != nil {
+	token := rand.Text()
+	if err := safefile.Create(path, token+"\n", 0o600); err != nil {
 		return "", err
 	}
-	token := rand.Text()
-	_, err = f.WriteString(token + "\n")
-	return token, errors.Join(err, f.Close())
+	return token, nil
 }

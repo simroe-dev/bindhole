@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"syscall"
 	"testing"
+
+	"bindhole/engine/internal/safefile"
 )
 
 const (
@@ -104,7 +106,7 @@ func TestReplaceKeepsAccess(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		tmp, err := writeTemp(dir, "new", accessOf(old))
+		tmp, err := safefile.Temp(dir, "new", accessOf(old))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -149,9 +151,9 @@ func TestSwappedTempFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	swapped := func(set access) string {
+	swapped := func(set safefile.Access) string {
 		t.Helper()
-		tmp, err := writeTemp(dir, "new", set)
+		tmp, err := safefile.Temp(dir, "new", set)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -188,7 +190,7 @@ func TestCreateDoesNotReplace(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "x")
 	for i, want := range []error{nil, fs.ErrExist} {
-		tmp, err := writeTemp(dir, []string{"first", "second"}[i], readable)
+		tmp, err := safefile.Temp(dir, []string{"first", "second"}[i], readable)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -201,14 +203,5 @@ func TestCreateDoesNotReplace(t *testing.T) {
 	}
 	if got := mode(t, path); got != 0o644 {
 		t.Errorf("the mode is %v", got)
-	}
-}
-
-func TestSyncDir(t *testing.T) {
-	if err := SyncDir(t.TempDir()); err != nil {
-		t.Error(err)
-	}
-	if err := SyncDir(filepath.Join(t.TempDir(), "missing")); !errors.Is(err, fs.ErrNotExist) {
-		t.Errorf("got %v", err)
 	}
 }

@@ -2,8 +2,10 @@
 # Shared by the bindhole command, the installer and the uninstaller.
 
 readonly BINDHOLED="/usr/local/bin/bindholed"
-# bindholed answers members of the group bindhole there, without sudo.
+# bindholed answers members of the group bindhole at the first one, without sudo, and root at
+# the second one.
 readonly SOCKET="/run/bindhole/bindhole.sock"
+readonly ROOT_SOCKET="/run/bindhole/worker.sock"
 # The web UI runs as this user, which has no rights.
 # shellcheck disable=SC2034 # install.sh and uninstall.sh use it
 readonly WEB_USER="bindhole-web"
@@ -28,18 +30,6 @@ by_socket() {
     # directory without a socket is that of a bindholed which could not make
     # one, and then there is still sudo.
     [[ -S "${SOCKET}" || ! -d "${SOCKET%/*}" ]]
-}
-
-# api_url: where this machine reaches bindholed.
-api_url() {
-    local listen host
-    listen="$(setting listen)" || return
-    host="${listen%:*}"
-    case "${host}" in
-        "" | 0.0.0.0) host="127.0.0.1" ;; # bindholed listens on all addresses
-        "[::]") host="[::1]" ;;
-    esac
-    url_at "${host}" "${listen##*:}"
 }
 
 # web_url: where other machines reach bindholed, if it lets them.
@@ -70,7 +60,7 @@ url_at() {
 }
 
 not_running() {
-    fail "bindholed does not run. To see why: systemctl status bindholed bindholed-worker"
+    fail "bindholed does not run. To see why: systemctl status bindholed bindholed-worker bindholed-helper"
 }
 
 # ask_socket PATH: asks bindholed through its socket, and prints the answer and
@@ -88,34 +78,16 @@ ask_socket() {
     printf '%s' "${answer}"
 }
 
-# ask_port METHOD PATH [JSON]: the same at its port, with the token.
-#
-# The token and the JSON, which can hold a password, reach curl through pipes: all users see
-# the arguments of processes. --disable and --noproxy keep them off proxies.
-ask_port() {
-    local method="$1" path="$2" json="${3:-}" url token_file answer pin
-    local options=()
-    url="$(api_url)" || return
-    token_file="$(setting auth.token_file)" || return
-    # While bindholed does not run, its port is free for all users, and one of them could
-    # be waiting there for the token.
-    if ! systemctl is-active --quiet bindholed; then
+# ask_as_root METHOD PATH [JSON]: the same for root, who may do everything. The JSON, which can
+# hold a password, goes through a pipe: all users see the arguments of processes.
+ask_as_root() {
+    local answer
+    if [[ ! -S "${ROOT_SOCKET}" ]]; then
         not_running
         return 1
     fi
-    if [[ -n "${json}" ]]; then
-        options=(--header 'Content-Type: application/json' --data-binary @-)
-    fi
-    if [[ "${url}" == https://* ]]; then
-        # The certificate need not be for this address, so curl checks its key instead.
-        pin="$("${BINDHOLED}" --tls-pin)" || return
-        options+=(--insecure --pinnedpubkey "${pin}")
-    fi
-    if ! answer="$(printf '%s' "${json}" | curl --disable --noproxy '*' --silent --show-error \
-        --connect-timeout 5 --max-time 200 --request "${method}" "${options[@]}" \
-        --header @<(printf 'Authorization: Bearer %s\n' "$(<"${token_file}")") \
-        --write-out '\n%{http_code}' "${url}/api/${path}" 2>&1)"; then
-        fail "bindholed does not answer at ${url}: ${answer%%$'\n'*}"
+    if ! answer="$(printf '%s' "${3:-}" | "${BINDHOLED}" --api "$1 $2" 2>&1)"; then
+        fail "bindholed does not answer: ${answer%%$'\n'*}"
         return 1
     fi
     printf '%s' "${answer}"
@@ -127,7 +99,7 @@ api() {
     if by_socket; then
         answer="$(ask_socket "$2")" || return
     else
-        answer="$(ask_port "$@")" || return
+        answer="$(ask_as_root "$@")" || return
     fi
     status="${answer##*$'\n'}"
     answer="${answer%$'\n'*}"

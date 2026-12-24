@@ -59,11 +59,13 @@ setup_file() { reinstall; }
     local pid
     pid="$(systemctl show --property MainPID --value bindholed)"
     [[ "$(stat -c %U "/proc/${pid}")" == bindhole-web ]]
-    # Only to listen on a port below 1024.
-    grep -qx $'CapEff:\t0000000000000400' "/proc/${pid}/status"
-    grep -qx $'CapBnd:\t0000000000000400' "/proc/${pid}/status"
+    grep -qx $'CapEff:\t0000000000000000' "/proc/${pid}/status"
+    grep -qx $'CapBnd:\t0000000000000000' "/proc/${pid}/status"
     [[ "$(stat -c '%U:%G %a' /run/bindhole/worker.sock)" == "root:bindhole-web 660" ]]
     check 1 sudo -u someone test -w /run/bindhole/worker.sock
+    # Nor may it give orders to the helper.
+    [[ "$(stat -c '%U %a' /run/bindhole/helper.sock)" == "root 600" ]]
+    check 1 sudo -u bindhole-web test -w /run/bindhole/helper.sock
     # What the worker checks logins against.
     check 1 sudo -u bindhole-web test -r /etc/bindhole/token
     check 1 sudo -u bindhole-web test -r /etc/bindhole/bindhole.conf
@@ -74,8 +76,8 @@ setup_file() { reinstall; }
     local pid user file
     pid="$(systemctl show --property MainPID --value bindholed-worker)"
     [[ "$(stat -c %U "/proc/${pid}")" == root ]]
-    # CHOWN, DAC_OVERRIDE and FOWNER
-    grep -qx $'CapBnd:\t000000000000000b' "/proc/${pid}/status"
+    # CHOWN, DAC_OVERRIDE, FOWNER, KILL, SETGID and SETUID
+    grep -qx $'CapBnd:\t00000000000000eb' "/proc/${pid}/status"
 
     create_zone owned.test
     file="$(bindholed --get bind.zone_dir)/owned.test.zone"
@@ -85,6 +87,70 @@ setup_file() { reinstall; }
     api POST zones/owned.test/records '{"name": "host", "type": "A", "data": ["192.0.2.2"]}' >/dev/null
     [[ "$(stat -c '%U:%G %a' "${file}")" == "${user}:${user} 640" ]]
     api DELETE zones/owned.test >/dev/null
+}
+
+@test "The worker cannot become root of the whole system" {
+    # shellcheck disable=SC2016
+    check 0 in_worker '
+        for place in /etc /etc/systemd/system /etc/bindhole /usr/local/bin /root /var/spool /run; do
+            touch "${place}/from-worker" && echo "It writes to ${place}."
+        done
+        for way in /run/systemd/private /run/dbus/system_bus_socket; do
+            [[ -S "${way}" ]] && echo "It reaches ${way}."
+        done
+        systemctl start systemd-tmpfiles-clean.service && echo "It gives orders to systemd."
+        touch /var/lib/bindhole/from-worker && rm /var/lib/bindhole/from-worker && echo "The probe works."
+        id -u'
+    has "The probe works."
+    has_no "It writes to" "It reaches" "It gives orders"
+    [[ "${lines[-1]}" == 0 ]]
+}
+
+@test "The programs of BIND run as its user" {
+    local config=/etc/bindhole/bindhole.conf user
+    if id -u bind &>/dev/null; then user=bind; else user=named; fi
+    save "${config}"
+    install -d -m 777 /var/lib/bindhole/seen
+    printf '#!/bin/sh\nid -un >/var/lib/bindhole/seen/checkzone\nexec %s "$@"\n' \
+        "$(bindholed --get bind.checkzone)" >/usr/local/bin/seen-checkzone
+    chmod 755 /usr/local/bin/seen-checkzone
+    sed -i 's|^\[bind\]$|&\ncheckzone = "/usr/local/bin/seen-checkzone"|' "${config}"
+    systemctl restart bindholed
+    create_zone seen.test
+    api DELETE zones/seen.test >/dev/null
+    restore "${config}"
+    systemctl restart bindholed
+    [[ "$(</var/lib/bindhole/seen/checkzone)" == "${user}" ]]
+    rm -r /var/lib/bindhole/seen /usr/local/bin/seen-checkzone
+    forget_starts
+}
+
+# Zone data are not for all users of the server.
+@test "Only root and named can read a new zone file" {
+    local file
+    create_zone private.test
+    file="$(bindholed --get bind.zone_dir)/private.test.zone"
+    [[ "$(stat -c '%U %a' "${file}")" == "root 640" ]]
+    check 1 sudo -u someone cat "${file}"
+    check 0 bindhole reconfig
+    check 0 rndc zonestatus private.test # so named can read it
+    api DELETE zones/private.test >/dev/null
+    check 0 bindhole reconfig
+}
+
+@test "The query log and the record test work without root" {
+    create_zone log.test
+    check 0 bindhole reconfig
+    check 0 api GET 'zones/log.test/answer?name=ns1&type=A'
+    has '"status": "NOERROR"' "192.0.2.1"
+    check 0 api PUT querylog '{"enabled": true}'
+    dig @127.0.0.1 ns1.log.test A >/dev/null
+    journalctl --sync
+    check 0 api GET 'querylog?zone=log.test'
+    has '"name": "ns1.log.test"'
+    check 0 api PUT querylog '{"enabled": false}'
+    api DELETE zones/log.test >/dev/null
+    check 0 bindhole reconfig
 }
 
 @test "zones list and status show the zones" {
@@ -101,7 +167,7 @@ setup_file() { reinstall; }
     [[ "${lines[0]}" =~ ^\ +Zone\ +Records\ +Serial$ ]]
     [[ "${lines[1]}" =~ ^\ +example\.com\ +2\ +$(date -u +%Y%m%d)00$ ]]
     check 0 bindhole status
-    has "bindholed v0.0.0-test runs. The web UI is at http://" "BIND 9." " runs since $(date +%Y-%m-%d)" \
+    has "bindholed v0.0.0-test runs. The web UI is at https://" "BIND 9." " runs since $(date +%Y-%m-%d)" \
         "1 zone with 2 records"
 
     echo '$INCLUDE other' >"${zone_dir}/broken.example.zone"
@@ -155,17 +221,12 @@ setup_file() { reinstall; }
     check 0 bindhole status
 }
 
-@test "It tells if bindholed does not run, and keeps the token" {
+@test "It tells if bindholed does not run" {
     systemctl stop bindholed
     check 1 bindhole status
     has "bindholed does not run." "systemctl status bindholed"
-    rm -f /tmp/sent
-    check 1 with_scripts 'curl() { touch /tmp/sent; }; api GET info'
-    [[ ! -e /tmp/sent ]]
-
     systemctl start bindholed
-    check 0 with_scripts 'curl() { touch /tmp/sent; printf "{}\n200"; }; api GET info'
-    [[ -e /tmp/sent ]]
+    check 0 bindhole status
 }
 
 @test "Members of the group bindhole run status and zones list without sudo" {
@@ -235,6 +296,16 @@ setup_file() { reinstall; }
     [[ "$(login "${password}")" == 401 ]]
 }
 
+@test "password viewer sets a password that only lets look" {
+    check 1 bash -c 'echo "no newline at the end" | bindhole password viewer'
+    has "need different passwords"
+    check 0 bash -c 'echo "only looking" | bindhole password viewer'
+    [[ "$(login "only looking")" == 200 ]]
+    check 0 bash -c 'echo | bindhole password viewer'
+    has "There is no viewer any more."
+    [[ "$(login "only looking")" == 401 ]]
+}
+
 @test "password asks for a password on a terminal" {
     check 1 on_terminal "bindhole password" "New password" "battery staple" "The same again" "correct horse"
     has "The two passwords are not the same."
@@ -264,49 +335,45 @@ setup_file() { reinstall; }
     local token
     token="$(</etc/bindhole/token)"
     check 0 with_scripts '
-        curl() {
+        /usr/local/bin/bindholed() {
             printf "%s\n" "$@" >/tmp/arguments
             cat >/tmp/body
-            for argument in "$@"; do
-                if [[ "${argument}" == @/dev/fd/* ]]; then cat "${argument#@}" >/tmp/header; fi
-            done
             printf "\n204"
         }
         change_password <<<"correct horse"'
-    [[ "$(</tmp/header)" == "Authorization: Bearer ${token}" ]]
     [[ "$(jq -r .password /tmp/body)" == "correct horse" ]]
     run cat /tmp/arguments
-    has "/api/auth/password"
+    has "PUT auth/password"
     has_no "${token}" "correct horse"
 }
 
 @test "Texts from zone files cannot control the terminal" {
     check 0 with_scripts '
-        curl() { printf "%s\n200" "{\"zones\": [{\"name\": \"a.example\", \"error\": \"red \\u001b[31m, up \\u009b1A\"}]}"; }
+        /usr/local/bin/bindholed() { printf "%s\n200" "{\"zones\": [{\"name\": \"a.example\", \"error\": \"red \\u001b[31m, up \\u009b1A\"}]}"; }
         list_zones'
     has "a.example  red  [31m, up  1A"
     check 1 with_scripts '
-        curl() { printf "%s\n409" "{\"error\": {\"message\": \"red \\u001b[31m, up \\u009b1A\"}}"; }
+        /usr/local/bin/bindholed() { printf "%s\n409" "{\"error\": {\"message\": \"red \\u001b[31m, up \\u009b1A\"}}"; }
         list_zones'
     has "red  [31m, up  1A"
 }
 
-@test "It knows the addresses of bindholed" {
-    local listen api web
-    while read -r listen api web; do
+@test "It knows where the web UI is" {
+    local listen web
+    while read -r listen web; do
         check 0 with_scripts '
             address="$1"
             setting() { echo "${address}"; }
             ip() { echo "2: eth0    inet 192.0.2.7/24 brd 192.0.2.255 scope global eth0"; }
-            echo "$(api_url) $(web_url)"' "${listen}"
-        [[ "${output}" == "${api} ${web}" ]]
+            web_url' "${listen}"
+        [[ "${output}" == "${web}" ]]
     done <<'TABLE'
-0.0.0.0:8080      http://127.0.0.1:8080    http://192.0.2.7:8080
-:8080             http://127.0.0.1:8080    http://192.0.2.7:8080
-[::]:8080         http://[::1]:8080        http://192.0.2.7:8080
-127.0.0.1:8088    http://127.0.0.1:8088    http://127.0.0.1:8088
-[::1]:8080        http://[::1]:8080        http://[::1]:8080
-192.0.2.8:80      http://192.0.2.8:80      http://192.0.2.8:80
+0.0.0.0:8080      http://192.0.2.7:8080
+:8080             http://192.0.2.7:8080
+[::]:8080         http://192.0.2.7:8080
+127.0.0.1:8088    http://127.0.0.1:8088
+[::1]:8080        http://[::1]:8080
+192.0.2.8:80      http://192.0.2.8:80
 TABLE
     check 0 with_scripts 'setting() { echo ":8080"; }; ip() { return 1; }; HOSTNAME=ns1; web_url'
     [[ "${output}" == "http://ns1:8080" ]]
@@ -314,11 +381,10 @@ TABLE
         setting() { case "$1" in listen) echo "[::]:80" ;; tls) echo true ;; tls_port) echo 443 ;; esac; }
         ip() { return 1; }
         HOSTNAME=ns1
-        echo "$(api_url) $(web_url)"'
-    [[ "${output}" == "https://[::1]:443 https://ns1:443" ]]
+        web_url'
+    [[ "${output}" == "https://ns1:443" ]]
 }
 
-# The token only works from the server itself, which is more than 127.0.0.1.
 @test "bindhole works when listen is an address of the server" {
     local config=/etc/bindhole/bindhole.conf address
     # Not with awk, which not every image has.
@@ -342,21 +408,23 @@ TABLE
     [[ "$(systemctl show --property TimeoutStopUSec --value bindholed-worker)" == "1min 30s" ]]
 
     save "${config}"
-    # Not in /tmp, which the worker has for itself.
-    printf '#!/bin/sh\ntouch /run/checking\nsleep 3\nexec %s "$@"\n' "$(bindholed --get bind.checkzone)" \
+    # A place where the worker can write, and the user of named, too.
+    install -d -m 777 /var/lib/bindhole/checking
+    printf '#!/bin/sh\ntouch /var/lib/bindhole/checking/now\nsleep 3\nexec %s "$@"\n' "$(bindholed --get bind.checkzone)" \
         >/usr/local/bin/slow-checkzone
     chmod 755 /usr/local/bin/slow-checkzone
     sed -i 's|^\[bind\]$|&\ncheckzone = "/usr/local/bin/slow-checkzone"|' "${config}"
     systemctl restart bindholed
-    rm -f /run/checking
+    rm -f /var/lib/bindhole/checking/now
 
     api POST zones/example.com/records '{"name": "slow", "type": "A", "data": ["192.0.2.81"]}' >/dev/null 3>&- &
     request=$!
     for _ in {1..100}; do # until bindholed checks the zone
-        [[ ! -e /run/checking ]] || break
+        [[ ! -e /var/lib/bindhole/checking/now ]] || break
         sleep 0.1
     done
-    [[ -e /run/checking ]]
+    [[ -e /var/lib/bindhole/checking/now ]]
+    rm -r /var/lib/bindhole/checking
     systemctl stop bindholed
     wait "${request}" || answered=$?
     restore "${config}"

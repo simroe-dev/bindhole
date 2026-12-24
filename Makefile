@@ -21,6 +21,11 @@ TEST_IMAGE ?= docker.io/library/debian:trixie
 # --systemd and needs other options.
 TEST_OPTIONS ?= --systemd=always --cap-add=DAC_READ_SEARCH --cap-add=SYS_ADMIN --cap-add=NET_ADMIN
 
+# The release that `make test-upgrade` starts with.
+UPGRADE_FROM ?= v1.2.3
+FUZZ_TIME ?= 30s
+GOVULNCHECK ?= v1.11.0
+
 # The version that bindholed reports. To set it: make build VERSION=v1.2.3
 VERSION ?= $(shell git describe --tags --match 'v[0-9]*' --dirty 2>/dev/null || echo dev)
 
@@ -58,7 +63,7 @@ NPM_CI := cmp -s package-lock.json node_modules/.installed || \
 	{ npm ci && cp package-lock.json node_modules/.installed; }
 
 .PHONY: help all build dist assets test-engine test-web lint-shell test-installer \
-	e2e dev dev-engine dev-web clean distclean
+	test-upgrade test-vm test-race fuzz check-vulnerabilities e2e dev dev-engine dev-web clean distclean
 
 help:
 	@echo "bindhole — every target runs in a container via $(CONTAINER) (override: CONTAINER=docker)"
@@ -71,6 +76,11 @@ help:
 	@echo "  make lint-shell      shellcheck over the installer and its tests"
 	@echo "  make test-installer  installs, upgrades and removes bindhole in $(TEST_IMAGE)"
 	@echo "  make e2e             installs it there, and uses it from another machine"
+	@echo "  make test-upgrade    upgrades $(UPGRADE_FROM) to this source there, and goes back"
+	@echo "  make test-vm         installs it in a virtual machine with SELinux, which needs /dev/kvm"
+	@echo "  make test-race       go test with the race detector"
+	@echo "  make fuzz            feeds random input to the parsers, for FUZZ_TIME each"
+	@echo "  make check-vulnerabilities  looks for known flaws in the dependencies"
 	@echo "  make dev-engine      engine alone on :8080 (password: bindhole)"
 	@echo "  make dev             engine :8080 + Vite dev server :5173"
 	@echo "  make clean           remove build artifacts (bin/, web/dist, embed staging)"
@@ -84,7 +94,7 @@ build:
 	$(CONTAINER) build $(PULL) --build-arg VERSION="$(VERSION)" -t bindhole:latest .
 	@mkdir -p "$(BIN_DIR)"
 	@-$(CONTAINER) rm -f bindhole-extract >/dev/null 2>&1
-	@$(CONTAINER) create --name bindhole-extract bindhole:latest >/dev/null
+	@$(CONTAINER) create --name bindhole-extract bindhole:latest none >/dev/null
 	@$(CONTAINER) cp bindhole-extract:/usr/local/bin/bindholed "$(BIN_DIR)/bindholed"
 	@$(CONTAINER) rm bindhole-extract >/dev/null
 	@echo "==> $(BIN_DIR)/bindholed"
@@ -121,7 +131,7 @@ lint-shell:
 		installer/online-install.sh release/package.sh \
 		installer/advanced/Scripts/* installer/advanced/bash-completion/* \
 		test/run.sh test/installer/*.sh test/installer/*.bash test/installer/*.bats \
-		test/e2e/*.sh test/e2e/*.bats \
+		test/e2e/*.sh test/e2e/*.bats test/upgrade/*.bats test/vm/*.sh test/vm/*.bats \
 		engine/internal/bind/testdata/*.sh
 
 # Built without `make assets`, so not into bin/, where it would replace one with the UI.
@@ -138,7 +148,46 @@ test-installer:
 
 # Builds bin/bindholed anew, so a VERSION of the last build has to be set here again.
 e2e: build
-	CONTAINER="$(CONTAINER)" TEST_IMAGE="$(TEST_IMAGE)" TEST_OPTIONS="$(TEST_OPTIONS)" bash test/e2e/run-e2e.sh
+	CONTAINER="$(CONTAINER)" TEST_IMAGE="$(TEST_IMAGE)" TEST_OPTIONS="$(TEST_OPTIONS)" \
+		NODE_IMAGE="$(NODE_IMAGE)" NODEMOD_VOL="$(NODEMOD_VOL)" NPM_CI='$(NPM_CI)' \
+		bash test/e2e/run-e2e.sh
+
+# From the last release to this source and back, which needs its tag: git fetch --tags
+test-upgrade:
+	@rm -rf "$(BIN_DIR)/old" && mkdir -p "$(BIN_DIR)/old/bin"
+	git -c safe.directory="*" archive "$(UPGRADE_FROM)" engine installer | tar -x -C "$(BIN_DIR)/old"
+	$(CONTAINER) run --rm $(ENGINE_MOUNTS) $(ENGINE_ENV) "$(GO_IMAGE)" sh -c 'cd /src/bin/old/engine && \
+		go build -ldflags "-X main.version=$(UPGRADE_FROM)" -o ../bin/bindholed ./cmd/bindholed && \
+		cd /src/engine && go build -ldflags "-X main.version=v9.9.9-test" -o ../bin/test/bindholed ./cmd/bindholed'
+	$(CONTAINER) build --build-arg BASE="$(TEST_IMAGE)" -t bindhole-test test/installer
+	@-$(CONTAINER) rm -f bindhole-test >/dev/null 2>&1
+	$(CONTAINER) run -d --rm --name bindhole-test $(TEST_OPTIONS) -v "$(SRC)":/src:ro,z bindhole-test
+	@$(CONTAINER) exec bindhole-test bash /src/test/run.sh ../upgrade/upgrade.bats; rc=$$?; \
+		$(CONTAINER) rm -f bindhole-test >/dev/null; exit $$rc
+
+# With a kernel of its own: SELinux, and limits of systemd that containers do not apply.
+test-vm:
+	$(CONTAINER) run --rm $(ENGINE_MOUNTS) $(ENGINE_ENV) -w /src/engine "$(GO_IMAGE)" \
+		go build -ldflags "-X main.version=v0.0.0-test" -o /src/bin/test/bindholed ./cmd/bindholed
+	CONTAINER="$(CONTAINER)" bash test/vm/run-vm.sh
+
+# The race detector needs cgo, unlike the build.
+test-race:
+	$(CONTAINER) run --rm $(ENGINE_MOUNTS) $(ENGINE_ENV) -e CGO_ENABLED=1 -w /src/engine "$(GO_IMAGE)" \
+		go test -race -count=1 ./...
+
+# Feeds the parsers of files that others have written. What it finds goes to testdata/fuzz.
+fuzz:
+	$(CONTAINER) run --rm $(ENGINE_MOUNTS) $(ENGINE_ENV) -w /src/engine "$(GO_IMAGE)" sh -c '\
+		for test in FuzzParseZone FuzzEditZone FuzzParseConf; do \
+			go test ./internal/bind -run "^$$test$$" -fuzz "^$$test$$" -fuzztime "$(FUZZ_TIME)" || exit 1; \
+		done'
+
+# Known flaws in what bindholed is made of. This one asks vuln.go.dev and the npm registry.
+check-vulnerabilities:
+	$(CONTAINER) run --rm $(ENGINE_MOUNTS) $(ENGINE_ENV) -w /src/engine "$(GO_IMAGE)" \
+		go run golang.org/x/vuln/cmd/govulncheck@$(GOVULNCHECK) ./...
+	$(CONTAINER) run --rm $(WEB_MOUNTS) -w /src/web "$(NODE_IMAGE)" npm audit --omit=dev
 
 # --- development ------------------------------------------------------------------
 
@@ -170,6 +219,8 @@ dev-engine:
 			cp /src/dev/named.conf /tmp/; touch /tmp/named.conf.bindhole; \
 			useradd --system bindhole-web; mkdir -p /run/bindhole; \
 			go build -o /tmp/bindholed ./cmd/bindholed & wait $$! && { \
+			/tmp/bindholed --helper --config /tmp/bindhole.conf & helper=$$!; \
+			while [ ! -S /run/bindhole/helper.sock ] && kill -0 $$helper; do sleep 0.1; done; \
 			/tmp/bindholed --worker --config /tmp/bindhole.conf & worker=$$!; \
 			while [ ! -S /run/bindhole/worker.sock ] && kill -0 $$worker; do sleep 0.1; done; \
 			exec /tmp/bindholed; }'
@@ -192,6 +243,6 @@ clean:
 # Containers go first: a running one keeps its volumes and the network in use.
 distclean: clean
 	-$(CONTAINER) rm -f $(DEV_ENGINE) $(DEV_WEB) bindhole-extract $(TEST_CONTAINERS) >/dev/null 2>&1 || true
-	-$(CONTAINER) rmi bindhole:latest $(TEST_CONTAINERS) >/dev/null 2>&1 || true
+	-$(CONTAINER) rmi bindhole:latest bindhole-vm $(TEST_CONTAINERS) >/dev/null 2>&1 || true
 	-$(CONTAINER) volume rm "$(GOCACHE_VOL)" "$(GOMOD_VOL)" "$(NODEMOD_VOL)" >/dev/null 2>&1 || true
 	-$(CONTAINER) network rm "$(DEV_NETWORK)" bindhole-e2e >/dev/null 2>&1 || true

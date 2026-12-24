@@ -99,7 +99,7 @@ func (c *NamedConf) changeOwn(ctx context.Context, edit func(own *confFile) stri
 		return err
 	}
 	defer ch.discard()
-	return ch.commit()
+	return ch.commit(ctx)
 }
 
 func channelStatement(port uint16) string {

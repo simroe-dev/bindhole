@@ -13,7 +13,7 @@ export class ApiError extends UserError {
 
 type Method = "GET" | "POST" | "PUT" | "DELETE";
 
-// Longer than the slowest answer of bindholed, see WriteTimeout in main.go.
+// Longer than the slowest answer of bindholed, see WriteTimeout in web.go.
 const requestTimeoutMs = 200_000;
 
 interface Refusal {
@@ -33,21 +33,25 @@ export function onSessionLost(handler: () => void): void {
   sessionLost = handler;
 }
 
+/** "background" is for what the page asks by itself: it keeps no session alive. */
+export type Cause = "user" | "background";
+
 /** Sends a request to bindholed and returns the JSON that it answers. */
 export async function request<T>(
   method: Method,
   path: string,
   body?: unknown,
+  cause: Cause = "user",
   retry = true,
 ): Promise<T> {
   try {
-    return await send<T>(method, path, body);
+    return await send<T>(method, path, body, cause);
   } catch (error) {
     const key = error instanceof ApiError && error.key;
     if (key === "csrf" && retry) {
       // Another tab logged in: the browser shares its cookie, not its token.
       setCsrfToken((await getSession()).csrf ?? "");
-      return request<T>(method, path, body, false);
+      return request<T>(method, path, body, cause, false);
     }
     if (key === "unauthorized") sessionLost();
     throw error;
@@ -56,6 +60,7 @@ export async function request<T>(
 
 export interface Session {
   valid: boolean;
+  role?: "admin" | "viewer"; // a viewer can only look
   csrf?: string;
 }
 
@@ -67,9 +72,11 @@ async function send<T>(
   method: Method,
   path: string,
   body?: unknown,
+  cause: Cause = "user",
 ): Promise<T> {
   const headers: Record<string, string> = { Accept: "application/json" };
   if (method !== "GET") headers["X-CSRF-Token"] = csrfToken;
+  if (cause === "background") headers["X-Background"] = "1";
   if (body !== undefined) headers["Content-Type"] = "application/json";
 
   let response: Response;

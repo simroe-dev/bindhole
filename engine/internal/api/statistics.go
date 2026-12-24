@@ -29,7 +29,7 @@ type queryLogAnswer struct {
 
 // getStatistics answers with status 200 even if named gives no counts, as the
 // history and the switch still work.
-func (s *server) getStatistics(w http.ResponseWriter, r *http.Request) {
+func (s *handlers) getStatistics(w http.ResponseWriter, r *http.Request) {
 	port, zones, err := s.conf.StatisticsChannel()
 	if err != nil {
 		bindError(w, r, err)
@@ -77,7 +77,7 @@ func readSwitch(w http.ResponseWriter, r *http.Request) (on, ok bool) {
 	return *body.Enabled, true
 }
 
-func (s *server) setStatistics(w http.ResponseWriter, r *http.Request) {
+func (s *handlers) setStatistics(w http.ResponseWriter, r *http.Request) {
 	on, ok := readSwitch(w, r)
 	if !ok {
 		return
@@ -93,18 +93,21 @@ func (s *server) setStatistics(w http.ResponseWriter, r *http.Request) {
 		bindError(w, r, err)
 		return
 	}
+	s.changed(bind.NeedsReconfig)
+	start := time.Now()
 	if err := s.named.Reconfig(ctx); err != nil {
 		writeError(w, http.StatusBadGateway, "command_failed", err.Error())
 		return
 	}
+	s.did(bind.NeedsReconfig, start)
 	// reconfig succeeds even if named cannot open the port.
 	if on {
 		stats, err := waitStatistics(ctx, s.statisticsPort)
 		if err != nil {
 			slog.Error("named does not serve statistics", "port", s.statisticsPort, "error", err)
 			writeError(w, http.StatusBadGateway, "command_failed", fmt.Sprintf(
-				"Statistics are on, but named does not answer on port %d: %v. See: journalctl -u named",
-				s.statisticsPort, err))
+				"Statistics are on, but named does not answer on port %d: %v. See: journalctl -u %s",
+				s.statisticsPort, err, s.journal.Unit))
 			return
 		}
 		s.traffic.Add(time.Now(), stats) // so the history does not wait for a second sample
@@ -124,7 +127,7 @@ func waitStatistics(ctx context.Context, port uint16) (stats bind.Statistics, er
 	return stats, err
 }
 
-func (s *server) getQueryLog(w http.ResponseWriter, r *http.Request) {
+func (s *handlers) getQueryLog(w http.ResponseWriter, r *http.Request) {
 	limit, err := queryLimit(r.URL.Query().Get("limit"))
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_limit", err.Error())
@@ -147,7 +150,7 @@ func (s *server) getQueryLog(w http.ResponseWriter, r *http.Request) {
 
 // setQueryLog changes the option in named.conf, so that it survives a restart,
 // and tells named, which reads that option only when it starts.
-func (s *server) setQueryLog(w http.ResponseWriter, r *http.Request) {
+func (s *handlers) setQueryLog(w http.ResponseWriter, r *http.Request) {
 	on, ok := readSwitch(w, r)
 	if !ok {
 		return

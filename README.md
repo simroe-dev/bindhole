@@ -14,7 +14,7 @@ x86-64.
 |--------------|----------------------------------------------------------------------|
 | `engine/`    | `bindholed`, the Go daemon with the REST API and the embedded web UI |
 | `web/`       | the web UI: Vue 3, TypeScript, Vite, Pinia and Tailwind CSS 4        |
-| `installer/` | the bash installer, `bindhole` CLI, systemd unit and manpages        |
+| `installer/` | the bash installer, `bindhole` CLI, systemd units and manpage        |
 | `release/`   | the script that packs the files of a release                         |
 | `test/`      | BATS tests for the installer, and end-to-end tests in podman         |
 | `docs/`      | [REST API, features, settings and development](#documentation)       |
@@ -45,6 +45,7 @@ With bindhole you can:
   look up other names](docs/features.md#recursion).
 - Use [TLS](docs/features.md#tls), with a self-signed certificate at first, which an ACME
   client can replace.
+- Give people a second password that lets them see everything and change nothing.
 - See the status of BIND, reload it or reconfigure it through `rndc`, and restart it through
   `systemctl`.
 - Count the queries that `named` answers, by zone, record type and response code, and per
@@ -53,8 +54,8 @@ With bindhole you can:
   just one.
 
 The web UI uses session cookies with CSRF protection. The command line (`bindhole status`,
-`bindhole zones list` and so on) talks to the REST API with a bearer token. `status` and
-`zones list` also work through a local socket, without `sudo`.
+`bindhole zones list` and so on) talks to `bindholed` through local sockets. `status` and
+`zones list` also work without `sudo`.
 
 The installer adds BIND if it is missing, sets everything up, and upgrades bindhole later.
 It supports Debian 13+, Ubuntu 26.04+, Fedora, and openSUSE Leap 16.0+ and Tumbleweed.
@@ -74,7 +75,8 @@ Install bindhole with one command on the server. It needs no copy of the source:
 curl -fsSL https://github.com/simroe-dev/bindhole/releases/latest/download/online-install.sh | bash
 ```
 
-Options go after `bash -s --`: `--tls`, `--system-ports`, `--yes` and `--version v1.2.1`.
+Options go after `bash -s --`: `--tls`, `--no-tls`, `--system-ports`, `--yes` and
+`--version v1.2.1`.
 To read the script before you run it:
 
 ```bash
@@ -98,17 +100,20 @@ The installer asks before it changes anything, also when piped, and then it
 - adds one line to BIND's configuration that includes the file with your zones,
 - [closes](docs/features.md#closed-by-default) zone transfers, and BIND telling its version
   and host name, where `named.conf` does not set them,
-- starts the `bindholed` service, which serves the web UI as the new user `bindhole-web`, and
-  `bindholed-worker`, which checks the logins and changes BIND as root, now and after every
-  reboot,
+- starts three [services](docs/configuration.md#services), now and after every reboot:
+  `bindholed` serves the web UI as the new user `bindhole-web`, `bindholed-worker` checks the
+  logins and changes BIND, and `bindholed-helper` does the few things that need all rights of
+  root,
 - asks for a password for the web UI.
 
-The web UI is then at `http://<address of the server>:8080`. Any machine that can reach the
-server can open it, so read the [security notes](#security-notes).
+The web UI is then at `https://<address of the server>:8443`. Any machine that can reach the
+server can open it, so read the [security notes](#security-notes). Browsers warn about the
+self-signed certificate, until you [replace it](docs/features.md#tls).
 
-With `--tls`, the web UI uses [TLS](docs/features.md#tls) on port 8443, and port 8080
-redirects there. With `--system-ports`, port 80 takes the place of 8080, and with TLS, port
-443 that of 8443. Both options also work for an update.
+Port 8080 redirects to 8443. With `--no-tls`, a new installation uses plain HTTP on port
+8080 instead. An update leaves this as it is, unless you give it `--tls`. With
+`--system-ports`, port 80 takes the place of 8080, and with TLS, port 443 that of 8443. That
+also works for an update.
 
 The installer does not touch your firewall. If firewalld is running, as on many Fedora and
 openSUSE servers, it prints the commands that open the ports for DNS and the web UI. On
@@ -150,7 +155,15 @@ A server with bindhole 1.1.0 or older has no `update` command yet: run the one-l
 of [Installation](#installation) once. An update from 1.0.0 also closes zone transfers, so
 [allow your secondary name servers](docs/features.md#closed-by-default) afterwards. An
 update from 1.2.3 or older limits [recursion](docs/features.md#recursion) to the networks of
-the server, if it was open to everyone. An installation on port 8087 keeps it until you
+the server, if it was open to everyone, and changes this:
+
+- Zone files of new zones can only be read by root and BIND, not by every user.
+- The API takes the token only from programs on the server that do not go through a reverse
+  proxy. For others, set `auth.remote_token`.
+- With TLS, port 8080 refuses requests to the API instead of redirecting them.
+- `bindholed` does not start if others than root can change `bindhole.conf`.
+
+An installation on port 8087 keeps it until you
 change `listen`.
 
 An update trusts GitHub. The checksum finds damaged downloads, not a changed release, and
@@ -167,6 +180,7 @@ update.
 | `bindhole restart`    | restarts BIND after checking the configuration and all zones         |
 | `bindhole zones list` | lists the zones that bindhole manages                                |
 | `bindhole password`   | sets the password for the web UI                                     |
+| `bindhole password viewer` | sets a second one, for logins that can change nothing           |
 | `bindhole version`    | shows the versions of bindhole and BIND                              |
 | `bindhole update`     | updates bindhole to its newest release                               |
 
@@ -182,24 +196,27 @@ next login:
 sudo usermod -aG bindhole "$USER"
 ```
 
-`journalctl --identifier bindholed` shows the messages of both services.
+`journalctl --identifier bindholed` shows the messages of all three services.
 
 ## Web UI
 
-`bindholed` serves the UI on port 8080, or with TLS on port 8443. Nobody can log in until a
+`bindholed` serves the UI on port 8443, or without TLS on port 8080. Nobody can log in until a
 password is set. If you skipped that in the installer, or forgot the password, set one with
 `bindhole password`.
 
 The UI saves every change right away, but `named` only serves it after you click **Apply
-changes**. That button appears after a change that you made in the same browser. For other
-changes, such as those made by a script, use **Reload** on the dashboard.
+changes**. Everyone who logs in sees that button until then, also for changes that someone
+else or a script has made through bindhole. For files that you change by hand, use **Reload**
+on the dashboard.
 
 To delete several records at once or give them another TTL, select them with the boxes on
 the left and use the buttons that appear at the bottom. Either all of them change or none
 do.
 
 **History** on a zone's page lists its changes, newest first. You can undo any of them,
-which also undoes everything that came after it. Deleted zones are on the Zones page.
+which also undoes everything that came after it. Deleted zones are on the Zones page. There you
+also get the history of a zone whose file bindhole cannot read, for example after a mistake
+by hand.
 
 In a reverse zone you can enter addresses: bindhole turns the network `192.0.2.0/24`
 into the zone `2.0.192.in-addr.arpa`, and `192.0.2.25` into the name `25` in it.
@@ -234,16 +251,18 @@ the last 24 hours. The list of zones and each zone's page then show their counts
 ## Security notes
 
 `bindholed` serves the web UI as the user `bindhole-web`, without rights of root.
-`bindholed-worker` runs as root and listens only on sockets of the server. It checks every
-login, session and token, and changes BIND. So someone who takes over `bindholed` gets
+`bindholed-worker` listens only on sockets of the server. It checks every login, session and
+token, and changes BIND. It can only write where BIND's files and the backups are, runs the
+programs of BIND as BIND's user, and cannot reach systemd. For the rest there is
+`bindholed-helper`, which takes [a few orders](docs/configuration.md#services) and no others.
+So someone who takes over `bindholed` gets
 nothing from the worker without a login. But whoever logs in after that does so through
 `bindholed`, which could then keep and use the password, and it also has the key of the TLS
 certificate.
 
-`bindholed` listens on `0.0.0.0:8080` by default. Firewall the port, or set
-`listen = "127.0.0.1:8080"` in `/etc/bindhole/bindhole.conf` and restart `bindholed`. The
-hash of the web password and the CLI's bearer token are in `/etc/bindhole/`
-(mode 0600, owned by root). Anyone who has the token can do everything that the web UI can,
+`bindholed` listens on `0.0.0.0`, on the ports 8080 and 8443, by default. Firewall them, or
+set `listen = "127.0.0.1:8080"` in `/etc/bindhole/bindhole.conf` and restart `bindholed`. The
+hash of the web password and the API token are in `/etc/bindhole/` (mode 0600, owned by root). Anyone who has the token can do everything that the web UI can,
 so `bindholed` takes it only from the server itself, unless `auth.remote_token` is on.
 Members of the group `bindhole` see the state of BIND and the list of zones without a
 password. After five wrong passwords, a client gets only one attempt every ten seconds.
@@ -262,12 +281,12 @@ the counts on `127.0.0.1`, and those include the names of your zones. The
 [query log](docs/features.md#query-log) puts the addresses of clients, and what they asked
 for, into the server's journal.
 
-Without [TLS](docs/features.md#tls), `bindholed` speaks plain HTTP. Outside a trusted
-network, turn TLS on. Or keep port 8080 closed to everyone else, and use an SSH tunnel or a
+Without [TLS](docs/features.md#tls), which an update from 1.2.3 or older leaves off,
+`bindholed` speaks plain HTTP. Outside a trusted network, turn TLS on. Or keep port 8080 closed to everyone else, and use an SSH tunnel or a
 reverse proxy with TLS. For a tunnel, run `ssh -L 8080:localhost:8080 ns1.example.com` and
 open http://localhost:8080. A proxy has to serve bindhole at the root of its host name, not
-under a path like `/bindhole/`. Behind a proxy, all clients share one login limit, and a
-proxy on the server itself makes the token work from wherever the proxy does.
+under a path like `/bindhole/`. Behind a proxy, all clients share one login limit, unless
+you name the proxy in [`trusted_proxies`](docs/configuration.md#reverse-proxies).
 
 A self-signed certificate keeps others from reading along. But until browsers trust the
 certificate, they cannot tell your server from someone who poses as it.

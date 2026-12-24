@@ -38,7 +38,8 @@ for _ in {1..120}; do # until systemd has started everything
     esac
     sleep 0.5
 done
-on_server bash /src/installer/install.sh --yes
+# Without TLS, as the client below knows only the address, and no certificate for it.
+on_server bash /src/installer/install.sh --yes --no-tls
 "${container[@]}" exec -i "${server}" bindhole password <<<"${password}"
 
 echo "==> using it from another machine"
@@ -46,8 +47,18 @@ address="$("${container[@]}" inspect -f '{{range .NetworkSettings.Networks}}{{.I
 if ! "${container[@]}" run --rm --name "${client}" --network "${network}" -v "${src}/test/e2e":/e2e:ro,z \
     -e SERVER="${address}" -e PASSWORD="${password}" "${client}" bats /e2e/client.bats; then
     echo "==> the messages of bindholed, and the warnings of BIND"
-    on_server journalctl --no-pager --unit bindholed --unit bindholed-worker
+    on_server journalctl --no-pager --unit bindholed --unit bindholed-worker --unit bindholed-helper
     on_server journalctl --no-pager --unit named --priority warning
+    exit 1
+fi
+
+echo "==> using the web UI, without a browser"
+# With the packages of make test-web, and so with its volume.
+if ! "${container[@]}" run --rm --name "${client}" --network "${network}" \
+    -v "${src}":/src:z -v "${NODEMOD_VOL}":/src/web/node_modules -w /src/web \
+    -e BINDHOLE_SERVER="http://${address}:8080" -e BINDHOLE_PASSWORD="${password}" \
+    "${NODE_IMAGE}" sh -c "${NPM_CI} && npm run test:real"; then
+    on_server journalctl --no-pager --unit bindholed --unit bindholed-worker --unit bindholed-helper
     exit 1
 fi
 

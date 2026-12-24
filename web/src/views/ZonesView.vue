@@ -21,7 +21,9 @@ const {
 } = useLoad(api.listDeletedZones);
 
 // Only for a column, so a failure here needs no message.
-const { data: statistics, load: loadStatistics } = useLoad(api.getStatistics);
+const { data: statistics, load: loadStatistics } = useLoad(() =>
+  api.getStatistics(),
+);
 const counts = computed(() => statistics.value?.zones);
 
 async function load(): Promise<void> {
@@ -119,6 +121,11 @@ async function create(input: NewZone): Promise<void> {
               class="wrap-anywhere text-warn"
             >
               {{ zone.error }}
+              <RouterLink
+                :to="{ name: 'history', params: { zone: zone.name } }"
+              >
+                Restore an earlier version
+              </RouterLink>
             </td>
           </tr>
           <tr v-if="found?.length === 0">

@@ -16,8 +16,12 @@ const (
 	maxStats     = 32 << 20 // bytes of one answer, far more than thousands of zones need
 )
 
-// statsClient never uses a proxy, and leaves no idle connections behind.
-var statsClient = &http.Client{Transport: &http.Transport{DisableKeepAlives: true}}
+// statsClient never uses a proxy, and leaves no idle connections behind. named does not
+// redirect, and another program on its port must not choose where the request goes.
+var statsClient = &http.Client{
+	Transport:     &http.Transport{DisableKeepAlives: true},
+	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+}
 
 // Statistics are the query counts of named since it started.
 type Statistics struct {

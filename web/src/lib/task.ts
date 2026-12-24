@@ -35,15 +35,17 @@ export function useTask<Args extends unknown[]>(
  * Loads data on display, which stay during a reload. Only the load started last
  * counts, as the others may be from before a change.
  */
-export function useLoad<T>(request: () => Promise<T>) {
+export function useLoad<T, Args extends unknown[]>(
+  request: (...args: Args) => Promise<T>,
+) {
   const data = shallowRef<T>();
   const error = ref("");
   let latest = 0;
 
-  async function load(): Promise<void> {
+  async function load(...args: Args): Promise<void> {
     const mine = ++latest;
     try {
-      const answer = await request();
+      const answer = await request(...args);
       if (mine !== latest) return;
       data.value = answer;
       error.value = "";

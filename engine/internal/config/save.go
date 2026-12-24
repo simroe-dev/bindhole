@@ -10,7 +10,7 @@ import (
 	"strings"
 
 	"bindhole/engine/internal/auth"
-	"bindhole/engine/internal/bind"
+	"bindhole/engine/internal/safefile"
 )
 
 // change is an edit of bindhole.conf: what it does to the settings, and the
@@ -44,15 +44,21 @@ func save(path string, c change) error {
 	if got, err := parse([]byte(edited)); err != nil || !reflect.DeepEqual(got, want) {
 		return fmt.Errorf("%s: %s", path, c.refused)
 	}
-	return replaceFile(path, edited)
+	return safefile.Replace(path, edited, safefile.Private) // it holds the password hash
 }
 
-// SavePasswordHash changes only the hash line.
-func SavePasswordHash(path string, hash auth.Hash) error {
+// SavePasswordHash changes only the line with the hash of the role.
+func SavePasswordHash(path string, role auth.Role, hash auth.Hash) error {
+	key := "password_hash"
+	set := func(c *Config) { c.Auth.PasswordHash = hash }
+	if role == auth.Viewer {
+		key = "viewer_password_hash"
+		set = func(c *Config) { c.Auth.ViewerHash = hash }
+	}
 	return save(path, change{
-		settings: func(c *Config) { c.Auth.PasswordHash = hash },
-		text:     func(text string) string { return setPasswordHash(text, hash.String()) },
-		refused:  "cannot change the password hash in this layout: put password_hash on a line of its own under [auth]",
+		settings: set,
+		text:     func(text string) string { return setPasswordHash(text, key, hash.String()) },
+		refused:  "cannot change the password hash in this layout: put " + key + " on a line of its own under [auth]",
 	})
 }
 
@@ -73,13 +79,13 @@ func SaveWeb(path string, web Config) error {
 var (
 	tableLine  = regexp.MustCompile(`^\s*\[`)
 	authLine   = regexp.MustCompile(`^\s*\[\s*auth\s*\]`)
-	hashLine   = regexp.MustCompile(`^(\s*password_hash\s*=\s*)(?:"[^"]*"|'[^']*')`)
 	dottedKey  = regexp.MustCompile(`(?m)^\s*auth\s*\.`)
 	listenLine = regexp.MustCompile(`^\s*listen\s*=`)
 )
 
 // setPasswordHash may return text unchanged: save checks the result.
-func setPasswordHash(text, hash string) string {
+func setPasswordHash(text, key, hash string) string {
+	hashLine := regexp.MustCompile(`^(\s*` + key + `\s*=\s*)(?:"[^"]*"|'[^']*')`)
 	value := `"` + hash + `"`
 	lines := strings.SplitAfter(text, "\n")
 	header := -1
@@ -96,7 +102,7 @@ func setPasswordHash(text, hash string) string {
 			return strings.Join(lines, "")
 		}
 	}
-	entry := "password_hash = " + value + "\n"
+	entry := key + " = " + value + "\n"
 	if header < 0 {
 		// TOML forbids [auth] next to keys like auth.token_file, though the
 		// parser allows it today.
@@ -137,32 +143,4 @@ func setKey(text, key, value string) string {
 		before += "\n"
 	}
 	return before + key + " = " + value + "\n" + strings.Join(lines[at:], "")
-}
-
-// replaceFile swaps the content in one step, so a crash cannot leave half a
-// file. The mode is 0600, as the file holds the password hash.
-func replaceFile(path, content string) (err error) {
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".bindhole-*")
-	if err != nil {
-		return err
-	}
-	defer func() {
-		if err != nil {
-			tmp.Close()
-			os.Remove(tmp.Name())
-		}
-	}()
-	if _, err = tmp.WriteString(content); err != nil {
-		return err
-	}
-	if err = tmp.Sync(); err != nil {
-		return err
-	}
-	if err = tmp.Close(); err != nil {
-		return err
-	}
-	if err = os.Rename(tmp.Name(), path); err != nil {
-		return err
-	}
-	return bind.SyncDir(filepath.Dir(path))
 }

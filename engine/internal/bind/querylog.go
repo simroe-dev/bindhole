@@ -15,8 +15,9 @@ const journalTimeout = 15 * time.Second
 
 // Journal reads the query log of named, which journald keeps.
 type Journal struct {
-	Path string // journalctl
-	Unit string // the systemd unit of named
+	Path    string   // journalctl
+	Unit    string   // the systemd unit of named
+	Account *Account // may read the journal
 }
 
 // Query is a line of the query log.
@@ -43,7 +44,7 @@ func (j Journal) Queries(ctx context.Context, zone string, limit int) ([]Query, 
 	}
 	// Some resolvers mix the case of names. Without the flag, journalctl only ignores
 	// case if the pattern has no capital letter, and \S has one.
-	out, err := run(ctx, journalTimeout, "journalctl", j.Path,
+	out, err := run(ctx, journalTimeout, program{"journalctl", j.Path, j.Account},
 		"--unit", j.Unit, "--quiet", "--no-pager", "--case-sensitive=false",
 		"--output", "json", "--output-fields", "MESSAGE",
 		"--since", "-24h", "--reverse", "--lines", strconv.Itoa(limit), "--grep", pattern)

@@ -399,9 +399,10 @@ func TestLockTimeout(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
 	defer cancel()
-	nothing := func(*Zone) error { return nil }
-	_, err = s.Update(ctx, "example.test", nothing)
-	wantError(t, "update", err, Busy, "Another change is still running.")
+	// Changes of a zone do not wait for others that only concern named.conf, or another zone.
+	if _, err := s.add(t, "example.test", "www A 192.0.2.1"); err != nil {
+		t.Errorf("update: %v", err)
+	}
 	_, err = s.Create(ctx, "other.test", testSOA, 3600, testRecords)
 	wantError(t, "create", err, Busy, "Another change is still running.")
 	_, err = s.Delete(ctx, "example.test")
@@ -409,8 +410,19 @@ func TestLockTimeout(t *testing.T) {
 	_, err = s.Conf.SetOptions(ctx, nil)
 	wantError(t, "set options", err, Busy, "Another change is still running.")
 	unlock()
-	if _, err := s.Update(t.Context(), "example.test", nothing); err != nil {
-		t.Errorf("after the unlock: %v", err)
+
+	unlock, err = s.StateDir.lockZone(t.Context(), "example.test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unlock()
+	ctx, cancel = context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
+	_, err = s.Update(ctx, "Example.test.", func(*Zone) error { return nil })
+	wantError(t, "update", err, Busy, "Another change is still running.")
+	_, err = s.Create(t.Context(), "other.test", testSOA, 3600, testRecords)
+	if err != nil {
+		t.Errorf("create another zone: %v", err)
 	}
 }
 
@@ -520,10 +532,10 @@ func TestRevert(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer change.discard()
-	if err := change.commit(); err != nil {
+	if err := change.commit(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if err := change.revert(); err != nil {
+	if err := change.revert(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	if got := read(t, s.Conf.ZoneConf); got != statement {

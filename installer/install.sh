@@ -12,6 +12,7 @@ readonly binary="${here%/*}/bin/bindholed"
 readonly config="/etc/bindhole/bindhole.conf"
 unattended=""  # set by --yes
 web_options=() # what --tls and --system-ports ask of bindholed
+no_tls=""      # set by --no-tls
 bind_failed="" # set if the new BIND does not start
 
 # shellcheck source=installer/advanced/Scripts/COL_TABLE
@@ -25,12 +26,15 @@ source "${here}/advanced/Scripts/password.sh"
 
 usage() {
     cat <<'TEXT'
-Usage: bash install.sh [--yes] [--tls] [--system-ports]
+Usage: bash install.sh [--yes] [--tls | --no-tls] [--system-ports]
 
 Installs bindhole on this server, or upgrades it. Run it as root.
 
   --yes           do not ask any questions, not even for a password
-  --tls           use TLS: the web UI is at port 8443, and port 8080 redirects there
+  --tls           use TLS: the web UI is at port 8443, and port 8080 redirects there. A new
+                  installation does so anyway, an upgrade only with this option
+  --no-tls        do not use TLS for a new installation: others on the network can then
+                  read the password
   --system-ports  use port 80 in place of 8080, and with TLS 443 in place of 8443
 TEXT
 }
@@ -152,12 +156,36 @@ install_files() {
         /usr/lib/bindhole/online-install.sh
     install -m 644 "${here}/manpages/bindhole.8" /usr/local/share/man/man8/bindhole.8
     install -m 644 "${here}/advanced/bash-completion/bindhole.bash" /usr/local/share/bash-completion/completions/bindhole
-    install -m 644 "${here}/advanced/Templates/bindholed.service" \
-        "${here}/advanced/Templates/bindholed-worker.service" \
-        /etc/systemd/system/
     create_users
-    systemctl daemon-reload
     ok "Installed bindhole ${version}"
+}
+
+# write_paths: the directories of the config file that the worker has to write in. Those files
+# that are right in /etc, the helper writes.
+write_paths() {
+    local key dir
+    for key in state_dir bind.zone_dir; do
+        dir="$(setting "${key}")" || return
+        printf 'ReadWritePaths="-%s"\n' "${dir//%/%%}"
+    done
+    for key in bind.named_conf bind.zone_conf; do
+        dir="$(setting "${key}")" || return
+        dir="${dir%/*}"
+        [[ "${dir}" == /etc ]] || printf 'ReadWritePaths="-%s"\n' "${dir//%/%%}"
+    done
+}
+
+install_units() {
+    local paths text
+    # systemd leaves out what does not exist at the start.
+    mkdir -p "$(setting state_dir)"
+    paths="$(write_paths)" || die "Correct ${config}, and then start this again."
+    text="$(<"${here}/advanced/Templates/bindholed-worker.service")"
+    printf '%s\n' "${text/@WRITE_PATHS@/"${paths}"}" >/etc/systemd/system/bindholed-worker.service
+    install -m 644 "${here}/advanced/Templates/bindholed.service" \
+        "${here}/advanced/Templates/bindholed-helper.service" /etc/systemd/system/
+    chmod 644 /etc/systemd/system/bindholed-worker.service
+    systemctl daemon-reload
 }
 
 install_config() {
@@ -174,6 +202,9 @@ install_config() {
     mkdir -p /etc/bindhole
     install -m 600 /dev/null "${config}" # it will have the hash of the password
     printf '%s\n' "${text}" >"${config}"
+    if [[ -z "${no_tls}" && " ${web_options[*]} " != *" --enable-tls "* ]]; then
+        web_options+=(--enable-tls)
+    fi
     ok "Created ${config}"
 }
 
@@ -304,9 +335,14 @@ describe() {
         echo "  This installs bindhole ${version} on ${system}:"
         echo
         echo "    - the service bindholed, which has the web UI, as the user ${WEB_USER}"
-        echo "    - the service bindholed-worker, which checks logins and changes BIND, as root"
+        echo "    - the service bindholed-worker, which checks logins and changes BIND"
+        echo "    - the service bindholed-helper, which does for it what only root can do"
         echo "    - the command bindhole"
         echo "    - a line in ${include_in} that includes your zones"
+        if [[ -z "${no_tls}" ]]; then
+            echo
+            echo "  The web UI uses TLS, with a self-signed certificate until you replace it."
+        fi
     fi
     describe_web_options
     echo
@@ -329,6 +365,7 @@ parse_arguments() {
         case "${argument}" in
             --yes) unattended=yes ;;
             --tls) web_options+=(--enable-tls) ;;
+            --no-tls) no_tls=yes ;;
             --system-ports) web_options+=(--system-ports) ;;
             -h | --help)
                 usage
@@ -344,6 +381,8 @@ parse_arguments() {
 
 main() {
     parse_arguments "$@"
+    [[ -z "${no_tls}" || " ${web_options[*]} " != *" --enable-tls "* ]] ||
+        die "Use either --tls or --no-tls."
     [[ "${EUID}" -eq 0 ]] || die "Run this as root, for example with sudo."
     [[ -d /run/systemd/system ]] || die "bindhole needs a system that runs with systemd."
     [[ -f "${binary}" ]] || die "There is no ${binary}. Build it first, with: make build"
@@ -361,6 +400,7 @@ main() {
     install_config
     set_web_options
     create_zone_dir
+    install_units
     include_zones
     start_services
     ask_password

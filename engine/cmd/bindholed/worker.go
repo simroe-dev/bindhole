@@ -3,34 +3,39 @@ package main
 import (
 	"context"
 	"crypto/tls"
-	"fmt"
+	"errors"
 	"log/slog"
 	"net/http"
 	"os"
+	"path/filepath"
+
+	"golang.org/x/sys/unix"
 
 	"bindhole/engine/internal/api"
 	"bindhole/engine/internal/auth"
 	"bindhole/engine/internal/bind"
 	"bindhole/engine/internal/config"
+	"bindhole/engine/internal/helper"
+	"bindhole/engine/internal/socket"
 	"bindhole/engine/internal/tlscert"
 	"bindhole/engine/internal/worker"
 )
 
-// sockets are where the worker answers, and whom.
-type sockets struct {
-	front, frontUser    string // the process of the web UI
-	reader, readerGroup string // the users who may run bindhole status without sudo
-}
-
-// runWorker checks the logins, and changes BIND as the requests ask it to that the process of
-// the web UI passes on.
+// runWorker checks the logins, and changes BIND as the requests ask it to that the web process
+// passes on.
 func runWorker(ctx context.Context, configPath string, at sockets) error {
-	cfg, err := loadConfig(configPath)
+	cfg, err := config.Load(configPath)
 	if err != nil {
 		return err
 	}
-	traffic := &bind.Traffic{}
-	options, err := apiOptions(cfg, configPath, traffic)
+	used, err := findPrograms(cfg)
+	if err != nil {
+		return err
+	}
+	toHelper := helper.NewClient(at.helper)
+	conf := used.namedConf(cfg)
+	conf.Etc = toHelper
+	options, err := apiOptions(cfg, used, conf, toHelper)
 	if err != nil {
 		return err
 	}
@@ -38,16 +43,27 @@ func runWorker(ctx context.Context, configPath string, at sockets) error {
 	if err != nil {
 		return err
 	}
-	listener, err := listenFront(at.front, at.frontUser)
+	listener, err := socket.ListenFor(at.worker, at.webUser)
 	if err != nil {
 		return err
 	}
 	servers := []webServer{newServer(answers.Handler(), listener)}
 	servers = append(servers, openSocket(at.reader, at.readerGroup, api.NewReader(options))...)
-	applyDefaults(ctx, cfg) // before the API can change named.conf
-	defer startSampler(ctx, traffic, namedConf(cfg))()
+	warnReadOnly(cfg.StateDir, cfg.Bind.ZoneDir)
+	applyDefaults(ctx, conf, used.rndc) // before the API can change named.conf
+	defer startSampler(ctx, options.Traffic, conf)()
 	slog.Info("bindholed worker started", "version", version)
 	return serve(ctx, servers)
+}
+
+// warnReadOnly finds directories of bindhole.conf that the sandbox of the unit does not know.
+func warnReadOnly(dirs ...string) {
+	for _, dir := range dirs {
+		if errors.Is(unix.Access(dir, unix.W_OK), unix.EROFS) {
+			slog.Warn("bindholed-worker.service may not write here: run the installer again",
+				"directory", dir)
+		}
+	}
 }
 
 // loadConfig also warns about what the admin should change.
@@ -67,60 +83,56 @@ func loadConfig(path string) (config.Config, error) {
 	return cfg, nil
 }
 
-func apiOptions(cfg config.Config, configPath string, traffic *bind.Traffic) (api.Options, error) {
+func apiOptions(
+	cfg config.Config, used programs, conf *bind.NamedConf, toHelper *helper.Client,
+) (api.Options, error) {
 	token, err := auth.LoadToken(cfg.Auth.TokenFile)
 	if err != nil {
 		return api.Options{}, err
 	}
-	conf := namedConf(cfg)
+	journalReader, err := used.account.JournalReader()
+	if err != nil {
+		return api.Options{}, err
+	}
+	proxies, err := cfg.Proxies()
+	if err != nil {
+		return api.Options{}, err
+	}
 	return api.Options{
 		Version: version,
-		Named: named{
-			bind.Rndc{Path: cfg.Bind.Rndc, Key: cfg.Bind.RndcKey},
-			bind.Service{Systemctl: "/usr/bin/systemctl", Unit: cfg.Bind.Service},
+		Named:   named{used.rndc, toHelper},
+		Conf:    conf,
+		Zones:   used.zones(cfg, conf),
+		Journal: bind.Journal{
+			Path:    "/usr/bin/journalctl",
+			Unit:    cfg.Bind.Service,
+			Account: journalReader,
 		},
-		Conf:           conf,
-		Zones:          newZones(cfg, conf),
-		Journal:        bind.Journal{Path: "/usr/bin/journalctl", Unit: cfg.Bind.Service},
-		Traffic:        traffic,
+		Traffic:        &bind.Traffic{},
+		Pending:        bind.NewPending(filepath.Join(cfg.StateDir, "pending.json")),
 		StatisticsPort: cfg.Bind.StatisticsPort,
-		Dig:            bind.Dig{Path: cfg.Bind.Dig},
+		Dig:            bind.Dig{Path: cfg.Bind.Dig, Account: used.account},
 		Token:          token,
 		RemoteToken:    cfg.Auth.RemoteToken,
 		Password:       cfg.Auth.PasswordHash,
-		SavePassword:   func(hash auth.Hash) error { return config.SavePasswordHash(configPath, hash) },
+		ViewerPassword: cfg.Auth.ViewerHash,
+		SavePassword:   toHelper.SavePassword,
 		SessionTimeout: cfg.Auth.SessionTimeout,
 		Hosts:          serverNames(cfg),
+		Proxies:        proxies,
 	}, nil
 }
 
-// newWorker returns what the web UI's process gets from the worker.
+// newWorker returns what the web process gets from the worker.
 func newWorker(cfg config.Config, configPath string, handler http.Handler) (*worker.Server, error) {
-	s := &worker.Server{Settings: worker.Settings{Listen: cfg.Listen}, API: api.Forwarded(handler)}
+	s := &worker.Server{API: api.Forwarded(handler)}
 	if !cfg.TLS {
 		return s, nil
 	}
-	cert, err := certificate(cfg, certFiles(configPath))
+	loader, err := tlscert.Load(certFiles(configPath)) // which notices a renewal
 	if err != nil {
-		return nil, fmt.Errorf("TLS certificate: %w", err)
+		return nil, err
 	}
-	s.Settings.TLSListen, s.Certificate = cfg.TLSAddress(), cert
+	s.Certificate = func() (*tls.Certificate, error) { return loader.Certificate(nil) }
 	return s, nil
-}
-
-// certificate makes a self-signed certificate if there is none, and reads it again once it
-// has been renewed.
-func certificate(cfg config.Config, files tlscert.Files) (func() (*tls.Certificate, error), error) {
-	created, err := files.Create(certNames(cfg))
-	if err != nil {
-		return nil, err
-	}
-	if created {
-		slog.Info("created a self-signed TLS certificate", "file", files.Cert)
-	}
-	loader, err := tlscert.Load(files)
-	if err != nil {
-		return nil, err
-	}
-	return func() (*tls.Certificate, error) { return loader.Certificate(nil) }, nil
 }

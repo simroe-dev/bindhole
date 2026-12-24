@@ -1,4 +1,4 @@
-import { getSession, request, type Session } from "./client";
+import { getSession, request, type Cause, type Session } from "./client";
 import type {
   Answer,
   BindCommand,
@@ -38,14 +38,14 @@ export const api = {
       password,
     }),
 
-  getInfo: () => request<Info>("GET", "/info"),
+  getInfo: (cause?: Cause) => request<Info>("GET", "/info", undefined, cause),
   control: (command: BindCommand) => request<void>("POST", `/bind/${command}`),
   getConfig: () => request<NamedConfig>("GET", "/config/named"),
   setOptions: (options: Partial<NamedOptions>) =>
     request<NamedConfig>("PUT", "/config/named", { options }),
 
-  getStatistics: (zone = "") =>
-    request<Statistics>("GET", `/statistics${ofZone(zone)}`),
+  getStatistics: (zone = "", cause?: Cause) =>
+    request<Statistics>("GET", `/statistics${ofZone(zone)}`, undefined, cause),
   setStatistics: (enabled: boolean) =>
     request<void>("PUT", "/statistics", { enabled }),
   getQueryLog: (zone = "") =>

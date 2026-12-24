@@ -120,6 +120,12 @@ detect() {
     [[ ! -e /usr/local/bin/bindholed && ! -e /etc/bindhole ]]
 }
 
+@test "It refuses two options that contradict each other" {
+    check 1 install --yes --tls --no-tls
+    has "Use either --tls or --no-tls."
+    [[ ! -e /usr/local/bin/bindholed ]]
+}
+
 @test "It does nothing after a no" {
     check 1 on_terminal "bash ${release}/installer/install.sh" "Go on?" "n"
     has "This installs bindhole" "these packages of the system: bind" "Nothing has changed."
@@ -140,7 +146,7 @@ detect() {
         check 0 systemctl is-active "${service}"
         check 0 systemctl is-enabled "${service}"
     done
-    check 0 systemctl is-active bindholed-worker
+    check 0 systemctl is-active bindholed-worker bindholed-helper
     [[ "$(getent passwd bindhole-web)" == *:/usr/sbin/nologin ]]
     for key in named_conf zone_conf zone_dir; do
         settings+=" $(bindholed --get "bind.${key}")"
@@ -151,7 +157,9 @@ detect() {
     local dir
     dir="$(bindholed --get bind.zone_dir)"
     [[ "$(stat -c '%U %a' "${dir}")" =~ ^root\ 2?755$ ]]
-    [[ "$(bindholed --get listen)" == "0.0.0.0:8080" && ! -e /etc/bindhole/tls ]]
+    # A new installation never sends the password in the clear.
+    [[ "$(bindholed --get listen)" == "0.0.0.0:8080" && "$(bindholed --get tls)" == true ]]
+    [[ "$(stat -c '%a %U' /etc/bindhole/tls/privkey.pem)" == "600 root" ]]
     [[ "$(login "correct horse")" == 200 ]]
     check 0 command -v dig # asks BIND for the record test
     check 0 bindhole version
@@ -231,15 +239,15 @@ detect() {
 
     check 0 on_terminal "bash ${release}/installer/install.sh" "Go on?" "yes"
     has "This replaces bindhole" "Kept /etc/bindhole/bindhole.conf" "already includes" \
-        "The web UI is at http://127.0.0.1:8088" "1 zone with 2 records"
+        "The web UI is at https://127.0.0.1:8443" "1 zone with 2 records"
     has_no "password with at least" "Nobody can log in" "packages"
 
     [[ "$(everything)" == "${before}" ]]
     cmp "${release}/bin/bindholed" /usr/local/bin/bindholed
-    # Both processes started again. Root in a container cannot read the program of the web
-    # UI's process, as that runs as another user.
+    # All of them started again. Root in a container can only read the program of the helper,
+    # as the others run as another user or have run something as one.
     [[ "$(systemctl show --property MainPID --value bindholed)" != "${old}" ]]
-    pid="$(systemctl show --property MainPID --value bindholed-worker)"
+    pid="$(systemctl show --property MainPID --value bindholed-helper)"
     cmp "${release}/bin/bindholed" "/proc/${pid}/exe"
 }
 
@@ -280,7 +288,9 @@ detect() {
 @test "--tls and --system-ports change an installation, unless a port is taken" {
     local config=/etc/bindhole/bindhole.conf tls=/etc/bindhole/tls address before
     forget_starts
-    sed -i 's/^listen = .*/listen = "0.0.0.0:8080"/; s/^tls_port = .*/tls_port = 53/' "${config}"
+    sed -i 's/^listen = .*/listen = "0.0.0.0:8080"/; s/^tls = .*/tls = false/' "${config}"
+    sed -i 's/^tls_port = .*/tls_port = 53/' "${config}"
+    rm -r "${tls}"
     check 1 install --yes --tls # BIND has port 53
     has "${config} is unchanged" "address already in use"
     grep -qx 'tls = false' "${config}"
@@ -306,8 +316,10 @@ detect() {
     read -r _ _ _ address _ < <(ip -4 -oneline address show scope global)
     address="${address%/*}"
     check 0 curl --silent --output /dev/null --write-out '%{http_code} %{redirect_url}' \
-        "http://${address}/api/info?a=1"
-    [[ "${output}" == "307 https://${address}/api/info?a=1" ]]
+        "http://${address}/zones?a=1"
+    [[ "${output}" == "307 https://${address}/zones?a=1" ]]
+    check 0 curl --silent "http://${address}/api/info"
+    has "needs_tls"
     # A copy, as AppArmor may let curl read certificates only in some places, like /tmp.
     cp "${tls}/fullchain.pem" /tmp/trusted.pem
     check 0 curl --silent --show-error --cacert /tmp/trusted.pem --dump-header - \
@@ -322,9 +334,13 @@ detect() {
         -subj /CN=acme.example -addext "subjectAltName=DNS:acme.example" \
         -keyout "${tls}/privkey.pem" -out "${tls}/fullchain.pem" 2>/dev/null
     cp "${tls}/fullchain.pem" /tmp/trusted.pem
+    for _ in {1..30}; do # the web process looks every 10 seconds
+        curl --silent --cacert /tmp/trusted.pem --resolve acme.example:443:127.0.0.1 \
+            https://acme.example/api/auth/session && break
+        sleep 1
+    done
     check 0 curl --silent --show-error --cacert /tmp/trusted.pem \
         --resolve acme.example:443:127.0.0.1 https://acme.example/api/auth/session
-    check 0 bindhole status # the command checks the key on disk
 
     before="$(cat "${tls}"/*)"
     forget_starts

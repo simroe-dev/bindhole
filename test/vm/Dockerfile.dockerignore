@@ -1,0 +1,5 @@
+# In place of the .dockerignore for the build, which leaves out just these.
+*
+!installer
+!bin/test
+!test

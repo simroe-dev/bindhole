@@ -2,9 +2,7 @@ package tlscert
 
 import (
 	"bytes"
-	"crypto/sha256"
 	"crypto/tls"
-	"encoding/base64"
 	"errors"
 	"io/fs"
 	"os"
@@ -215,18 +213,5 @@ func TestLoaderTriesAgain(t *testing.T) {
 	serves(t, loader, next)
 	if !loader.failed.IsZero() {
 		t.Error("the failure is not forgotten")
-	}
-}
-
-func TestPin(t *testing.T) {
-	files := tempFiles(t)
-	create(t, files)
-	pin, err := files.Pin()
-	if err != nil {
-		t.Fatal(err)
-	}
-	sum := sha256.Sum256(loadPair(t, files).Leaf.RawSubjectPublicKeyInfo)
-	if want := "sha256//" + base64.StdEncoding.EncodeToString(sum[:]); pin != want {
-		t.Errorf("Pin is %q, want %q", pin, want)
 	}
 }

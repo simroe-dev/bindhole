@@ -1,6 +1,7 @@
 package bind
 
 import (
+	"context"
 	"errors"
 	"io/fs"
 	"maps"
@@ -57,7 +58,7 @@ func apply(ch *confChange, err error) error {
 		return err
 	}
 	defer ch.discard()
-	return ch.commit()
+	return ch.commit(context.Background())
 }
 
 func TestAddZone(t *testing.T) {
@@ -144,7 +145,7 @@ func TestZoneElsewhere(t *testing.T) {
 	}
 	wantBackups(t, c.StateDir, nil)
 	wantLines(t, "files", files(t, filepath.Dir(c.Path)), []string{"named.conf", "named.conf.bindhole", "other.conf", "state", "zones"})
-	wantLines(t, "state", files(t, c.StateDir.Dir), []string{"lock"})
+	wantLines(t, "state", files(t, c.StateDir.Dir), []string{"lock", "zone-locks"})
 }
 
 // The admin has to add one line to named.conf. Until then, nothing changes.
@@ -449,7 +450,7 @@ func TestCheckIsPrivate(t *testing.T) {
 	if err := os.MkdirAll(c.StateDir.Dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	c.Checkconf.Path = script(t, `stat -c %a "$2" "$(dirname "$2")"; ls "$(dirname "$2")" | wc -l; exit 1`).Path
+	c.Checkconf.Path = script(t, `stat -c %a "$2" "$(dirname "$2")"; ls -A "$(dirname "$2")" | wc -l; exit 1`).Path
 	_, err := c.addZone(t.Context(), "b.test", "/zones/b.test.zone")
 	wantError(t, "modes and number", err, ConfigRejected, ": 600; 700; 1.")
 }

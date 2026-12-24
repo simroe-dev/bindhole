@@ -12,7 +12,7 @@ import (
 	"net/netip"
 )
 
-// The web UI's process tells the worker with these what only it sees of a connection.
+// The web process tells the worker with these what only it sees of a connection.
 const (
 	clientHeader = "Bindhole-Client" // the address of the client
 	serverHeader = "Bindhole-Server" // the address that the client has connected to
@@ -30,6 +30,7 @@ func Forward(transport http.RoundTripper) http.Handler {
 			header.Set(clientHeader, pr.In.RemoteAddr)
 			header.Del(serverHeader) // a client may have sent these two
 			header.Del(tlsHeader)
+			keepProxyHeaders(header, pr.In.Header)
 			if local, ok := pr.In.Context().Value(http.LocalAddrContextKey).(net.Addr); ok {
 				header.Set(serverHeader, local.String())
 			}
@@ -59,8 +60,27 @@ func forwardError(w http.ResponseWriter, r *http.Request, err error) {
 		"bindholed cannot reach its worker. To see why: journalctl --identifier bindholed")
 }
 
+// keepProxyHeaders puts back what ReverseProxy drops, as the worker decides whom to believe.
+func keepProxyHeaders(out, in http.Header) {
+	for _, name := range proxyHeaders {
+		if values := in.Values(name); values != nil {
+			out[name] = values
+		}
+	}
+}
+
+// FromThisHost marks a request that root sends to the worker without the web process.
+func FromThisHost(r *http.Request) { r.Header.Set(clientHeader, "127.0.0.1:0") }
+
+// RefusePlainHTTP answers for the API on the port that only redirects browsers.
+func RefusePlainHTTP(w http.ResponseWriter, _ *http.Request) {
+	setHeaders(w)
+	writeError(w, http.StatusForbidden, "needs_tls",
+		"The API needs TLS here. Send the request to the https:// address.")
+}
+
 // Forwarded lets next see what Forward passes on as if the client had connected to it. Only
-// for a socket that no one but the web UI's process can use, as it believes the headers.
+// for a socket that no one but the web process and root can use, as it believes the headers.
 func Forwarded(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if local, err := netip.ParseAddrPort(r.Header.Get(serverHeader)); err == nil {

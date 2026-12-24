@@ -14,6 +14,8 @@ password_hash = "$argon2id$v=19$m=65536,t=3,p=4$bE8wYmVPWi9CZmxXVDcwUA$FFGE7EZtq
 token_file = "/tmp/bindhole-token"
 
 [bind]
+# There is no user of BIND here either.
+user = "nobody"
 # No BIND here, so named is unreachable. Stand-ins check the files: to see a rejection,
 # put "reject me" into one.
 checkzone = "/src/engine/internal/bind/testdata/fake-checkzone.sh"

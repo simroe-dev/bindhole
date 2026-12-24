@@ -76,9 +76,10 @@ func options(t *testing.T) Options {
 		Conf:           zones.Conf,
 		Zones:          zones,
 		Traffic:        &bind.Traffic{},
+		Pending:        &bind.Pending{},
 		Token:          testToken,
 		Password:       hash,
-		SavePassword:   func(auth.Hash) error { return nil },
+		SavePassword:   func(context.Context, auth.Role, auth.Hash) error { return nil },
 		SessionTimeout: 30 * time.Minute,
 	}
 }
@@ -168,6 +169,7 @@ type sessionBody struct {
 		Valid    bool
 		CSRF     string
 		Validity int
+		Role     auth.Role
 	}
 }
 
@@ -351,7 +353,7 @@ func TestInfo(t *testing.T) {
 	c.mustLogin(testPassword)
 
 	status := `{"reachable":true,"version":"BIND 9.18.49","config_file":"","zones":103,"automatic_zones":98,"last_reload":"done","query_logging":false}`
-	if res := c.expect(200, "", "GET", "/api/info", ""); res.body != `{"version":"v1.2.3","named":`+status+"}\n" {
+	if res := c.expect(200, "", "GET", "/api/info", ""); res.body != `{"version":"v1.2.3","named":`+status+`,"pending":""}`+"\n" {
 		t.Errorf("info is %s", res.body)
 	}
 	if res := c.expect(200, "", "GET", "/api/bind/status", ""); res.body != status+"\n" {
@@ -361,7 +363,7 @@ func TestInfo(t *testing.T) {
 	// The UI has to work when named does not, so this is not an error.
 	named.err = errors.New("rndc: connect failed")
 	status = `{"reachable":false,"error":"rndc: connect failed"}`
-	if res := c.expect(200, "", "GET", "/api/info", ""); res.body != `{"version":"v1.2.3","named":`+status+"}\n" {
+	if res := c.expect(200, "", "GET", "/api/info", ""); res.body != `{"version":"v1.2.3","named":`+status+`,"pending":""}`+"\n" {
 		t.Errorf("info is %s", res.body)
 	}
 	if res := c.expect(200, "", "GET", "/api/bind/status", ""); res.body != status+"\n" {

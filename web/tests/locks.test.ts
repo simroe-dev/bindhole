@@ -65,7 +65,7 @@ test("lock records", async () => {
   expect(() => button("Change www A")).toThrow();
   expect(() => field("Select www A 192.0.2.2")).toThrow();
   // Nothing in the zone changed, so BIND has nothing to reload.
-  expect(text()).not.toContain("BIND does not use them yet");
+  expect(text()).not.toContain("BIND does not use yet");
 });
 
 test("unlock records", async () => {

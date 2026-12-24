@@ -14,6 +14,7 @@ const MaxSessionAge = 24 * time.Hour
 type Session struct {
 	ID      string // secret, travels in the cookie
 	CSRF    string // secret, the browser repeats it in a header
+	Role    Role
 	Expires time.Time
 	started time.Time
 }
@@ -32,7 +33,7 @@ func NewSessions(timeout time.Duration) *Sessions {
 }
 
 // Start creates the session of a new login.
-func (s *Sessions) Start() Session {
+func (s *Sessions) Start(role Role) Session {
 	now := time.Now()
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -41,7 +42,7 @@ func (s *Sessions) Start() Session {
 			delete(s.byID, id)
 		}
 	}
-	return s.renew(Session{ID: rand.Text(), CSRF: rand.Text(), started: now}, now)
+	return s.renew(Session{ID: rand.Text(), CSRF: rand.Text(), Role: role, started: now}, now)
 }
 
 // Use returns a live session and restarts its idle timeout.
@@ -54,6 +55,15 @@ func (s *Sessions) Use(id string) (Session, bool) {
 		return Session{}, false
 	}
 	return s.renew(sess, now), true
+}
+
+// Peek returns a live session as it is, for requests that nobody is behind, such as those of a
+// dashboard left open.
+func (s *Sessions) Peek(id string) (Session, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	sess, ok := s.byID[id]
+	return sess, ok && time.Now().Before(sess.Expires)
 }
 
 func (s *Sessions) renew(sess Session, now time.Time) Session {

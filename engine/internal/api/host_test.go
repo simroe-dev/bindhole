@@ -3,7 +3,7 @@ package api
 import "testing"
 
 func TestKnownHost(t *testing.T) {
-	s := &server{hosts: []string{"ns1", "NS1.Example.com.", "dns.example.net"}}
+	s := newGate(Options{Hosts: []string{"ns1", "NS1.Example.com.", "dns.example.net"}})
 	for _, host := range []string{
 		"192.0.2.1", "192.0.2.1:8087", "[2001:db8::1]:8087", "[::1]", "localhost:8087", "ns2",
 		"ui.localhost", "ns1.local:8087", "ns1.home.arpa", "bind.internal",
