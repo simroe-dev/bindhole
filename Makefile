@@ -17,9 +17,11 @@ PULL ?= --pull
 TEST_IMAGE ?= docker.io/library/debian:trixie
 # For systemd in the container. Like on a server, it has SYS_ADMIN, which it needs for the
 # sandbox of a service with a user of its own. DAC_READ_SEARCH is for sudo on Fedora, which
-# reads /etc/shadow, and NET_ADMIN for a client in another network. Docker does not know
-# --systemd and needs other options.
-TEST_OPTIONS ?= --systemd=always --cap-add=DAC_READ_SEARCH --cap-add=SYS_ADMIN --cap-add=NET_ADMIN
+# reads /etc/shadow, and NET_ADMIN for a client in another network. With SYS_ADMIN, systemd
+# mounts things as it starts, and dies if AppArmor forbids that, as on Ubuntu for podman as
+# root. Docker does not know --systemd and needs other options.
+TEST_OPTIONS ?= --systemd=always --cap-add=DAC_READ_SEARCH --cap-add=SYS_ADMIN --cap-add=NET_ADMIN \
+	--security-opt=apparmor=unconfined
 
 # The release that `make test-upgrade` starts with.
 UPGRADE_FROM ?= v1.2.3
