@@ -4,6 +4,7 @@ import { api } from "../api";
 import type { Statistics } from "../api/types";
 import { useTask } from "../lib/task";
 import { dateTime } from "../lib/time";
+import { useAuthStore } from "../stores/auth";
 import AlertBox from "./AlertBox.vue";
 import QueryChart from "./QueryChart.vue";
 import StatBox from "./StatBox.vue";
@@ -12,6 +13,7 @@ const props = defineProps<{
   statistics?: Statistics;
   reload: () => Promise<void>;
 }>();
+const auth = useAuthStore();
 
 const toggle = useTask(async (enabled: boolean) => {
   // A failure can come after the change, so show what there is now.
@@ -49,7 +51,7 @@ const notFound = computed(() => {
     <div class="flex flex-wrap items-center justify-between gap-2">
       <h2 id="queries-heading">Queries</h2>
       <button
-        v-if="statistics"
+        v-if="statistics && !auth.isViewer"
         type="button"
         class="button"
         :aria-disabled="toggle.busy.value"

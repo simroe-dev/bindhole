@@ -7,6 +7,7 @@ import StatisticsSection from "../components/StatisticsSection.vue";
 import { api } from "../api";
 import { useLoad, useTask } from "../lib/task";
 import { dateTime, duration } from "../lib/time";
+import { useAuthStore } from "../stores/auth";
 import { useBindStore } from "../stores/bind";
 import { useNoticesStore } from "../stores/notices";
 import { useZonesStore } from "../stores/zones";
@@ -14,6 +15,7 @@ import { useZonesStore } from "../stores/zones";
 const bind = useBindStore();
 const zones = useZonesStore();
 const notices = useNoticesStore();
+const auth = useAuthStore();
 const {
   data: statistics,
   error: statisticsError,
@@ -100,6 +102,7 @@ const reload = useTask(async () => {
       <div class="flex flex-wrap items-center justify-between gap-2">
         <h2>Configuration of BIND</h2>
         <button
+          v-if="!auth.isViewer"
           type="button"
           class="button"
           :aria-disabled="reload.busy.value"

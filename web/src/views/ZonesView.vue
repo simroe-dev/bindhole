@@ -7,12 +7,14 @@ import LoadError from "../components/LoadError.vue";
 import NewZoneDialog from "../components/NewZoneDialog.vue";
 import { addressOf } from "../lib/names";
 import { useLoad } from "../lib/task";
+import { useAuthStore } from "../stores/auth";
 import { useNoticesStore } from "../stores/notices";
 import { useZonesStore } from "../stores/zones";
 
 const router = useRouter();
 const store = useZonesStore();
 const notices = useNoticesStore();
+const auth = useAuthStore();
 
 const {
   data: deleted,
@@ -55,6 +57,7 @@ async function create(input: NewZone): Promise<void> {
   <div class="mb-6 flex flex-wrap items-center justify-between gap-2">
     <h1>Zones</h1>
     <button
+      v-if="!auth.isViewer"
       type="button"
       class="button button-primary"
       @click="creating = true"

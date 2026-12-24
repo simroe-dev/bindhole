@@ -2,6 +2,7 @@
 import { computed, ref, watch } from "vue";
 import type { NamedOptions } from "../api/types";
 import { useTask } from "../lib/task";
+import { useAuthStore } from "../stores/auth";
 import { useConfigStore } from "../stores/config";
 import { useNoticesStore } from "../stores/notices";
 import AddressList from "./AddressList.vue";
@@ -47,6 +48,7 @@ const answers = {
 
 const store = useConfigStore();
 const notices = useNoticesStore();
+const auth = useAuthStore();
 
 // The form edits a copy. null is an unset option, for which BIND has a default.
 const saved = computed<NamedOptions>(() => ({
@@ -120,6 +122,7 @@ const { busy, error, run } = useTask(async () => {
       v-if="store.config"
       :key="round"
       class="space-y-5"
+      :inert="auth.isViewer"
       @submit.prevent="run()"
     >
       <p class="hint">
@@ -191,6 +194,7 @@ const { busy, error, run } = useTask(async () => {
 
       <AlertBox v-if="error">{{ error }}</AlertBox>
       <button
+        v-if="!auth.isViewer"
         class="button button-primary"
         :aria-disabled="busy || changes.length === 0"
       >

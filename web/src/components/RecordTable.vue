@@ -19,6 +19,7 @@ const props = defineProps<{
   defaultTtl?: number;
   changed: string; // the ID of the record that stands out
   apply: (changes: RecordChange[]) => Promise<void>;
+  canEdit: boolean; // a viewer only looks
 }>();
 defineEmits<{
   edit: [record: DnsRecord | null]; // null for a new record
@@ -136,6 +137,7 @@ defineExpose({ show });
         <option v-for="t in types" :key="t">{{ t }}</option>
       </select>
       <button
+        v-if="canEdit"
         type="button"
         class="button button-primary"
         @click="$emit('edit', null)"
@@ -156,6 +158,7 @@ defineExpose({ show });
           }}
         </span>
         <button
+          v-if="canEdit"
           type="button"
           class="button px-2 py-0.5"
           :aria-label="`Unlock ${lock.name} ${lock.type}`"
@@ -170,7 +173,7 @@ defineExpose({ show });
       <table class="table">
         <thead>
           <tr>
-            <th class="w-0">
+            <th v-if="canEdit" class="w-0">
               <input
                 type="checkbox"
                 class="scroll-mb-32"
@@ -187,7 +190,7 @@ defineExpose({ show });
             <th>Type</th>
             <th>Data</th>
             <th>TTL</th>
-            <th><span class="sr-only">Actions</span></th>
+            <th v-if="canEdit"><span class="sr-only">Actions</span></th>
           </tr>
         </thead>
         <tbody>
@@ -196,7 +199,7 @@ defineExpose({ show });
             :key="record.id"
             :class="{ 'bg-raised': record.id === changed }"
           >
-            <td class="w-0">
+            <td v-if="canEdit" class="w-0">
               <input
                 v-if="changeable(record)"
                 type="checkbox"
@@ -225,7 +228,7 @@ defineExpose({ show });
               <template v-if="record.ttl !== null">{{ record.ttl }}</template>
               <span v-else class="text-muted">default</span>
             </td>
-            <td class="text-right whitespace-nowrap">
+            <td v-if="canEdit" class="text-right whitespace-nowrap">
               <span v-if="record.read_only" class="text-muted">
                 read-only
               </span>
@@ -259,7 +262,9 @@ defineExpose({ show });
             </td>
           </tr>
           <tr v-if="found.length === 0">
-            <td colspan="6" class="text-muted">No record fits.</td>
+            <td :colspan="canEdit ? 6 : 4" class="text-muted">
+              No record fits.
+            </td>
           </tr>
         </tbody>
       </table>
@@ -291,6 +296,7 @@ defineExpose({ show });
     </div>
     <!-- At the end of the card, so that no row moves when it appears. -->
     <BulkActions
+      v-if="canEdit"
       :records="selectedRecords"
       :default-ttl="defaultTtl"
       :apply="changeSelected"

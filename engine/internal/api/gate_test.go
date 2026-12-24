@@ -143,3 +143,19 @@ func TestPendingChanges(t *testing.T) {
 	c.expect(204, "", "POST", "/api/bind/reload", "")
 	pending("")
 }
+
+// A viewer login must not give a guesser of the admin password its attempts back.
+func TestViewerDoesNotResetLoginLimit(t *testing.T) {
+	c := newClient(t, serve(t, withViewer(t)))
+	for range 4 { // one short of the burst
+		if res := c.login("wrong"); res.status != 401 {
+			t.Fatalf("got %d %s", res.status, res.body)
+		}
+	}
+	if res := c.login(viewerPassword); res.status != 200 {
+		t.Fatalf("viewer login: got %d %s", res.status, res.body)
+	}
+	if res := c.login("wrong"); res.status != 429 {
+		t.Errorf("the viewer login reset the limit: got %d %s", res.status, res.body)
+	}
+}

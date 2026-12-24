@@ -22,6 +22,7 @@ import ZoneSettingsDialog from "../components/ZoneSettingsDialog.vue";
 import { addressOf } from "../lib/names";
 import { formatData } from "../lib/records";
 import { useLoad } from "../lib/task";
+import { useAuthStore } from "../stores/auth";
 import { useBindStore } from "../stores/bind";
 import { useNoticesStore } from "../stores/notices";
 import { useZonesStore } from "../stores/zones";
@@ -31,6 +32,7 @@ const router = useRouter();
 const bind = useBindStore();
 const zones = useZonesStore();
 const notices = useNoticesStore();
+const auth = useAuthStore();
 
 const {
   data: settings,
@@ -181,7 +183,7 @@ async function removeZone(): Promise<void> {
         Test a record
       </button>
       <button
-        v-if="settings"
+        v-if="settings && !auth.isViewer"
         type="button"
         class="button button-danger"
         @click="dialog = 'delete'"
@@ -203,6 +205,7 @@ async function removeZone(): Promise<void> {
     <ZoneSettings
       v-if="settings"
       :settings="settings"
+      :can-edit="!auth.isViewer"
       @change="dialog = 'settings'"
     />
 
@@ -215,6 +218,7 @@ async function removeZone(): Promise<void> {
       :default-ttl="settings?.default_ttl"
       :changed="changed"
       :apply="changeSelected"
+      :can-edit="!auth.isViewer"
       @edit="editing = $event"
       @remove="removing = $event"
       @lock="locking = $event"

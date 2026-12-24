@@ -7,11 +7,13 @@ import FormField from "../components/FormField.vue";
 import LoadError from "../components/LoadError.vue";
 import QueryChart from "../components/QueryChart.vue";
 import { useLoad, useTask } from "../lib/task";
+import { useAuthStore } from "../stores/auth";
 import { useZonesStore } from "../stores/zones";
 
 const props = defineProps<{ zone: string }>(); // "" for all of them
 const router = useRouter();
 const zones = useZonesStore();
+const auth = useAuthStore();
 
 const {
   data: log,
@@ -70,6 +72,7 @@ const clock = (time: string): string => new Date(time).toLocaleTimeString();
       <div class="flex flex-wrap items-center justify-between gap-2">
         <h2>The query log is {{ log.enabled ? "on" : "off" }}</h2>
         <button
+          v-if="!auth.isViewer"
           type="button"
           class="button"
           :aria-disabled="toggle.busy.value"

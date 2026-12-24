@@ -3,7 +3,7 @@ import type { Zone } from "../api/types";
 import { mailFromName } from "../lib/names";
 import { duration } from "../lib/time";
 
-defineProps<{ settings: Zone }>();
+defineProps<{ settings: Zone; canEdit: boolean }>();
 defineEmits<{ change: [] }>();
 </script>
 
@@ -11,7 +11,12 @@ defineEmits<{ change: [] }>();
   <section class="panel">
     <div class="mb-4 flex items-center justify-between gap-2">
       <h2>Settings</h2>
-      <button type="button" class="button" @click="$emit('change')">
+      <button
+        v-if="canEdit"
+        type="button"
+        class="button"
+        @click="$emit('change')"
+      >
         Change
       </button>
     </div>

@@ -52,7 +52,11 @@ func (g *gate) login(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnauthorized, "wrong_password", "The password is wrong.")
 		return
 	}
-	g.logins.Forget(client)
+	// Only an admin login clears the limit. A viewer password must not open the
+	// admin one to guessing without end, as the viewer one is shared more widely.
+	if role == auth.Admin {
+		g.logins.Forget(client)
+	}
 	if old, ok := g.session(r); ok {
 		g.sessions.End(old.ID)
 	}

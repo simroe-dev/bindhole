@@ -9,6 +9,7 @@ import LoadError from "../components/LoadError.vue";
 import { formatData } from "../lib/records";
 import { useLoad, useTask } from "../lib/task";
 import { dateTime } from "../lib/time";
+import { useAuthStore } from "../stores/auth";
 import { useNoticesStore } from "../stores/notices";
 import { useZonesStore } from "../stores/zones";
 
@@ -16,6 +17,7 @@ const props = defineProps<{ zone: string }>();
 const router = useRouter();
 const zones = useZonesStore();
 const notices = useNoticesStore();
+const auth = useAuthStore();
 
 const {
   data: zoneHistory,
@@ -106,6 +108,7 @@ async function restore(): Promise<void> {
       <div class="flex items-center justify-between gap-2">
         <h2>{{ change.title }}</h2>
         <button
+          v-if="!auth.isViewer"
           type="button"
           class="button"
           :aria-label="`Restore the version with serial ${change.version.serial}`"
