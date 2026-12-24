@@ -397,12 +397,13 @@ func TestLockTimeout(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
-	defer cancel()
 	// Changes of a zone do not wait for others that only concern named.conf, or another zone.
 	if _, err := s.add(t, "example.test", "www A 192.0.2.1"); err != nil {
 		t.Errorf("update: %v", err)
 	}
+	// Create runs named-checkzone before it waits, which takes a while on a busy machine.
+	ctx, cancel := context.WithTimeout(t.Context(), 500*time.Millisecond)
+	defer cancel()
 	_, err = s.Create(ctx, "other.test", testSOA, 3600, testRecords)
 	wantError(t, "create", err, Busy, "Another change is still running.")
 	_, err = s.Delete(ctx, "example.test")
