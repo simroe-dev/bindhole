@@ -22,7 +22,7 @@ Leave out real passwords, API tokens and private zone data.
 
 ## Supported versions
 
-Only the latest version, currently 1.3.0, gets fixes.
+Only the latest version, currently 1.3.1, gets fixes.
 
 ## What to report
 

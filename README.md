@@ -6,7 +6,7 @@
 
 bindhole manages an authoritative BIND DNS server through a web interface.
 
-Version 1.3.0 is the latest release. It has the daemon with its web UI and REST API, the
+Version 1.3.1 is the latest release. It has the daemon with its web UI and REST API, the
 installer, the `bindhole` command and the tests. Its releases on GitHub come with binaries for
 x86-64.
 
@@ -165,6 +165,15 @@ the server, if it was open to everyone, and changes this:
 
 An installation on port 8087 keeps it until you
 change `listen`.
+
+An update from 1.3.0 or older changes this:
+
+- The installer stops if `zone_dir` or `state_dir` is a directory that root trusts, such as
+  one in `/etc` that is not BIND's. Choose another one, and run it again.
+- `bindholed` does not start if the API token file belongs to another user than root.
+- `bindholed-worker` sees only what it needs of `/run`. If `named.conf` includes a file
+  elsewhere there, or the web certificate links to one, add its directory with
+  `BindReadOnlyPaths=` in `systemctl edit bindholed-worker`.
 
 An update trusts GitHub. The checksum finds damaged downloads, not a changed release, and
 whoever can publish a release of this repository can run code as root on the servers that
