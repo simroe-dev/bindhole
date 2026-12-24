@@ -17,6 +17,7 @@ const simZone = "example.test"
 var simActions = []string{
 	"sync", "sync", "sync", "sync", "sync", "sync", "sync", "sync",
 	"sets", "settings", "lock", "unlock", "delete", "create", "global", "dismiss",
+	"look", "stale sets", "stale delete",
 }
 
 // sim is a cluster of three servers whose clocks disagree.
@@ -24,6 +25,7 @@ type sim struct {
 	t      *testing.T
 	nodes  []*Node
 	served []servedZone // the last zone that each server had
+	looked []VV         // what the files of each server showed last
 }
 
 type servedZone struct {
@@ -32,7 +34,7 @@ type servedZone struct {
 }
 
 func newSim(t *testing.T) *sim {
-	s := &sim{t: t, served: make([]servedZone, 3)}
+	s := &sim{t: t, served: make([]servedZone, 3), looked: make([]VV, 3)}
 	for i, skew := range []time.Duration{0, 3 * time.Second, -2 * time.Second} {
 		at := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC).Add(skew)
 		now := func() time.Time {
@@ -65,7 +67,8 @@ func simulate(t *testing.T, next func(n int) int) {
 
 func (s *sim) act(next func(int) int, i int) {
 	n := s.nodes[i]
-	switch simActions[next(len(simActions))] {
+	action := simActions[next(len(simActions))]
+	switch action {
 	case "sync":
 		if j := next(len(s.nodes)); j != i {
 			pull(s.t, n, s.nodes[j])
@@ -88,6 +91,21 @@ func (s *sim) act(next func(int) int, i int) {
 		if list := n.Conflicts(); len(list) > 0 {
 			n.Dismiss(list[next(len(list))].ID)
 		}
+	default:
+		s.actBehind(action, next, i)
+	}
+}
+
+// actBehind writes as a server whose files lag behind what it has merged.
+func (s *sim) actBehind(action string, next func(int) int, i int) {
+	n := s.nodes[i]
+	switch action {
+	case "look":
+		s.looked[i] = n.State.Zones[simZone].VV.Join(nil)
+	case "stale delete":
+		n.At(simZone, s.looked[i]).Delete()
+	default:
+		n.At(simZone, s.looked[i]).SetSets(randomSets(next))
 	}
 }
 

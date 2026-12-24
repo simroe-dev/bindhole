@@ -81,34 +81,14 @@ func (n *Node) nextDot(s *Space) Dot {
 // CreateZone writes a new zone. Its serials count from base, or from an earlier and higher
 // base of the name.
 func (n *Node) CreateZone(zone string, base uint32, settings any, sets map[Name]RRSet) {
-	s := n.space(zone)
-	s.Base = max(s.Base, base)
-	values := setValues(sets)
-	values[lifeKey] = encode(Life{Exists: true, Born: n.nextDot(s)})
-	values[settingsKey] = encode(settings)
-	s.Write(n.clock, values)
+	n.Zone(zone).Create(base, settings, sets)
 }
 
 // DeleteZone writes that a zone is gone.
-func (n *Node) DeleteZone(zone string) {
-	s, ok := n.State.Zones[zone]
-	if !ok {
-		return
-	}
-	life, ok := decode[Life](s.Registers[lifeKey])
-	if !ok {
-		return
-	}
-	life.Exists = false
-	s.Write(n.clock, map[string]json.RawMessage{lifeKey: encode(life)})
-}
+func (n *Node) DeleteZone(zone string) { n.Zone(zone).Delete() }
 
 // SetSets writes records of a zone in one write. A set without records removes them.
-func (n *Node) SetSets(zone string, sets map[Name]RRSet) {
-	if len(sets) > 0 {
-		n.space(zone).Write(n.clock, setValues(sets))
-	}
-}
+func (n *Node) SetSets(zone string, sets map[Name]RRSet) { n.Zone(zone).SetSets(sets) }
 
 func setValues(sets map[Name]RRSet) map[string]json.RawMessage {
 	values := map[string]json.RawMessage{}
@@ -134,33 +114,19 @@ func (n *Node) RaiseSerial(zone string, serial uint32) {
 }
 
 // SetSettings writes the SOA values of a zone.
-func (n *Node) SetSettings(zone string, settings any) {
-	n.space(zone).Write(n.clock, map[string]json.RawMessage{settingsKey: encode(settings)})
-}
+func (n *Node) SetSettings(zone string, settings any) { n.Zone(zone).SetSettings(settings) }
 
 // Lock keeps the records of name as they are served now.
 func (n *Node) Lock(zone string, name Name, comment string) {
-	s := n.space(zone)
-	lock := Lock{Locked: true, Comment: comment, Since: n.nextDot(s)}
-	if set, ok := s.Zone().Sets[name]; ok {
-		lock.Set = &set
+	var set *RRSet
+	if served, ok := n.space(zone).Zone().Sets[name]; ok {
+		set = &served
 	}
-	s.Write(n.clock, map[string]json.RawMessage{lockKey(name): encode(lock)})
+	n.Zone(zone).Lock(name, comment, set)
 }
 
 // Unlock allows changes of the records of name again.
-func (n *Node) Unlock(zone string, name Name) {
-	s, ok := n.State.Zones[zone]
-	if !ok {
-		return
-	}
-	lock, ok := decode[Lock](s.Registers[lockKey(name)])
-	if !ok {
-		return
-	}
-	lock.Locked = false
-	s.Write(n.clock, map[string]json.RawMessage{lockKey(name): encode(lock)})
-}
+func (n *Node) Unlock(zone string, name Name) { n.Zone(zone).Unlock(name) }
 
 // SetGlobal writes a value that is not of a zone, such as a password.
 func (n *Node) SetGlobal(key string, value any) {
@@ -170,6 +136,9 @@ func (n *Node) SetGlobal(key string, value any) {
 // Merge adds what another server has written, and notes the writes that lost.
 func (n *Node) Merge(remote State) {
 	for _, zone := range slices.Sorted(maps.Keys(remote.Zones)) {
+		if remote.Zones[zone] == nil {
+			continue
+		}
 		n.observe(remote.Zones[zone])
 		s := n.space(zone)
 		losers := s.Merge(remote.Zones[zone])
@@ -188,6 +157,18 @@ func (n *Node) observe(s *Space) {
 	}
 }
 
+// IsConflict reports whether key is that of a conflict in Global.
+func IsConflict(key string) bool { return strings.HasPrefix(key, conflictPrefix) }
+
+// isBookkeeping reports whether key is no value of a user, whose writes are no conflicts.
+func isBookkeeping(key string) bool {
+	return slices.ContainsFunc(bookkeeping, func(prefix string) bool {
+		return strings.HasPrefix(key, prefix)
+	})
+}
+
+var bookkeeping = []string{conflictPrefix, dismissedPrefix, memberPrefix, removedPrefix}
+
 // Conflict is a write that is not served: a concurrent one replaced it, or a rule keeps it out.
 type Conflict struct {
 	ID    string          `json:"-"`    // its key in Global
@@ -202,7 +183,7 @@ type Conflict struct {
 func (n *Node) note(zone string, losers []Loser) {
 	values := map[string]json.RawMessage{}
 	for _, l := range losers {
-		if strings.HasPrefix(l.Key, conflictPrefix) || strings.HasPrefix(l.Key, dismissedPrefix) {
+		if isBookkeeping(l.Key) {
 			continue
 		}
 		dot := l.Register.Dot()

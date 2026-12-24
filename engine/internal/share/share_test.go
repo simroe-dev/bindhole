@@ -1,11 +1,15 @@
 package share
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -87,10 +91,67 @@ func (s server) add(t *testing.T, zone, line string) {
 	}
 }
 
+// open returns the share of s, as the worker does at its start.
+func (s server) open(t *testing.T) *Share {
+	t.Helper()
+	share, err := New(Config{Dir: s.dir, Zones: s.zones, Conf: s.conf,
+		Pending: bind.NewPending(""), Named: &fakeNamed{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return share
+}
+
+// fakeNamed notes what it is told to read.
+type fakeNamed struct {
+	mu       sync.Mutex
+	calls    []string
+	statuses int   // calls of Status
+	err      error // of ReloadZone
+}
+
+func (f *fakeNamed) note(call string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls = append(f.calls, call)
+}
+
+func (f *fakeNamed) Reconfig(context.Context) error {
+	f.note("reconfig")
+	return nil
+}
+
+func (f *fakeNamed) ReloadZone(_ context.Context, zone string) error {
+	f.note("reload " + zone)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.err
+}
+
+func (f *fakeNamed) fail(err error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.err = err
+}
+
+func (f *fakeNamed) Status(context.Context) (bind.Status, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.statuses++
+	return bind.Status{}, nil
+}
+
+func (f *fakeNamed) asked() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.statuses
+}
+
+// create returns the share of a server that has started a cluster.
 func create(t *testing.T, s server) *Share {
 	t.Helper()
-	share, err := Create(t.Context(), s.dir, s.zones, s.conf)
-	if err != nil {
+	share := s.open(t)
+	if err := share.start(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	return share
@@ -239,7 +300,8 @@ func TestLocksArePublishedAtOnce(t *testing.T) {
 	share := create(t, s)
 	www := cluster.Name{Owner: "www", Type: "A"}
 	locks := func() map[cluster.Name]string { return share.node.State.Zones[example].Zone().Locks }
-	if _, err := s.zones.LockRecords(t.Context(), example, bind.RecordLock{Name: "www", Type: "A"}); err != nil {
+	wwwA := bind.RecordLock{Name: "www", Type: "A"}
+	if _, err := s.zones.LockRecords(t.Context(), example, wwwA); err != nil {
 		t.Fatal(err)
 	}
 	if err := share.Locks("Example.TEST."); err != nil {
@@ -248,7 +310,7 @@ func TestLocksArePublishedAtOnce(t *testing.T) {
 	if _, ok := locks()[www]; !ok {
 		t.Error("the lock is not there")
 	}
-	if err := s.zones.UnlockRecords(t.Context(), example, bind.RecordLock{Name: "www", Type: "A"}); err != nil {
+	if err := s.zones.UnlockRecords(t.Context(), example, wwwA); err != nil {
 		t.Fatal(err)
 	}
 	if err := share.Locks(example); err != nil {
@@ -270,15 +332,15 @@ func TestLaterFileWaitsForTheNextApply(t *testing.T) {
 	expect(t, share, first)
 }
 
-func TestOpenReadsTheState(t *testing.T) {
+func TestNewReadsTheState(t *testing.T) {
 	s := newServer(t)
-	if _, ok, err := Open(s.dir, s.zones, s.conf); ok || err != nil {
-		t.Fatalf("opened before it was created: %v", err)
+	if s.open(t).InCluster() {
+		t.Fatal("in a cluster before it was started")
 	}
 	created := create(t, s)
-	opened, ok, err := Open(s.dir, s.zones, s.conf)
-	if !ok || err != nil {
-		t.Fatalf("%v", err)
+	opened := s.open(t)
+	if !opened.InCluster() {
+		t.Fatal("the state is not read")
 	}
 	before, err := json.Marshal(created.node.State)
 	if err != nil {
@@ -293,7 +355,20 @@ func TestOpenReadsTheState(t *testing.T) {
 	}
 	// Nothing changed, so applying writes nothing.
 	apply(t, opened, bind.NeedsReload)
-	if got := opened.node.State.Zones[example].VV.Sum(); got != created.node.State.Zones[example].VV.Sum() {
-		t.Errorf("an apply without changes wrote %d times", got)
+	was := created.node.State.Zones[example].VV.Sum()
+	if got := opened.node.State.Zones[example].VV.Sum(); got != was {
+		t.Errorf("an apply without changes wrote %d times", got-was)
+	}
+}
+
+func TestWithoutAClusterNothingIsPublished(t *testing.T) {
+	s := newServer(t)
+	share := s.open(t)
+	apply(t, share, bind.NeedsReload)
+	if err := share.Defaults(bind.ZoneDefaults{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(share.path()); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("there is a state file: %v", err)
 	}
 }

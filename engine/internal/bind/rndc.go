@@ -58,6 +58,12 @@ func (r Rndc) Reload(ctx context.Context) error {
 	return err
 }
 
+// ReloadZone makes named read the file of one zone again.
+func (r Rndc) ReloadZone(ctx context.Context, zone string) error {
+	_, err := r.run(ctx, reloadTimeout, "reload", zone)
+	return err
+}
+
 // Reconfig makes named read its configuration again and load new zones, but
 // leaves the existing zones alone.
 func (r Rndc) Reconfig(ctx context.Context) error {

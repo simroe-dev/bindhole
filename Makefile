@@ -47,7 +47,8 @@ DEV_WEB     := bindhole-web-dev
 DEV_BIND    ?= 127.0.0.1
 
 # The containers of `make test-installer` and `make e2e`, named like their images.
-TEST_CONTAINERS := bindhole-test bindhole-e2e-server bindhole-e2e-client
+TEST_CONTAINERS := bindhole-test bindhole-e2e-server bindhole-e2e-client \
+	bindhole-ns1 bindhole-ns2 bindhole-ns3
 
 # :z makes the mount usable under SELinux. Not :Z, which is private to one container: a
 # second one on this tree, as in `make dev` or beside a test, would lock out the first.
@@ -153,6 +154,8 @@ e2e: build
 	CONTAINER="$(CONTAINER)" TEST_IMAGE="$(TEST_IMAGE)" TEST_OPTIONS="$(TEST_OPTIONS)" \
 		NODE_IMAGE="$(NODE_IMAGE)" NODEMOD_VOL="$(NODEMOD_VOL)" NPM_CI='$(NPM_CI)' \
 		bash test/e2e/run-e2e.sh
+	CONTAINER="$(CONTAINER)" TEST_IMAGE="$(TEST_IMAGE)" TEST_OPTIONS="$(TEST_OPTIONS)" \
+		bash test/e2e/run-cluster.sh
 
 # From the last release to this source and back, which needs its tag: git fetch --tags
 test-upgrade:
@@ -249,4 +252,4 @@ distclean: clean
 	-$(CONTAINER) rm -f $(DEV_ENGINE) $(DEV_WEB) bindhole-extract $(TEST_CONTAINERS) >/dev/null 2>&1 || true
 	-$(CONTAINER) rmi bindhole:latest bindhole-vm $(TEST_CONTAINERS) >/dev/null 2>&1 || true
 	-$(CONTAINER) volume rm "$(GOCACHE_VOL)" "$(GOMOD_VOL)" "$(NODEMOD_VOL)" >/dev/null 2>&1 || true
-	-$(CONTAINER) network rm "$(DEV_NETWORK)" bindhole-e2e >/dev/null 2>&1 || true
+	-$(CONTAINER) network rm "$(DEV_NETWORK)" bindhole-e2e bindhole-cluster >/dev/null 2>&1 || true

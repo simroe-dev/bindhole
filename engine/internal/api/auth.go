@@ -141,16 +141,39 @@ func (g *gate) setPassword(w http.ResponseWriter, r *http.Request) {
 		}
 		hash = auth.NewHash(body.Password)
 	}
-	if err := g.savePassword(context.WithoutCancel(r.Context()), body.Role, hash); err != nil {
+	if err := g.usePassword(r.Context(), body.Role, hash); err != nil {
 		slog.Error("cannot save the web password", "error", err)
 		writeError(w, http.StatusInternalServerError, "not_saved", "The password is unchanged: "+err.Error())
 		return
 	}
-	g.passwords[body.Role] = hash
 	published("a password", g.share.Password(body.Role, hash))
-	g.sessions.EndAll()
 	slog.Info("web password changed", "client", clientAddr(r), "role", body.Role)
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// usePassword saves a new password, takes it, and ends all sessions. The caller holds
+// passwordMu.
+func (g *gate) usePassword(ctx context.Context, role auth.Role, hash auth.Hash) error {
+	if err := g.savePassword(context.WithoutCancel(ctx), role, hash); err != nil {
+		return err
+	}
+	g.passwords[role] = hash
+	g.sessions.EndAll()
+	return nil
+}
+
+// Password returns the hash of the web password of a role, for the cluster.
+func (g *gate) Password(role auth.Role) auth.Hash {
+	g.passwordMu.RLock()
+	defer g.passwordMu.RUnlock()
+	return g.passwords[role]
+}
+
+// SetPassword takes a password that another server of the cluster has set.
+func (g *gate) SetPassword(ctx context.Context, role auth.Role, hash auth.Hash) error {
+	g.passwordMu.Lock()
+	defer g.passwordMu.Unlock()
+	return g.usePassword(ctx, role, hash)
 }
 
 // checkPassword answers the request itself when it returns false.

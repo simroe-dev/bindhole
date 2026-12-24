@@ -64,6 +64,14 @@ func (p *Pending) Done(done Need, start time.Time) error {
 	return p.save()
 }
 
+// Has reports whether a change still waits for need. When it boots, named reads everything.
+func (p *Pending) Has(need Need, boot time.Time) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	changed, ok := p.last[need]
+	return ok && !boot.After(changed)
+}
+
 // Get returns what is still to do. When it boots, named reads everything.
 func (p *Pending) Get(boot time.Time) Need {
 	p.mu.Lock()

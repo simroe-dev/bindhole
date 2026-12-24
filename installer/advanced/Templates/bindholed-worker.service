@@ -8,6 +8,8 @@
 Description=bindhole, changes BIND for the web interface
 Documentation=man:bindhole(8)
 Requires=bindholed-helper.service
+# Sends to the other servers of a cluster, as this one has no network.
+Wants=bindholed-sync.service
 After=network.target named.service bindholed-helper.service
 # A stop or restart of bindholed takes it along.
 PartOf=bindholed.service

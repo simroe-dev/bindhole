@@ -219,7 +219,7 @@ func putBack(old *Zone) func(*Zone) error {
 
 // revive brings a deleted zone back.
 func (s *Zones) revive(ctx context.Context, zone string, old *Zone) (*Zone, error) {
-	if err := s.createZone(ctx, zone, old, 0); err != nil {
+	if err := s.createZone(ctx, zone, old, s.after(zone, 0)); err != nil {
 		return nil, err
 	}
 	return old, nil
@@ -228,6 +228,16 @@ func (s *Zones) revive(ctx context.Context, zone string, old *Zone) (*Zone, erro
 // serialAfterBackups returns a serial newer than any that the zone had before, as
 // a secondary may still have that one. highest is one known from elsewhere, or 0.
 func (s *Zones) serialAfterBackups(zone string, highest uint32) (uint32, error) {
+	highest, err := s.highestSerial(zone, highest)
+	if err != nil {
+		return 0, err
+	}
+	return s.nextSerial(highest), nil
+}
+
+// highestSerial returns highest, or the highest serial in the backups of a zone if that is
+// more.
+func (s *Zones) highestSerial(zone string, highest uint32) (uint32, error) {
 	all, err := s.StateDir.stamps()
 	if err != nil {
 		return 0, err
@@ -242,7 +252,7 @@ func (s *Zones) serialAfterBackups(zone string, highest uint32) (uint32, error) 
 			highest = max(highest, z.SOA().Serial)
 		}
 	}
-	return s.nextSerial(highest), nil
+	return highest, nil
 }
 
 // present is what the history compares the last backup with: a zone, a reason why bindhole

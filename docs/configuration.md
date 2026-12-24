@@ -86,21 +86,24 @@ from the server itself, so the API token needs `remote_token` behind a proxy.
 
 ## Services
 
-bindhole runs as three services, so that each has only the rights that it needs:
+bindhole runs as four services, so that each has only the rights that it needs:
 
 | Service            | User           | What it does                                                |
 |--------------------|----------------|-------------------------------------------------------------|
 | `bindholed`        | `bindhole-web` | serves the web UI, and passes requests to the API on        |
 | `bindholed-worker` | `root`, but can write only to the directories of BIND and the backups | checks logins and changes BIND |
 | `bindholed-helper` | `root`         | takes a few orders from the worker                          |
+| `bindholed-sync`   | `bindhole-sync` | sends the worker's messages to the other servers of a cluster |
 
 The helper opens the ports for `bindholed`, saves the hash of a new password, restarts BIND,
 and replaces the files of BIND that are right in `/etc`, as on Fedora and openSUSE. When it
 starts, it creates the API token and the certificate if they are missing. The worker runs
-`named-checkzone`, `named-checkconf`, `rndc`, `dig` and `journalctl` as the user of BIND.
+`named-checkzone`, `named-checkconf`, `rndc`, `dig` and `journalctl` as the user of BIND. It
+has no network, so `bindholed-sync` sends its messages, which it seals so that the sync
+service cannot read or change them.
 
 They reach each other through sockets in `/run/bindhole`. `systemctl restart bindholed`
-restarts all three. To change how one of them runs, use `systemctl edit` with its name.
+restarts all four. To change how one of them runs, use `systemctl edit` with its name.
 
 If bindhole runs in a container, the container needs the capability `SYS_ADMIN`. Without it,
 systemd cannot sandbox the services, and `bindholed` does not start. In a container that runs

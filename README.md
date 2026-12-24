@@ -105,10 +105,11 @@ The installer asks before it changes anything, also when piped, and then it
 - adds one line to BIND's configuration that includes the file with your zones,
 - [closes](docs/features.md#closed-by-default) zone transfers, and BIND telling its version
   and host name, where `named.conf` does not set them,
-- starts three [services](docs/configuration.md#services), now and after every reboot:
+- starts four [services](docs/configuration.md#services), now and after every reboot:
   `bindholed` serves the web UI as the new user `bindhole-web`, `bindholed-worker` checks the
-  logins and changes BIND, and `bindholed-helper` does the few things that need all rights of
-  root,
+  logins and changes BIND, `bindholed-helper` does the few things that need all rights of
+  root, and `bindholed-sync` sends what the servers of a cluster tell each other, as the new
+  user `bindhole-sync`,
 - asks for a password for the web UI.
 
 The web UI is then at `https://<address of the server>:8443`. Any machine that can reach the
@@ -215,7 +216,7 @@ next login:
 sudo usermod -aG bindhole "$USER"
 ```
 
-`journalctl --identifier bindholed` shows the messages of all three services.
+`journalctl --identifier bindholed` shows the messages of all four services.
 
 ## Web UI
 

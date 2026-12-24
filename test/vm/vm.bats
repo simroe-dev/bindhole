@@ -39,7 +39,7 @@ setup_file() { reinstall; }
 
 @test "systemd finds little to complain about in the services" {
     local service exposure
-    for service in bindholed bindholed-worker bindholed-helper; do
+    for service in bindholed bindholed-worker bindholed-helper bindholed-sync; do
         run systemd-analyze security --no-pager "${service}"
         exposure="$(sed -nE 's/.*Overall exposure level.*: ([0-9.]+) .*/\1/p' <<<"${output}")"
         echo "# ${service}: ${exposure}" >&3

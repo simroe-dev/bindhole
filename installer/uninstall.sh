@@ -73,25 +73,29 @@ delete_zones() {
 
 # Some systems' userdel leaves the group, so it goes separately. A failure does not stop the
 # removal, and quietly shows why.
-remove_web_user() {
-    ! getent passwd "${WEB_USER}" >/dev/null ||
-        quietly userdel "${WEB_USER}" || true
-    ! getent group "${WEB_USER}" >/dev/null ||
-        quietly groupdel "${WEB_USER}" || true
+remove_service_users() {
+    local user
+    for user in "${WEB_USER}" "${SYNC_USER}"; do
+        ! getent passwd "${user}" >/dev/null ||
+            quietly userdel "${user}" || true
+        ! getent group "${user}" >/dev/null ||
+            quietly groupdel "${user}" || true
+    done
 }
 
 remove_program() {
     quietly systemctl disable --now bindholed || true
     # In case bindholed could not take these with it.
-    quietly systemctl stop bindholed-worker bindholed-helper || true
+    quietly systemctl stop bindholed-sync bindholed-worker bindholed-helper || true
     rm -f /etc/systemd/system/bindholed.service \
         /etc/systemd/system/bindholed-worker.service \
-        /etc/systemd/system/bindholed-helper.service
+        /etc/systemd/system/bindholed-helper.service \
+        /etc/systemd/system/bindholed-sync.service
     systemctl daemon-reload
     rm -f /usr/local/bin/bindhole /usr/local/share/man/man8/bindhole.8 \
         /usr/local/share/bash-completion/completions/bindhole
     rm -rf /usr/lib/bindhole
-    remove_web_user
+    remove_service_users
     rm -f "${BINDHOLED}" # at the end, as this script does nothing without it
     ok "Removed bindhole"
 }

@@ -138,10 +138,16 @@ install_packages() {
 create_users() {
     # Its members may run bindhole status and zones list without sudo.
     getent group bindhole >/dev/null || groupadd --system bindhole
-    getent group "${WEB_USER}" >/dev/null || groupadd --system "${WEB_USER}"
-    getent passwd "${WEB_USER}" >/dev/null ||
-        useradd --system --gid "${WEB_USER}" --no-create-home \
-            --home-dir /nonexistent --shell /usr/sbin/nologin "${WEB_USER}"
+    create_service_user "${WEB_USER}"
+    create_service_user "${SYNC_USER}"
+}
+
+# create_service_user NAME: a user without rights, home or login, and its group.
+create_service_user() {
+    getent group "$1" >/dev/null || groupadd --system "$1"
+    getent passwd "$1" >/dev/null ||
+        useradd --system --gid "$1" --no-create-home \
+            --home-dir /nonexistent --shell /usr/sbin/nologin "$1"
 }
 
 install_files() {
@@ -214,7 +220,8 @@ install_units() {
     text="${text/@WRITE_PATHS@/"${paths}"}"
     printf '%s\n' "${text/@KEY_PATHS@/"$(key_paths)"}" >/etc/systemd/system/bindholed-worker.service
     install -m 644 "${here}/advanced/Templates/bindholed.service" \
-        "${here}/advanced/Templates/bindholed-helper.service" /etc/systemd/system/
+        "${here}/advanced/Templates/bindholed-helper.service" \
+        "${here}/advanced/Templates/bindholed-sync.service" /etc/systemd/system/
     chmod 644 /etc/systemd/system/bindholed-worker.service
     systemctl daemon-reload
 }
@@ -368,6 +375,7 @@ describe() {
         echo "    - the service bindholed, which has the web UI, as the user ${WEB_USER}"
         echo "    - the service bindholed-worker, which checks logins and changes BIND"
         echo "    - the service bindholed-helper, which does for it what only root can do"
+        echo "    - the service bindholed-sync, which sends the messages of a cluster"
         echo "    - the command bindhole"
         echo "    - a line in ${include_in} that includes your zones"
         if [[ -z "${no_tls}" ]]; then

@@ -9,6 +9,9 @@ readonly ROOT_SOCKET="/run/bindhole/worker.sock"
 # The web UI runs as this user, which has no rights.
 # shellcheck disable=SC2034 # install.sh and uninstall.sh use it
 readonly WEB_USER="bindhole-web"
+# bindholed-sync sends the messages of a cluster as this user, which has no rights.
+# shellcheck disable=SC2034 # install.sh and uninstall.sh use it
+readonly SYNC_USER="bindhole-sync"
 
 ok() { printf '  %s %s\n' "${TICK}" "$*"; }
 info() { printf '  %s %s\n' "${INFO}" "$*"; }

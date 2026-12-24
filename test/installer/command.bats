@@ -74,6 +74,24 @@ setup_file() { reinstall; }
     check 1 sudo -u bindhole-web test -r /etc/bindhole/bindhole.conf
 }
 
+@test "The sync process has no rights but to send" {
+    local pid
+    pid="$(systemctl show --property MainPID --value bindholed-sync)"
+    [[ "$(stat -c %U "/proc/${pid}")" == bindhole-sync ]]
+    grep -qx $'CapEff:\t0000000000000000' "/proc/${pid}/status"
+    grep -qx $'CapBnd:\t0000000000000000' "/proc/${pid}/status"
+    [[ "$(stat -c '%U:%G %a' /run/bindhole/sync.sock)" == "root:bindhole-sync 660" ]]
+    check 1 sudo -u bindhole-web test -w /run/bindhole/sync.sock
+    check 1 sudo -u bindhole-sync test -w /run/bindhole/worker.sock
+    check 1 sudo -u bindhole-sync test -w /run/bindhole/helper.sock
+    check 1 sudo -u bindhole-sync test -r /etc/bindhole/token
+    check 1 sudo -u bindhole-sync test -r /etc/bindhole/bindhole.conf
+    # Without a cluster, the worker has nothing to send, and the sync process waits.
+    journalctl --sync
+    check 0 journalctl --unit bindholed-sync --output cat
+    has_no "cannot ask the worker"
+}
+
 # The worker gives up most of root's rights, so what needs the others has to be tried.
 @test "The worker keeps only the rights that it needs for zone files of other users" {
     local pid user file

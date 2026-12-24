@@ -29,6 +29,8 @@ type sockets struct {
 	ports   string // gives webUser the ports of the web UI
 	worker  string // gets what webUser passes on
 	webUser string
+	// Here the sync process, as syncUser, takes what to send to other servers of a cluster.
+	sync, syncUser string
 	// Here the members of readerGroup run bindhole status and bindhole zones list without
 	// sudo.
 	reader, readerGroup string
@@ -39,6 +41,8 @@ var systemSockets = sockets{
 	ports:       "/run/bindhole/ports.sock",
 	worker:      "/run/bindhole/worker.sock",
 	webUser:     "bindhole-web",
+	sync:        "/run/bindhole/sync.sock",
+	syncUser:    "bindhole-sync",
 	reader:      "/run/bindhole/bindhole.sock",
 	readerGroup: "bindhole",
 }

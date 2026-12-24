@@ -42,7 +42,11 @@ func Forward(transport http.RoundTripper) http.Handler {
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// The largest that any route takes, so that root need not deal with more.
-		r.Body = http.MaxBytesReader(w, r.Body, maxNewZoneSize)
+		limit := int64(maxNewZoneSize)
+		if r.URL.Path == "/api/cluster/sync" {
+			limit = maxSyncSize
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, limit)
 		proxy.ServeHTTP(w, r)
 	})
 }

@@ -87,16 +87,35 @@ func (s *Space) Clone() *Space {
 // Write records values as one write of the server of clock, and returns it. Without values,
 // nothing happens.
 func (s *Space) Write(clock *Clock, values map[string]json.RawMessage) Dot {
+	dot, _ := s.write(clock, s.VV, values)
+	return dot
+}
+
+// write is Write by a server that has seen only seen of the space, besides its own writes. It
+// returns the values that it replaced without having seen them.
+func (s *Space) write(
+	clock *Clock, seen VV, values map[string]json.RawMessage,
+) (Dot, []Loser) {
 	if len(values) == 0 {
-		return Dot{}
+		return Dot{}, nil
 	}
-	stamp, seen := clock.Next(), s.VV.Join(nil)
+	stamp := clock.Next()
 	dot := Dot{Node: stamp.Node, Seq: s.VV[stamp.Node] + 1}
-	for key, value := range values {
-		s.Registers[key] = Register{Value: value, Stamp: stamp, Seq: dot.Seq, Seen: seen}
+	if own := s.VV[stamp.Node]; own > 0 {
+		seen = seen.Join(VV{stamp.Node: own})
+	} else {
+		seen = seen.Join(nil) // a copy, as the space goes on counting
+	}
+	var losers []Loser
+	for _, key := range slices.Sorted(maps.Keys(values)) {
+		r := Register{Value: values[key], Stamp: stamp, Seq: dot.Seq, Seen: seen}
+		if old, ok := s.Registers[key]; ok && concurrent(r, old) {
+			losers = append(losers, Loser{Key: key, Register: old})
+		}
+		s.Registers[key] = r
 	}
 	s.VV[dot.Node] = dot.Seq
-	return dot
+	return dot, losers
 }
 
 // Loser is a write that is not served: one that a concurrent write has replaced, or one that a

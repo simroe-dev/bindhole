@@ -84,6 +84,8 @@ func parseFlags(args []string, messages io.Writer) (*command, error) {
 		"check logins and change BIND, as bindholed-worker.service does", runWorker)
 	c.process(flags, "helper",
 		"do what needs all rights of root, as bindholed-helper.service does", runHelper)
+	c.process(flags, "sync",
+		"send what the worker has for other servers, as bindholed-sync.service does", runSync)
 	c.jobWith(flags, "get",
 		"print the setting with this `key`, like bind.zone_dir, and exit", getSetting)
 	c.jobWith(flags, "add-include",

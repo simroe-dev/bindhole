@@ -41,6 +41,14 @@ the query log](features.md) are described on a page of their own.
 | `PUT /api/statistics`                              | admin or token   | turn counting on or off                  |
 | `GET /api/querylog`                                | session or token | newest queries, also `?zone=&limit=`     |
 | `PUT /api/querylog`                                | admin or token   | turn the query log on or off             |
+| `GET /api/cluster`                                 | session or token | servers of the cluster, conflicts        |
+| `POST /api/cluster/invite`                         | admin or token   | a join string for one new server         |
+| `POST /api/cluster/membership`                     | admin or token   | join a cluster, or show what would change |
+| `DELETE /api/cluster/membership`                   | admin or token   | leave the cluster                        |
+| `DELETE /api/cluster/members/{id}`                 | admin or token   | remove another server                    |
+
+`POST /api/cluster/join` and `POST /api/cluster/sync` are for the other servers of a cluster.
+They need no login, as their messages are sealed with the keys of the servers.
 
 A session is that of the admin, or of a viewer, who can only read, with `GET` requests, and
 log out.
@@ -271,3 +279,30 @@ the options that are set elsewhere can be edited, and not `listen-on` and
 
 `POST /api/bind/restart` first checks the configuration and all zones, and refuses
 the restart if `named` might not come back.
+
+## Clusters
+
+Several bindhole servers can share their zones, records, locks, defaults for new zones, web
+passwords and the options `allow-query`, `allow-recursion`, `allow-transfer`, `rate-limit`,
+`recursion` and `version`. Each of them can change these, and all give a zone the same
+serial. They need TLS, clocks set by NTP, and a way to reach each other's web UI port.
+
+```console
+$ echo '{}' | sudo bindholed --api "POST cluster/invite"      # on a server of the cluster
+$ echo '{"join": "bindhole-join:…"}' |                          # on the new one
+    sudo bindholed --api "POST cluster/membership"
+```
+
+The first request on the new server only says what would change: `replaced` are zones that
+the cluster has too, whose records replace the ones here, `added` are zones that only this
+server has, which all servers get, and `options` and `passwords` say which settings the
+cluster's take the place of. Send it again with `"confirm": true` to join. A join string
+works once, for an hour, and holds a secret: pipe it in, as other users can see the arguments
+of a command. If the other servers cannot reach this one at the address that it connects
+from, add `"url": "https://ns2.example.com:8443"`.
+
+A change is shared when it is applied: after `bindhole reload` or "Apply changes". Locks,
+defaults and passwords are shared at once. Where two servers have changed the same records
+without knowing of each other, the later change wins, and the other one is listed in
+`conflicts`. A zone with changes that are not applied on a server waits there for them.
+

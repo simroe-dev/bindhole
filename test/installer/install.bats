@@ -146,8 +146,9 @@ detect() {
         check 0 systemctl is-active "${service}"
         check 0 systemctl is-enabled "${service}"
     done
-    check 0 systemctl is-active bindholed-worker bindholed-helper
+    check 0 systemctl is-active bindholed-worker bindholed-helper bindholed-sync
     [[ "$(getent passwd bindhole-web)" == *:/usr/sbin/nologin ]]
+    [[ "$(getent passwd bindhole-sync)" == *:/usr/sbin/nologin ]]
     for key in named_conf zone_conf zone_dir; do
         settings+=" $(bindholed --get "bind.${key}")"
     done

@@ -219,7 +219,10 @@ func TestOnlyLoginIsPublic(t *testing.T) {
 		c.expect(401, "unauthorized", method, path, "", "Cookie", cookieName+"=")
 		c.expect(401, "unauthorized", method, path, "", "Authorization", "Bearer wrong")
 	}
-	if want := []string{"POST /api/auth", "GET /api/auth/session"}; !slices.Equal(public, want) {
+	// The last two are for other servers of a cluster, whose sealed messages prove who they are.
+	want := []string{"POST /api/auth", "GET /api/auth/session",
+		"POST /api/cluster/join", "POST /api/cluster/sync"}
+	if !slices.Equal(public, want) {
 		t.Errorf("routes without a login: %q, want %q", public, want)
 	}
 	if calls := s.named.(*fakeNamed).calls; calls != nil {

@@ -16,6 +16,7 @@ import (
 
 	"bindhole/engine/internal/auth"
 	"bindhole/engine/internal/bind"
+	"bindhole/engine/internal/share"
 )
 
 // Named controls the BIND server. bind.Rndc and bind.Service implement it
@@ -64,6 +65,7 @@ type Options struct {
 	StatisticsPort uint16        // for the statistics channel that bindhole adds
 	Dig            bind.Dig      // asks named what it answers
 	Share          Sharer        // nil without a cluster
+	Cluster        Cluster       // for the routes of a cluster; nil without any
 
 	Token          string    // the API token of the CLI
 	RemoteToken    bool      // the token also works from other hosts
@@ -88,6 +90,7 @@ type handlers struct {
 	dig            bind.Dig
 	statisticsPort uint16
 	share          Sharer
+	cluster        Cluster
 }
 
 func newHandlers(o Options) *handlers {
@@ -102,6 +105,7 @@ func newHandlers(o Options) *handlers {
 		dig:            o.Dig,
 		statisticsPort: o.StatisticsPort,
 		share:          cmp.Or[Sharer](o.Share, alone{}),
+		cluster:        o.Cluster,
 	}
 }
 
@@ -123,7 +127,9 @@ func (s *handlers) did(need bind.Need, start time.Time) {
 type server struct {
 	*handlers
 	*gate
-	mux http.ServeMux
+	mux       http.ServeMux
+	peerLimit auth.LoginLimiter // of other servers whose messages are refused
+	peering   chan struct{}     // one for each message of another server being read
 }
 
 // access says who may use a route.
@@ -178,6 +184,13 @@ func (s *server) routes() []route {
 		{"POST /api/bind/reload", admin, s.bindReload},
 		{"POST /api/bind/reconfig", admin, s.bindReconfig},
 		{"POST /api/bind/restart", admin, s.bindRestart},
+		{"GET /api/cluster", viewer, s.clusterRoute(s.clusterStatus)},
+		{"POST /api/cluster/invite", admin, s.clusterRoute(s.invite)},
+		{"POST /api/cluster/membership", admin, s.clusterRoute(s.joinCluster)},
+		{"DELETE /api/cluster/membership", admin, s.clusterRoute(s.leaveCluster)},
+		{"DELETE /api/cluster/members/{id}", admin, s.clusterRoute(s.removeMember)},
+		{"POST /api/cluster/join", anyone, s.clusterRoute(s.peerJoin)},
+		{"POST /api/cluster/sync", anyone, s.clusterRoute(s.peerSync)},
 	}
 }
 
@@ -198,7 +211,10 @@ func NewReader(o Options) http.Handler {
 }
 
 func newServer(o Options) *server {
-	s := &server{handlers: newHandlers(o), gate: newGate(o)}
+	s := &server{handlers: newHandlers(o), gate: newGate(o), peering: make(chan struct{}, atOnce)}
+	if o.Cluster != nil {
+		o.Cluster.Attach(s.gate)
+	}
 	for _, rt := range s.routes() {
 		s.mux.HandleFunc(rt.pattern, func(w http.ResponseWriter, r *http.Request) {
 			if s.authorize(w, r, rt.access) {
@@ -312,6 +328,14 @@ var errorStatus = map[string]int{
 	bind.ZoneRejected:      http.StatusUnprocessableEntity,
 	bind.ConfigRejected:    http.StatusUnprocessableEntity,
 	bind.NoAnswer:          http.StatusBadGateway,
+	share.NeedsTLS:         http.StatusConflict,
+	share.NotInCluster:     http.StatusConflict,
+	share.InCluster:        http.StatusConflict,
+	share.BadJoin:          http.StatusBadRequest,
+	share.Refused:          http.StatusForbidden,
+	share.Unreachable:      http.StatusBadGateway,
+	share.NoSuchServer:     http.StatusNotFound,
+	share.Unapplied:        http.StatusConflict,
 }
 
 func bindError(w http.ResponseWriter, r *http.Request, err error) {

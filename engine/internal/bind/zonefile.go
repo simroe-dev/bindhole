@@ -181,15 +181,23 @@ func (s *Zones) Create(ctx context.Context, name string, soa SOA, defaultTTL uin
 	if err := s.checkGuardrails(ctx, &Zone{name: z.name}, z); err != nil {
 		return nil, err
 	}
-	if err := s.createZone(ctx, zone, z, 0); err != nil {
+	if err := s.createZone(ctx, zone, z, s.after(zone, 0)); err != nil {
 		return nil, err
 	}
 	return z, nil
 }
 
-// createZone serves Create, Import and the revival of a deleted zone. highest is
-// a serial of the zone that is known from elsewhere, or 0.
-func (s *Zones) createZone(ctx context.Context, zone string, z *Zone, highest uint32) error {
+// serialRule chooses the serial of a new zone, under its lock.
+type serialRule func() (uint32, error)
+
+// after chooses a serial newer than all that the zone had, and than highest, which is one
+// known from elsewhere, or 0.
+func (s *Zones) after(zone string, highest uint32) serialRule {
+	return func() (uint32, error) { return s.serialAfterBackups(zone, highest) }
+}
+
+// createZone serves Create, Import, Adopt and the revival of a deleted zone.
+func (s *Zones) createZone(ctx context.Context, zone string, z *Zone, next serialRule) error {
 	unlock, err := s.StateDir.lockZone(ctx, zone)
 	if err != nil {
 		return err
@@ -203,7 +211,7 @@ func (s *Zones) createZone(ctx context.Context, zone string, z *Zone, highest ui
 		return err
 	}
 	// Under the lock, so that no delete can add a newer serial meanwhile.
-	serial, err := s.serialAfterBackups(zone, highest)
+	serial, err := next()
 	if err != nil {
 		return err
 	}
@@ -390,6 +398,18 @@ func (s *Zones) Update(ctx context.Context, name string, change func(*Zone) erro
 // Delete removes a zone from named.conf, then its file, which stays in the
 // backups. It returns the zone as it was.
 func (s *Zones) Delete(ctx context.Context, name string) (*Zone, error) {
+	return s.remove(ctx, name, func(z *Zone) error {
+		if err := s.refuseIfLocked(z.Name()); err != nil {
+			return err
+		}
+		return s.checkGuardrails(ctx, z, nil)
+	})
+}
+
+// remove deletes a zone if may allows it.
+func (s *Zones) remove(
+	ctx context.Context, name string, may func(*Zone) error,
+) (*Zone, error) {
 	unlock, err := s.lock(ctx, name)
 	if err != nil {
 		return nil, err
@@ -399,10 +419,7 @@ func (s *Zones) Delete(ctx context.Context, name string) (*Zone, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := s.refuseIfLocked(z.Name()); err != nil {
-		return nil, err
-	}
-	if err := s.checkGuardrails(ctx, z, nil); err != nil {
+	if err := may(z); err != nil {
 		return nil, err
 	}
 	unlockConf, err := s.StateDir.lock(ctx)

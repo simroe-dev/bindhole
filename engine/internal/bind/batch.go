@@ -73,6 +73,11 @@ func (z *Zone) Apply(changes []Change) ([]Effect, error) {
 	if err := checkSize(changes); err != nil {
 		return nil, err
 	}
+	return z.apply(changes)
+}
+
+// apply is Apply for changes of bindhole itself, which may be more than a request can have.
+func (z *Zone) apply(changes []Change) ([]Effect, error) {
 	b := z.newBatch()
 	if err := b.runDraft(changes); errors.Is(err, errUnsure) {
 		b = z.newBatch() // slower, but it finds the change that the file does not allow

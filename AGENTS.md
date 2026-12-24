@@ -11,13 +11,15 @@ it safely edits zone files and `named.conf`, validates and applies changes via
 
 - `Makefile` — the container entry point; every target runs in an OCI image via `$(CONTAINER)` (default podman)
 - `Dockerfile` — multi-stage build of the binary (web → engine with embedded dist)
-- `engine/cmd/bindholed/` — daemon entry point: the web process, with `--worker` the worker and with `--helper` the helper; one-time jobs for the installer (`--get`, `--add-include`, `--remove-include`), and `--ask` and `--api` for the `bindhole` command
+- `engine/cmd/bindholed/` — daemon entry point: the web process, with `--worker` the worker, with `--helper` the helper and with `--sync` the sync process; one-time jobs for the installer (`--get`, `--add-include`, `--remove-include`), and `--ask` and `--api` for the `bindhole` command
 - `engine/internal/worker/` — what the web process gets from the worker: the TLS certificate; `engine/internal/api/forward.go` passes the requests on
 - `engine/internal/helper/` — the orders that the helper takes from the worker, and the open ports that it gives to the web process
 - `engine/internal/socket/` — the unix sockets between them, and who may connect
 - `engine/internal/safefile/` — writes files whole, with the right access
 - `engine/internal/cluster/` — what the servers of a cluster share, and how their writes merge; no I/O
-- `engine/internal/share/` — publishes what this server changes into that shared state, once named uses it
+- `engine/internal/share/` — this server's part in a cluster: publishes what it changes once named uses it, writes what others change into the files, and joins and syncs
+- `engine/internal/seal/` — the keys, sealed messages and join strings of a cluster
+- `engine/internal/courier/` — sends the worker's messages to other servers, from the sync process
 - `engine/internal/config/` — TOML config loading + validation
 - `engine/internal/api/` — REST handlers, one file per area; `gate.go` decides who may do what
 - `engine/internal/auth/` — argon2id password hash, sessions + CSRF, bearer API token
@@ -55,7 +57,7 @@ it safely edits zone files and `named.conf`, validates and applies changes via
 
 ## PR instructions
 
-- v1 scope is zones + records CRUD, history and restore of zones, record locks, change guardrails, defaults for new zones, zone file import and export, named.conf options editing, rndc control, record tests, query statistics, the query log, and installing and updating from GitHub releases.
+- v1 scope is zones + records CRUD, history and restore of zones, record locks, change guardrails, defaults for new zones, clusters of servers that share them, zone file import and export, named.conf options editing, rndc control, record tests, query statistics, the query log, and installing and updating from GitHub releases.
 - Stability comes before features: prefer conservative, well-tested changes; every write path is validate-before-commit.
 - Never pass user-supplied strings through a shell. All external calls (`rndc`, `named-checkzone`, `named-checkconf`, `dig`, `systemctl`) go through `exec.Command` argument arrays.
 - Match the existing style of surrounding code: Go via gofmt, bash shellcheck-clean with quoted variables, web via prettier/eslint.
@@ -64,9 +66,10 @@ it safely edits zone files and `named.conf`, validates and applies changes via
 
 ## Security considerations
 
-- `bindholed` is three processes: the web process, the worker and the helper. Use these names. The web process runs as `bindhole-web`, and passes everything under `/api/` on, without looking at it. The worker (`--worker`) checks every login, session and token, and edits BIND's files; quote and validate everything, and treat all API input as untrusted. What it does for requests without a login has to stay as little as possible.
+- `bindholed` is four processes: the web process, the worker, the helper and the sync process. Use these names. The web process runs as `bindhole-web`, and passes everything under `/api/` on, without looking at it. The worker (`--worker`) checks every login, session and token, and edits BIND's files; quote and validate everything, and treat all API input as untrusted. What it does for requests without a login has to stay as little as possible.
 - The worker is root, but its unit must keep it from becoming root of the system: it writes only to the directories in `ReadWritePaths`, and reaches neither systemd nor D-Bus. Nothing that root runs or trusts may be in those directories. Its unit leaves `/run` empty but for what it binds in, as a read-only mount keeps nobody from connecting to a socket: a new need is bound in there, with a test in "The worker cannot become root". The worker keeps its signals to itself with Landlock (`confine.go`). What needs more is an order to the helper (`--helper`), which has to stay small, check each order by itself, and never take a path, unit or program from the worker.
 - The worker runs the programs of BIND as BIND's user (`bind.Account`). A new external program has to do so, too.
+- The worker has no network. The sync process (`bindholed --sync`, user `bindhole-sync`, no capabilities) sends its messages to the other servers of a cluster: give it no secrets, as messages are sealed (`seal`). `/api/cluster/join` and `/api/cluster/sync` need no login, so they must do nothing before the sealed message opens, and stay limited in size and rate. A server of the cluster is trusted with everything, and one that is removed must never come back.
 - The web process is what attackers reach first, so the worker must not trust it with more than it needs. Without a login, it gets only the TLS certificate with its key from the worker, and its open ports from the helper: add no secret there. The worker believes only what that process alone sees: the addresses of a connection, and whether it has TLS (`api.Forward`). So it answers only on `/run/bindhole/worker.sock` (`root:bindhole-web`, 0660, and the user is checked).
 - Zone and `named.conf` writes are gated: temp file → `named-check*` → atomic rename, with timestamped backups in `/var/lib/bindhole/backups/`. Never write a zone file in place, and never skip the validation gate.
 - `named` is not trusted with root's files: on Fedora and openSUSE it can create files next to the zone directory. Set owner, mode and attributes of a new file through the open file (`safefile.Access`), never by its path, and refuse a zone directory that others than root can change (`checkDir`).

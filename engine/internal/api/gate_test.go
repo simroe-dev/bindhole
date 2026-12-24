@@ -32,7 +32,9 @@ func TestViewerOnlyLooks(t *testing.T) {
 	for _, rt := range newServer(o).routes() {
 		reads := rt.pattern[:4] == "GET "
 		ends := rt.pattern == "DELETE /api/auth" || rt.pattern == "POST /api/auth"
-		if (rt.access == admin) == (reads || ends) {
+		// Other servers prove who they are by sealed messages.
+		peers := rt.pattern == "POST /api/cluster/join" || rt.pattern == "POST /api/cluster/sync"
+		if (rt.access == admin) == (reads || ends || peers) {
 			t.Errorf("%s has the access %d", rt.pattern, rt.access)
 		}
 	}

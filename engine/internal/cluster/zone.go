@@ -61,12 +61,25 @@ type Lock struct {
 // Zone is what the registers of a zone make: what named serves.
 type Zone struct {
 	Exists   bool
+	Deleted  bool // there was one
 	Serial   uint32
 	Settings json.RawMessage
 	Sets     map[Name]RRSet
 	Locks    map[Name]string // the comments of the active locks
 	Shadowed []Loser         // written, but kept out by a rule
 }
+
+// Written is when what a name and type serves was written.
+func (s *Space) Written(name Name) Stamp {
+	stamp := s.Registers[rrKey(name)].Stamp
+	if lock, ok := s.Registers[lockKey(name)]; ok && lock.Stamp.Compare(stamp) > 0 {
+		return lock.Stamp
+	}
+	return stamp
+}
+
+// SettingsWritten is when the SOA values were written.
+func (s *Space) SettingsWritten() Stamp { return s.Registers[settingsKey].Stamp }
 
 // served is what a name and type serves, and the write that this comes from.
 type served struct {
@@ -90,7 +103,7 @@ func (s *Space) Zone() Zone {
 		return Zone{}
 	}
 	if !s.alive(life) {
-		return Zone{Shadowed: s.unseenByDeletion(life)}
+		return Zone{Deleted: true, Shadowed: s.unseenByDeletion(life)}
 	}
 	names := s.names(life)
 	z := Zone{

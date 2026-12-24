@@ -222,3 +222,45 @@ func TestDismissedConflictIsGoneEverywhere(t *testing.T) {
 		t.Error("the servers share different values")
 	}
 }
+
+// B has merged A's change, but its files do not show it yet.
+func TestUnseenByTheWriterIsAConflict(t *testing.T) {
+	a, b := pair(t)
+	seen := b.State.Zones[zone].VV.Join(nil)
+	a.SetSets(zone, map[Name]RRSet{www: set("192.0.2.10")})
+	pull(t, b, a)
+	b.At(zone, seen).SetSets(map[Name]RRSet{www: set("192.0.2.20")})
+	check(t, a, b, "@ NS ns.; www A 192.0.2.20", `rr www A {"data":[["192.0.2.10"]],"ttl":null}`)
+}
+
+func TestUnseenByADeletionIsListed(t *testing.T) {
+	a, b := pair(t)
+	seen := b.State.Zones[zone].VV.Join(nil)
+	a.SetSets(zone, map[Name]RRSet{www: set("192.0.2.10")})
+	pull(t, b, a)
+	b.At(zone, seen).Delete()
+	check(t, a, b, "", `rr www A {"data":[["192.0.2.10"]],"ttl":null}`)
+}
+
+func TestRevertListsWhatItDrops(t *testing.T) {
+	a, b := pair(t)
+	a.SetSets(zone, map[Name]RRSet{www: set("192.0.2.10")})
+	a.Revert(zone, map[Name]RRSet{www: set("192.0.2.1")})
+	check(t, a, b, "@ NS ns.; www A 192.0.2.1", `rr www A {"data":[["192.0.2.10"]],"ttl":null}`)
+}
+
+func TestRemovedServerStaysOut(t *testing.T) {
+	a, b := pair(t)
+	a.SetMember("b", Member{Name: "b"})
+	a.SetMember("c", Member{Name: "c"})
+	exchange(t, a, b)
+	a.RemoveMember("c")
+	b.SetMember("c", Member{Name: "c again"}) // a later write does not bring it back
+	check(t, a, b, "@ NS ns.; www A 192.0.2.1")
+	if _, ok := b.State.Members()["c"]; ok || !b.State.Removed("c") {
+		t.Errorf("c is still a member: %v", b.State.Members())
+	}
+	if _, ok := b.State.Members()["b"]; !ok {
+		t.Error("b is not a member")
+	}
+}

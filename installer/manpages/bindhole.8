@@ -18,7 +18,11 @@ and
 check every change before BIND can see it. The service
 .B bindholed\-helper
 does the few things that need all rights of root: it opens the ports, saves passwords,
-restarts BIND, and writes the files of BIND that are right in /etc. The command
+restarts BIND, and writes the files of BIND that are right in /etc. The service
+.B bindholed\-sync
+runs as the user
+.BR bindhole\-sync
+and sends the messages of a cluster to its other servers. The command
 .B bindhole
 controls it and BIND from the command line.
 .PP
@@ -248,6 +252,7 @@ services through /run. For the rest
 it asks the helper, which takes four orders and no others. Someone who takes over
 the web interface gets nothing from the worker without a login, but sees the passwords of
 those who log in from then on, and has the key of the TLS certificate.
+The sync service only carries messages that the worker seals, which it cannot read.
 .PP
 Without
 .BR tls ,

@@ -43,7 +43,7 @@ works() {
     check 0 install_new
     [[ "$(</etc/bindhole/bindhole.conf)" == "${config}" ]]
     [[ "$(bindholed --get tls)" == true ]]
-    check 0 systemctl is-active bindholed bindholed-worker bindholed-helper
+    check 0 systemctl is-active bindholed bindholed-worker bindholed-helper bindholed-sync
     works
     # The first change of a zone that the old version has made.
     api POST zones/kept.test/records '{"name": "www", "type": "A", "data": ["192.0.2.80"]}' >/dev/null
@@ -62,7 +62,7 @@ works() {
     works
     check 0 systemctl is-active bindholed
     check 0 install_new
-    check 0 systemctl is-active bindholed bindholed-worker bindholed-helper
+    check 0 systemctl is-active bindholed bindholed-worker bindholed-helper bindholed-sync
     works
 }
 

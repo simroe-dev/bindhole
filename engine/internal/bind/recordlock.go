@@ -83,9 +83,7 @@ func (s *Zones) LockRecords(ctx context.Context, zone string, want RecordLock) (
 			"The %s records of %s are locked already.", l.Type, l.Name)
 	}
 	locks = append(locks, l)
-	slices.SortFunc(locks, func(a, b RecordLock) int {
-		return cmp.Or(cmp.Compare(a.Name, b.Name), cmp.Compare(a.Type, b.Type))
-	})
+	slices.SortFunc(locks, compareLocks)
 	return l, s.StateDir.saveRecordLocks(z.Name(), locks)
 }
 
@@ -113,6 +111,32 @@ func (s *Zones) UnlockRecords(ctx context.Context, zone string, which RecordLock
 		return refuse(LockNotFound, "The %s records of %s are not locked.", l.Type, l.Name)
 	}
 	return s.StateDir.saveRecordLocks(z.Name(), slices.Delete(locks, i, i+1))
+}
+
+// SetRecordLocks replaces the locks of a zone by those that the servers of a cluster keep.
+func (s *Zones) SetRecordLocks(ctx context.Context, name string, locks []RecordLock) error {
+	unlock, err := s.lock(ctx, name)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	_, z, err := s.load(name)
+	if err != nil {
+		return err
+	}
+	checked := make([]RecordLock, len(locks))
+	for i, l := range locks {
+		if checked[i], err = z.checkRecordLock(l); err != nil {
+			return err
+		}
+	}
+	slices.SortFunc(checked, compareLocks)
+	return s.StateDir.saveRecordLocks(z.Name(), checked)
+}
+
+// compareLocks orders locks as they are kept, by name and type.
+func compareLocks(a, b RecordLock) int {
+	return cmp.Or(cmp.Compare(a.Name, b.Name), cmp.Compare(a.Type, b.Type))
 }
 
 // lockedSet is what one lock keeps.

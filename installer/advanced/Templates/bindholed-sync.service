@@ -1,0 +1,50 @@
+# Each new version of bindhole replaces this file. To change the service:
+# systemctl edit bindholed-sync
+#
+# It sends what bindholed-worker.service has for the other servers of a cluster, as a user
+# without any rights: the worker has no network. Without a cluster, it only waits. It cannot
+# read what it sends, as the worker seals it.
+
+[Unit]
+Description=bindhole, sends messages to the other servers of a cluster
+Documentation=man:bindhole(8)
+Requires=bindholed-worker.service
+After=network.target bindholed-worker.service
+# A stop or restart of bindholed takes it along.
+PartOf=bindholed.service
+
+[Service]
+Type=notify
+User=bindhole-sync
+Group=bindhole-sync
+# An older bindhole has no sync process. After going back to one, nothing starts here.
+ExecCondition=/bin/sh -c 'exec /usr/local/bin/bindholed --sync --version >/dev/null 2>&1'
+ExecStart=/usr/local/bin/bindholed --sync
+Restart=on-failure
+RestartSec=5
+# It connects to other servers, and to the socket of the worker.
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+CapabilityBoundingSet=
+InaccessiblePaths=-/run/dbus
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadOnlyPaths=/run
+ProtectHome=yes
+ProtectProc=invisible
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectClock=yes
+ProtectControlGroups=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+SystemCallErrorNumber=EPERM
