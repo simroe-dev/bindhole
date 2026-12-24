@@ -1,8 +1,8 @@
 # REST API
 
 The web UI uses this API, and scripts can use it too. [History, locks,
-zone files, testing records, rate limiting, statistics and the query
-log](features.md) are described on a page of their own.
+guardrails, defaults for new zones, zone files, testing records, rate limiting, statistics and
+the query log](features.md) are described on a page of their own.
 
 | Request                                            | Credentials      | What it does                             |
 |----------------------------------------------------|------------------|------------------------------------------|
@@ -19,6 +19,8 @@ log](features.md) are described on a page of their own.
 | `PUT /api/config/named`                            | admin or token   | change some of them                      |
 | `GET /api/zones`                                   | session or token | list the zones                           |
 | `POST /api/zones`                                  | admin or token   | create a zone                            |
+| `GET /api/zone-defaults`                           | session or token | what new zones get                       |
+| `PUT /api/zone-defaults`                           | admin or token   | change it                                |
 | `GET /api/zones/{zone}`                            | session or token | settings and warnings of a zone          |
 | `PUT /api/zones/{zone}`                            | admin or token   | change its SOA record and default TTL    |
 | `DELETE /api/zones/{zone}`                         | admin or token   | delete it, but keep a backup             |
@@ -106,7 +108,12 @@ $ curl -H "Authorization: Bearer $token" -H "Content-Type: application/json" \
 A new zone needs an `NS` record for itself. `default_ttl` and the fields of `soa`
 (`mname`, `rname`, `refresh`, `retry`, `expire`, `minimum`) are optional. Only a
 reverse zone like `2.0.192.in-addr.arpa` needs the `rname`, which is the mail
-address of the admin with a dot in place of the `@`.
+address of the admin with a dot in place of the `@`. The
+[defaults for new zones](features.md#defaults-for-new-zones) fill in what is missing,
+also the `NS` records if they have name servers.
+
+[Guardrails](features.md#guardrails) refuse changes that look like mistakes, with the error
+`guardrail`. `?ignore_guardrails=true` on the same request makes the change anyway.
 
 `named` serves a change after the next `POST /api/bind/reload`. For a new or
 deleted zone, `POST /api/bind/reconfig` is enough, and faster. But if you create
@@ -147,6 +154,8 @@ strings:
   one without them, BIND 9.18 does not.
 - Records of other types, and records written in a way that bindhole cannot
   write back, are in the list as well, marked with `read_only`.
+- A record that breaks a [guardrail](features.md#guardrails) has a `problem`, a sentence
+  about what is wrong with it.
 
 Comments and the layout of a zone file survive every change, except for a comment
 behind a record that you delete. If bindhole is not sure that it reads a file like

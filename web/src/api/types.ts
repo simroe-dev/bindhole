@@ -58,6 +58,7 @@ export interface DnsRecord extends RecordInput {
   id: string; // depends on the content, so it changes with it
   read_only?: boolean;
   lock?: RecordLock; // that keeps the record as it is
+  problem?: string; // what about it breaks a guardrail
 }
 
 /** A change of a zone, and the zone as it was until then. */
@@ -124,6 +125,17 @@ export interface NamedOptions {
   hostname: string | null; // the same
   "server-id": string | null; // the same, or "hostname" for the server's name
   "rate-limit": RateLimit | null;
+}
+
+/** What a new zone gets where the request for it says nothing. */
+export interface ZoneDefaults {
+  name_servers: string[]; // full names, like ns1.example.com.
+  rname: string; // the admin's mail address as a name, or ""
+  default_ttl: number;
+  refresh: number;
+  retry: number;
+  expire: number;
+  minimum: number;
 }
 
 /** A record as named answers it. */

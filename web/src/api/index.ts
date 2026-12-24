@@ -13,6 +13,7 @@ import type {
   RecordLock,
   Statistics,
   Zone,
+  ZoneDefaults,
   ZoneHistory,
   ZoneInput,
   ZoneItem,
@@ -24,6 +25,39 @@ const recordPath = (zone: string, id: string) =>
 // For all zones without a name.
 const ofZone = (zone: string) =>
   zone ? `?${new URLSearchParams({ zone })}` : "";
+
+// The changes of zones that a guardrail can refuse; the query confirms them.
+// Exemption: no result type, as ZoneApi is the one that this has.
+function zoneChanges(query: string) {
+  return {
+    createZone: (zone: NewZone) =>
+      request<Zone>("POST", `/zones${query}`, zone),
+    deleteZone: (zone: string) =>
+      request<void>("DELETE", `${zonePath(zone)}${query}`),
+    restoreVersion: (zone: string, version: string) =>
+      request<Zone>(
+        "POST",
+        `${zonePath(zone)}/history/${encodeURIComponent(version)}/restore${query}`,
+      ),
+    addRecord: (zone: string, record: RecordInput) =>
+      request<DnsRecord>("POST", `${zonePath(zone)}/records${query}`, record),
+    replaceRecord: (zone: string, id: string, record: RecordInput) =>
+      request<DnsRecord>("PUT", `${recordPath(zone, id)}${query}`, record),
+    deleteRecord: (zone: string, id: string) =>
+      request<void>("DELETE", `${recordPath(zone, id)}${query}`),
+    changeRecords: (zone: string, changes: RecordChange[]) =>
+      request<{ records: DnsRecord[] }>(
+        "POST",
+        `${zonePath(zone)}/records:batch${query}`,
+        { changes },
+      ),
+  };
+}
+
+export type ZoneApi = ReturnType<typeof zoneChanges>;
+export const zoneApi = zoneChanges("");
+/** The same changes, confirmed by the user after a guardrail refused them. */
+export const confirmedZoneApi = zoneChanges("?ignore_guardrails=true");
 
 /** The REST API of bindholed, as in docs/api.md and docs/features.md. */
 export const api = {
@@ -55,11 +89,12 @@ export const api = {
 
   listZones: async () =>
     (await request<{ zones: ZoneItem[] }>("GET", "/zones")).zones,
-  createZone: (zone: NewZone) => request<Zone>("POST", "/zones", zone),
+  getZoneDefaults: () => request<ZoneDefaults>("GET", "/zone-defaults"),
+  setZoneDefaults: (defaults: ZoneDefaults) =>
+    request<ZoneDefaults>("PUT", "/zone-defaults", defaults),
   getZone: (zone: string) => request<Zone>("GET", zonePath(zone)),
   updateZone: (zone: string, change: ZoneInput) =>
     request<Zone>("PUT", zonePath(zone), change),
-  deleteZone: (zone: string) => request<void>("DELETE", zonePath(zone)),
 
   listDeletedZones: async () =>
     (await request<{ zones: string[] }>("GET", "/deleted-zones")).zones,
@@ -69,11 +104,6 @@ export const api = {
       `${zonePath(zone)}/history` +
         (before ? `?before=${encodeURIComponent(before)}` : ""),
     ),
-  restoreVersion: (zone: string, version: string) =>
-    request<Zone>(
-      "POST",
-      `${zonePath(zone)}/history/${encodeURIComponent(version)}/restore`,
-    ),
 
   listRecords: async (zone: string) =>
     (
@@ -82,18 +112,6 @@ export const api = {
         `${zonePath(zone)}/records`,
       )
     ).records,
-  addRecord: (zone: string, record: RecordInput) =>
-    request<DnsRecord>("POST", `${zonePath(zone)}/records`, record),
-  replaceRecord: (zone: string, id: string, record: RecordInput) =>
-    request<DnsRecord>("PUT", recordPath(zone, id), record),
-  deleteRecord: (zone: string, id: string) =>
-    request<void>("DELETE", recordPath(zone, id)),
-  changeRecords: (zone: string, changes: RecordChange[]) =>
-    request<{ records: DnsRecord[] }>(
-      "POST",
-      `${zonePath(zone)}/records:batch`,
-      { changes },
-    ),
 
   listLocks: async (zone: string) =>
     (await request<{ locks: RecordLock[] }>("GET", `${zonePath(zone)}/locks`))

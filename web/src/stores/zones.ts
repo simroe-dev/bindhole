@@ -1,6 +1,6 @@
 import { defineStore } from "pinia";
 import { computed } from "vue";
-import { api } from "../api";
+import { api, type ZoneApi } from "../api";
 import type { NewZone, Zone } from "../api/types";
 import { useLoad } from "../lib/task";
 import { useBindStore } from "./bind";
@@ -20,20 +20,24 @@ export const useZonesStore = defineStore("zones", () => {
       ) ?? 0,
   );
 
-  async function create(zone: NewZone): Promise<Zone> {
-    const created = await api.createZone(zone);
+  async function create(zone: NewZone, via: ZoneApi): Promise<Zone> {
+    const created = await via.createZone(zone);
     void useBindStore().load();
     return created;
   }
 
-  async function remove(name: string): Promise<void> {
-    await api.deleteZone(name);
+  async function remove(name: string, via: ZoneApi): Promise<void> {
+    await via.deleteZone(name);
     void useBindStore().load();
     await load();
   }
 
-  async function restore(name: string, version: string): Promise<void> {
-    await api.restoreVersion(name, version);
+  async function restore(
+    name: string,
+    version: string,
+    via: ZoneApi,
+  ): Promise<void> {
+    await via.restoreVersion(name, version);
     void useBindStore().load();
   }
 

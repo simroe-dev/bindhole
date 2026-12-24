@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, reactive } from "vue";
+import type { ZoneApi } from "../api";
 import type { DnsRecord, RecordInput } from "../api/types";
 import { fullName, isReverse, ownerName } from "../lib/names";
 import { formValues, recordData, recordTypes } from "../lib/records";
@@ -13,7 +14,7 @@ const props = defineProps<{
   defaultTtl: number | undefined;
   records: DnsRecord[]; // all of the zone
   record: DnsRecord | null; // to change, or null for a new one
-  save: (record: RecordInput) => Promise<unknown>;
+  save: (record: RecordInput, via: ZoneApi) => Promise<unknown>;
 }>();
 defineEmits<{ close: [] }>();
 
@@ -71,13 +72,18 @@ const ttlHint = computed(() => {
 // People copy texts from zone files, where they have quotes.
 const isQuoted = (text: string) => /^\s*".*"\s*$/s.test(text);
 
-const submit = () =>
-  props.save({
-    name: name.value,
-    type: form.type,
-    data: form.type === "TXT" ? form.data : recordData(form.type, form.data),
-    ttl: form.ttl === "" ? null : form.ttl,
-  });
+function submit(via: ZoneApi): Promise<unknown> {
+  const { type } = form;
+  return props.save(
+    {
+      name: name.value,
+      type,
+      data: type === "TXT" ? form.data : recordData(type, form.data),
+      ttl: form.ttl === "" ? null : form.ttl,
+    },
+    via,
+  );
+}
 </script>
 
 <template>

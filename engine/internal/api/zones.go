@@ -69,6 +69,36 @@ func (s *handlers) writeZone(w http.ResponseWriter, r *http.Request, status int,
 	}{z.Name(), s.zones.File(z.Name()), z.DefaultTTL(), z.SOA(), len(z.Records("", "")), warnings})
 }
 
+func (s *handlers) getZoneDefaults(w http.ResponseWriter, r *http.Request) {
+	defaults, err := s.zones.Defaults()
+	if err != nil {
+		bindError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, defaults)
+}
+
+// setZoneDefaults changes the defaults in the request and leaves the others alone.
+func (s *handlers) setZoneDefaults(w http.ResponseWriter, r *http.Request) {
+	defaults, err := s.zones.Defaults()
+	if err != nil {
+		bindError(w, r, err)
+		return
+	}
+	if !readJSON(w, r, &defaults) {
+		return
+	}
+	if defaults.NameServers == nil {
+		defaults.NameServers = []string{} // null means none, too
+	}
+	if err := s.zones.SetDefaults(defaults); err != nil {
+		bindError(w, r, err)
+		return
+	}
+	slog.Info("defaults for new zones changed", "client", clientAddr(r))
+	writeJSON(w, http.StatusOK, defaults)
+}
+
 // soaInput has the fields of the SOA record that a user can set. The serial is
 // not among them, as every change sets it.
 type soaInput struct {
@@ -119,13 +149,17 @@ func (s *handlers) createZone(w http.ResponseWriter, r *http.Request) {
 		s.importZone(w, r, body)
 		return
 	}
-	// The defaults follow the advice in RFC 1912 and, for the last one, RFC 2308.
-	soa := bind.SOA{Refresh: 14400, Retry: 3600, Expire: 1209600, Minimum: 3600}
-	ttl := uint32(3600)
+	defaults, err := s.zones.Defaults()
+	if err != nil {
+		bindError(w, r, err)
+		return
+	}
+	soa, ttl := defaults.SOA(), defaults.DefaultTTL
 	body.SOA.apply(&soa)
 	set(&ttl, body.DefaultTTL)
+	records := defaults.WithNameServers(body.Name, body.Records)
 
-	z, err := s.zones.Create(context.WithoutCancel(r.Context()), body.Name, soa, ttl, body.Records)
+	z, err := s.zonesFor(r).Create(context.WithoutCancel(r.Context()), body.Name, soa, ttl, records)
 	if err != nil {
 		bindError(w, r, err)
 		return
@@ -147,7 +181,7 @@ func (s *handlers) importZone(w http.ResponseWriter, r *http.Request, body newZo
 			"The zone file is larger than 1 MiB.")
 		return
 	}
-	z, err := s.zones.Import(context.WithoutCancel(r.Context()), body.Name, *body.File)
+	z, err := s.zonesFor(r).Import(context.WithoutCancel(r.Context()), body.Name, *body.File)
 	if err != nil {
 		bindError(w, r, err)
 		return
@@ -191,7 +225,7 @@ func (s *handlers) updateZone(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *handlers) deleteZone(w http.ResponseWriter, r *http.Request) {
-	z, err := s.zones.Delete(context.WithoutCancel(r.Context()), r.PathValue("zone"))
+	z, err := s.zonesFor(r).Delete(context.WithoutCancel(r.Context()), r.PathValue("zone"))
 	if err != nil {
 		bindError(w, r, err)
 		return
@@ -201,11 +235,19 @@ func (s *handlers) deleteZone(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// zonesFor returns the zones for a change, past the guardrails if the request confirms it.
+func (s *handlers) zonesFor(r *http.Request) *bind.Zones {
+	if r.URL.Query().Get("ignore_guardrails") == "true" {
+		return s.zones.Confirmed()
+	}
+	return s.zones
+}
+
 // changeZone answers the request itself when it returns false.
 func (s *handlers) changeZone(w http.ResponseWriter, r *http.Request, change func(*bind.Zone) error) (*bind.Zone, bool) {
 	// Someone who hangs up in the middle of a change wants to have it or not,
 	// but not something in between.
-	z, err := s.zones.Update(context.WithoutCancel(r.Context()), r.PathValue("zone"), change)
+	z, err := s.zonesFor(r).Update(context.WithoutCancel(r.Context()), r.PathValue("zone"), change)
 	if err != nil {
 		bindError(w, r, err)
 		return nil, false

@@ -1,22 +1,39 @@
 <script setup lang="ts">
-import { computed, reactive, ref } from "vue";
+import { computed, onMounted, reactive, ref } from "vue";
+
+import { api, type ZoneApi } from "../api";
 import type { NewZone, RecordInput } from "../api/types";
-import { fullName, isReverse, nameFromMail, reverseZone } from "../lib/names";
-import { UserError } from "../lib/task";
+import {
+  fullName,
+  isReverse,
+  mailFromName,
+  nameFromMail,
+  reverseZone,
+} from "../lib/names";
+import { useLoad, UserError } from "../lib/task";
 import AppDialog from "./AppDialog.vue";
 import FormField from "./FormField.vue";
 
-const props = defineProps<{ create: (zone: NewZone) => Promise<unknown> }>();
+const props = defineProps<{
+  create: (zone: NewZone, via: ZoneApi) => Promise<unknown>;
+}>();
 defineEmits<{ close: [] }>();
+
+// What bindholed gives a zone where the form says nothing. Without it, the form
+// asks for everything, so a failure needs no message.
+const { data: defaults, load: loadDefaults } = useLoad(api.getZoneDefaults);
+onMounted(loadDefaults);
+const usualServers = computed(() => defaults.value?.name_servers ?? []);
+const usualMail = computed(() => mailFromName(defaults.value?.rname ?? ""));
 
 const form = reactive({
   kind: "forward",
   name: "",
   network: "",
   nameServer: "",
-  address: "",
   mail: "",
 });
+const addresses = reactive<Record<string, string>>({}); // of name servers
 const file = ref<File>(); // the zone file to import
 
 /** The name of the zone, or why there is none. */
@@ -34,16 +51,24 @@ const networkHint = computed(() =>
   zone.value.name ? `Name of the zone: ${zone.value.name}` : zone.value.error,
 );
 
-// BIND does not load a zone with a name server in it that has no address.
 const server = computed(() => form.nameServer.trim());
-const needsAddress = computed(
-  () =>
-    server.value !== "" &&
-    zone.value.name !== "" &&
-    `.${fullName(server.value, zone.value.name)}`
-      .toLowerCase()
-      .endsWith(`.${zone.value.name}.`),
-);
+const isInZone = (name: string): boolean =>
+  `.${fullName(name, zone.value.name)}`
+    .toLowerCase()
+    .endsWith(`.${zone.value.name}.`);
+const serverHint = computed(() => {
+  if (usualServers.value.length > 0) {
+    return `Empty for those from Settings: ${usualServers.value.join(", ")}`;
+  }
+  return form.kind === "forward"
+    ? "The name of this server. Either in the new zone, like ns1, or a full name with a dot at the end."
+    : "The full name of this server, with a dot at the end.";
+});
+// BIND does not load a zone with a name server in it that has no address.
+const needingAddress = computed(() => {
+  const servers = server.value ? [server.value] : usualServers.value;
+  return zone.value.name ? servers.filter(isInZone) : [];
+});
 // Nobody reads mail for hostmaster.2.0.192.in-addr.arpa.
 const needsMail = computed(
   () => form.kind === "reverse" || isReverse(zone.value.name),
@@ -74,28 +99,30 @@ async function textOf(chosen: File): Promise<string> {
   }
 }
 
-async function submit(): Promise<void> {
+// The name server, unless bindholed adds the usual ones, and their addresses.
+function firstRecords(): RecordInput[] {
+  const records: RecordInput[] = server.value
+    ? [{ name: "@", type: "NS", data: [server.value], ttl: null }]
+    : [];
+  for (const name of needingAddress.value) {
+    const address = (addresses[name] ?? "").trim();
+    const type = address.includes(":") ? "AAAA" : "A";
+    records.push({ name, type, data: [address], ttl: null });
+  }
+  return records;
+}
+
+async function submit(via: ZoneApi): Promise<void> {
   const { name, error } = zone.value;
   if (error) throw new UserError(error);
   if (form.kind === "file") {
     if (!file.value) throw new UserError("Choose a zone file.");
-    await props.create({ name, file: await textOf(file.value) });
+    await props.create({ name, file: await textOf(file.value) }, via);
     return;
   }
-  const records: RecordInput[] = [
-    { name: "@", type: "NS", data: [server.value], ttl: null },
-  ];
-  if (needsAddress.value) {
-    const address = form.address.trim();
-    const type = address.includes(":") ? "AAAA" : "A";
-    records.push({ name: server.value, type, data: [address], ttl: null });
-  }
   const mail = form.mail.trim();
-  await props.create({
-    name,
-    records,
-    ...(mail && { soa: { rname: nameFromMail(mail) } }),
-  });
+  const soa = mail && { soa: { rname: nameFromMail(mail) } };
+  await props.create({ name, records: firstRecords(), ...soa }, via);
 }
 </script>
 
@@ -164,32 +191,33 @@ async function submit(): Promise<void> {
       v-if="form.kind !== 'file'"
       v-slot="field"
       label="Name server"
-      :hint="
-        form.kind === 'forward'
-          ? 'The name of this server. Either in the new zone, like ns1, or a full name with a dot at the end.'
-          : 'The full name of this server, with a dot at the end.'
-      "
+      :hint="serverHint"
     >
       <input
         v-bind="field"
         v-model="form.nameServer"
         class="input name"
         :placeholder="form.kind === 'forward' ? 'ns1' : 'ns1.example.com.'"
-        required
+        :required="usualServers.length === 0"
         autocomplete="off"
         autocapitalize="none"
         spellcheck="false"
       />
     </FormField>
     <FormField
-      v-if="form.kind !== 'file' && needsAddress"
+      v-for="name in form.kind === 'file' ? [] : needingAddress"
+      :key="name"
       v-slot="field"
-      label="Address of the name server"
+      :label="
+        needingAddress.length > 1
+          ? `Address of ${name}`
+          : 'Address of the name server'
+      "
       hint="IPv4 or IPv6. You can add more of them later."
     >
       <input
         v-bind="field"
-        v-model="form.address"
+        v-model="addresses[name]"
         class="input name"
         placeholder="192.0.2.1"
         required
@@ -202,7 +230,7 @@ async function submit(): Promise<void> {
       v-if="form.kind !== 'file'"
       v-slot="field"
       :label="
-        needsMail
+        needsMail && !usualMail
           ? 'Mail address of the admin'
           : 'Mail address of the admin (optional)'
       "
@@ -211,8 +239,11 @@ async function submit(): Promise<void> {
         v-bind="field"
         v-model="form.mail"
         class="input name"
-        :placeholder="`hostmaster@${needsMail ? 'example.com' : zone.name || 'example.com'}`"
-        :required="needsMail"
+        :placeholder="
+          usualMail ||
+          `hostmaster@${needsMail ? 'example.com' : zone.name || 'example.com'}`
+        "
+        :required="needsMail && !usualMail"
         autocomplete="off"
         autocapitalize="none"
         spellcheck="false"

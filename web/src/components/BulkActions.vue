@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
+import type { ZoneApi } from "../api";
 import type { DnsRecord, RecordChange } from "../api/types";
 import { formatData } from "../lib/records";
 import { duration } from "../lib/time";
@@ -11,7 +12,7 @@ import FormField from "./FormField.vue";
 const props = defineProps<{
   records: DnsRecord[]; // the selected ones
   defaultTtl: number | undefined;
-  apply: (changes: RecordChange[]) => Promise<unknown>;
+  apply: (changes: RecordChange[], via: ZoneApi) => Promise<unknown>;
 }>();
 defineEmits<{ clear: [] }>();
 
@@ -38,18 +39,24 @@ function ask(what: "delete" | "ttl"): void {
   dialog.value = what;
 }
 
-const remove = (): Promise<unknown> =>
-  props.apply(chosen.value.map(({ id }) => ({ action: "delete", id })));
+function remove(via: ZoneApi): Promise<unknown> {
+  const changes = chosen.value.map(({ id }): RecordChange => ({
+    action: "delete",
+    id,
+  }));
+  return props.apply(changes, via);
+}
 
-function saveTtl(): Promise<unknown> {
+function saveTtl(via: ZoneApi): Promise<unknown> {
   const value = ttl.value === "" ? null : ttl.value;
-  return props.apply(
-    chosen.value.map(({ id, name, type, data }) => ({
+  const changes = chosen.value.map(
+    ({ id, name, type, data }): RecordChange => ({
       action: "replace",
       id,
       record: { name, type, data, ttl: value },
-    })),
+    }),
   );
+  return props.apply(changes, via);
 }
 </script>
 

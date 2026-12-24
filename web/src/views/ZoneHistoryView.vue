@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from "vue";
 import { useRouter } from "vue-router";
-import { api } from "../api";
+import { api, type ZoneApi } from "../api";
 import type { DnsRecord, ZoneVersion } from "../api/types";
 import AlertBox from "../components/AlertBox.vue";
 import AppDialog from "../components/AppDialog.vue";
@@ -68,12 +68,12 @@ const {
 
 const restoring = ref<ZoneVersion>();
 
-async function restore(): Promise<void> {
+async function restore(via: ZoneApi): Promise<void> {
   const version = restoring.value;
   if (!version) {
     return;
   }
-  await zones.restore(props.zone, version.id);
+  await zones.restore(props.zone, version.id, via);
   notices.add(`The zone ${props.zone} is restored.`);
   await router.push({ name: "zone", params: { zone: props.zone } });
 }

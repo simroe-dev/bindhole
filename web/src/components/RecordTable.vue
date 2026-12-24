@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
+import type { ZoneApi } from "../api";
 import type { DnsRecord, RecordChange, RecordLock } from "../api/types";
 import { addressOf, fullName } from "../lib/names";
 import { formatData } from "../lib/records";
@@ -18,7 +19,7 @@ const props = defineProps<{
   locks: RecordLock[];
   defaultTtl?: number;
   changed: string; // the ID of the record that stands out
-  apply: (changes: RecordChange[]) => Promise<void>;
+  apply: (changes: RecordChange[], via: ZoneApi) => Promise<void>;
   canEdit: boolean; // a viewer only looks
 }>();
 defineEmits<{
@@ -69,6 +70,11 @@ watch(
 // --- several records at once ---
 
 const changeable = (r: DnsRecord): boolean => !r.read_only && !r.lock;
+// The record whose problem is written out, as a tooltip needs a pointer.
+const explained = ref("");
+const explain = (id: string): void => {
+  explained.value = explained.value === id ? "" : id;
+};
 const selected = ref(new Set<string>()); // the IDs
 // Nothing stays selected that a search or a filter hides.
 watch([search, type], () => selected.value.clear());
@@ -93,8 +99,11 @@ function toggle(ids: string[]): void {
   }
 }
 
-async function changeSelected(changes: RecordChange[]): Promise<void> {
-  await props.apply(changes);
+async function changeSelected(
+  changes: RecordChange[],
+  via: ZoneApi,
+): Promise<void> {
+  await props.apply(changes, via);
   selected.value.clear();
 }
 
@@ -211,6 +220,33 @@ defineExpose({ show });
             </td>
             <td class="name min-w-32 sm:min-w-44">
               {{ record.name }}
+              <button
+                v-if="record.problem"
+                type="button"
+                class="cursor-help align-text-bottom text-bad"
+                :title="record.problem"
+                :aria-label="`Problem with ${record.name} ${record.type}: ${record.problem}`"
+                :aria-expanded="explained === record.id"
+                @click="explain(record.id)"
+              >
+                <svg
+                  viewBox="0 0 16 16"
+                  class="size-4"
+                  fill="currentColor"
+                  aria-hidden="true"
+                >
+                  <path
+                    fill-rule="evenodd"
+                    d="M8 1 15.5 14.5H.5ZM7.25 6v4h1.5V6Zm0 5.25v1.5h1.5v-1.5Z"
+                  />
+                </svg>
+              </button>
+              <span
+                v-if="record.problem && explained === record.id"
+                class="block font-sans text-bad"
+              >
+                {{ record.problem }}
+              </span>
               <span v-if="address" class="hint block font-sans">
                 {{ address }}
               </span>

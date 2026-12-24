@@ -27,7 +27,7 @@ func (s *handlers) listVersions(w http.ResponseWriter, r *http.Request) {
 
 func (s *handlers) restoreVersion(w http.ResponseWriter, r *http.Request) {
 	ctx, version := context.WithoutCancel(r.Context()), r.PathValue("version")
-	z, err := s.zones.Restore(ctx, r.PathValue("zone"), version)
+	z, err := s.zonesFor(r).Restore(ctx, r.PathValue("zone"), version)
 	if err != nil {
 		bindError(w, r, err)
 		return

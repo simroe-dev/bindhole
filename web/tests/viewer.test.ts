@@ -69,6 +69,7 @@ test("a viewer sees the settings but cannot change them", async () => {
     "Reconfigure",
     "Restart",
     "Change password",
+    "Save defaults",
   ]) {
     gone(name);
   }

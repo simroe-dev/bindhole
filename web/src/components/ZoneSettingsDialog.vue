@@ -2,7 +2,7 @@
 import { reactive } from "vue";
 import type { SoaInput, Zone, ZoneInput } from "../api/types";
 import { mailFromName, nameFromMail } from "../lib/names";
-import { duration } from "../lib/time";
+import { defaultTtlHint, soaTimes, timeHint } from "../lib/soa";
 import AppDialog from "./AppDialog.vue";
 import FormField from "./FormField.vue";
 
@@ -25,29 +25,6 @@ const texts = [
     hint: "rname. For people who notice a problem with this zone.",
   },
 ] as const;
-const times = [
-  {
-    key: "refresh",
-    label: "Refresh",
-    hint: "Secondary servers look for changes this often.",
-  },
-  {
-    key: "retry",
-    label: "Retry",
-    hint: "Or this often, if there is no answer.",
-  },
-  {
-    key: "expire",
-    label: "Expire",
-    hint: "Without an answer for this long, they give up the zone.",
-  },
-  {
-    key: "minimum",
-    label: "Negative TTL",
-    hint: "Others remember for this long that a name does not exist.",
-  },
-] as const;
-
 const start = {
   ...props.zone.soa,
   rname: mailFromName(props.zone.soa.rname),
@@ -59,7 +36,7 @@ const form = reactive({ ...start });
 // stay the same.
 function submit(): Promise<unknown> {
   const soa: Partial<SoaInput> = {};
-  for (const { key } of times) {
+  for (const { key } of soaTimes) {
     if (form[key] !== start[key]) soa[key] = form[key];
   }
   if (form.mname !== start.mname) soa.mname = form.mname.trim();
@@ -69,9 +46,6 @@ function submit(): Promise<unknown> {
     change.default_ttl = form.default_ttl;
   return props.save(change);
 }
-
-const hint = (seconds: number | "", meaning: string) =>
-  seconds === "" ? meaning : `${duration(seconds)}. ${meaning}`;
 </script>
 
 <template>
@@ -101,11 +75,11 @@ const hint = (seconds: number | "", meaning: string) =>
     <p class="hint">All times are in seconds.</p>
     <div class="grid gap-4 sm:grid-cols-2">
       <FormField
-        v-for="time in times"
+        v-for="time in soaTimes"
         :key="time.key"
         v-slot="field"
         :label="time.label"
-        :hint="hint(form[time.key], time.hint)"
+        :hint="timeHint(form[time.key], time.hint)"
       >
         <input
           v-bind="field"
@@ -120,9 +94,7 @@ const hint = (seconds: number | "", meaning: string) =>
       <FormField
         v-slot="field"
         label="Default TTL"
-        :hint="
-          hint(form.default_ttl, 'For all records without a TTL of their own.')
-        "
+        :hint="timeHint(form.default_ttl, defaultTtlHint)"
       >
         <input
           v-bind="field"

@@ -42,12 +42,22 @@ func (j Journal) Queries(ctx context.Context, zone string, limit int) ([]Query, 
 	if zone != "" {
 		pattern += `(\S+\.)?` + regexp.QuoteMeta(zone) + " "
 	}
+	return j.search(ctx, "-24h", pattern, limit)
+}
+
+// Recent returns the queries of the last hour that match pattern, newest first and at most
+// limit of them.
+func (j Journal) Recent(ctx context.Context, pattern string, limit int) ([]Query, error) {
+	return j.search(ctx, "-1h", pattern, limit)
+}
+
+func (j Journal) search(ctx context.Context, since, pattern string, limit int) ([]Query, error) {
 	// Some resolvers mix the case of names. Without the flag, journalctl only ignores
 	// case if the pattern has no capital letter, and \S has one.
 	out, err := run(ctx, journalTimeout, program{"journalctl", j.Path, j.Account},
 		"--unit", j.Unit, "--quiet", "--no-pager", "--case-sensitive=false",
 		"--output", "json", "--output-fields", "MESSAGE",
-		"--since", "-24h", "--reverse", "--lines", strconv.Itoa(limit), "--grep", pattern)
+		"--since", since, "--reverse", "--lines", strconv.Itoa(limit), "--grep", pattern)
 	// journalctl exits with 1, and says nothing, if no line matches.
 	if exit, ok := errors.AsType[*exec.ExitError](err); ok && exit.ExitCode() == 1 {
 		return []Query{}, nil

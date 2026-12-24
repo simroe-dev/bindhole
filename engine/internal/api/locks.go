@@ -9,10 +9,12 @@ import (
 	"bindhole/engine/internal/bind"
 )
 
-// listedRecord is a record with the lock that keeps it as it is, if one does.
+// listedRecord is a record with the lock that keeps it as it is, if one does, and what about
+// it breaks a guardrail, if anything does.
 type listedRecord struct {
 	bind.Record
-	Lock *bind.RecordLock `json:"lock,omitempty"`
+	Lock    *bind.RecordLock `json:"lock,omitempty"`
+	Problem string           `json:"problem,omitempty"`
 }
 
 func withLocks(records []bind.Record, locks []bind.RecordLock) []listedRecord {

@@ -58,6 +58,62 @@ $ curl -H "Authorization: Bearer $token" -H "Content-Type: application/json" \
 - Locks are in `locks/` in the `state_dir`, not in the zone file. So a restore does not
   bring back or remove one, and bindhole cannot stop what you change in a file by hand.
 
+## Guardrails
+
+bindhole stops a change that looks like a mistake, much like the change guardrails of
+Route 53:
+
+- **Hidden records**: a record at or below a delegation, or a delegation over records that are
+  there already. `named` would refer clients to the other servers instead of answering with
+  them. The `NS` and `DS` records of the delegation and the addresses of its name servers, the
+  glue, are fine.
+- **A `CNAME` pointing at nothing**: a change that takes away the last record of a name that a
+  `CNAME` record of the zone points to. A name that a wildcard or a delegation answers is fine.
+- **Records that clients still ask for**: a change, also the deletion of a zone, that takes away
+  all records of a name and type that the [query log](#query-log) has recent queries for. As in
+  Route 53, a record is in use for 15 minutes and its TTL after a query, for an hour at most.
+  Queries from the server itself do not count, as **Test a record** sends one. Without the query
+  log, bindhole cannot tell, and if it cannot read the journal, it lets the change through and
+  says so in its log.
+
+The web UI says why, and offers **Do it anyway**. The API refuses the change with the error
+`guardrail`; send the request again with `?ignore_guardrails=true` to make it anyway:
+
+```console
+$ curl -X DELETE -H "Authorization: Bearer $token" \
+    "http://localhost:8080/api/zones/example.com/records/$id?ignore_guardrails=true"
+```
+
+The rules check changes of records, also in batches and restores, and the deletion of a zone;
+new zones and imports only for hidden records. A restore of a deleted zone, or of one that
+bindhole cannot read, is not checked. [Locks](#locks) hold whatever the request says.
+`uninstall.sh --purge` deletes zones that are still queried, too.
+
+A record that breaks the first or second rule, after **Do it anyway**, an edit by hand or
+from before these rules, has a warning sign in the list of records. Point at it, or tap it, to
+read why. A record that is gone cannot show that clients still ask for it. In the API, such a
+record has a `problem` with the same text.
+
+## Defaults for new zones
+
+**New zones** in Settings, or `PUT /api/zone-defaults`, sets what a new zone gets where its
+form or request says nothing, much like a reusable delegation set in Route 53:
+
+- name servers, with their full names. The first one is the primary name server in the SOA
+  record. One in the new zone needs an address, which the form asks for.
+- the mail address of the admin,
+- the default TTL, and the refresh, retry, expire and negative TTL of the SOA record.
+
+The zones that there are keep theirs, and an import takes what the file has.
+
+```console
+$ curl -X PUT -H "Authorization: Bearer $token" -H "Content-Type: application/json" \
+    -d '{"name_servers": ["ns1.example.net.", "ns2.example.net."]}' \
+    http://localhost:8080/api/zone-defaults
+```
+
+Only the fields in the request change. An empty `name_servers` removes them.
+
 ## Zone files
 
 `POST /api/zones` also takes the text of a zone file, as `file` next to the `name`, and

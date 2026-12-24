@@ -23,6 +23,7 @@ const (
 	RecordExists      = "record_exists"      // the zone has the same record already
 	RecordReadOnly    = "record_read_only"   // of a type that bindhole cannot edit
 	RecordLocked      = "record_locked"      // a lock keeps the records as they are
+	Guardrail         = "guardrail"          // it looks like a mistake, until the user confirms it
 	LockExists        = "lock_exists"        // the records are locked already
 	LockNotFound      = "lock_not_found"     // the records are not locked
 	OptionReadOnly    = "option_read_only"   // written in a way that bindhole cannot edit

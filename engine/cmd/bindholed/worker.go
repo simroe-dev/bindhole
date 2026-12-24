@@ -98,16 +98,19 @@ func apiOptions(
 	if err != nil {
 		return api.Options{}, err
 	}
+	journal := bind.Journal{
+		Path:    "/usr/bin/journalctl",
+		Unit:    cfg.Bind.Service,
+		Account: journalReader,
+	}
+	zones := used.zones(cfg, conf)
+	zones.Journal = &journal // for the guardrails
 	return api.Options{
-		Version: version,
-		Named:   named{used.rndc, toHelper},
-		Conf:    conf,
-		Zones:   used.zones(cfg, conf),
-		Journal: bind.Journal{
-			Path:    "/usr/bin/journalctl",
-			Unit:    cfg.Bind.Service,
-			Account: journalReader,
-		},
+		Version:        version,
+		Named:          named{used.rndc, toHelper},
+		Conf:           conf,
+		Zones:          zones,
+		Journal:        journal,
 		Traffic:        &bind.Traffic{},
 		Pending:        bind.NewPending(filepath.Join(cfg.StateDir, "pending.json")),
 		StatisticsPort: cfg.Bind.StatisticsPort,

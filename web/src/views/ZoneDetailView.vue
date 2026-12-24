@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from "vue";
 import { useRouter } from "vue-router";
-import { api } from "../api";
+import { api, type ZoneApi } from "../api";
 import { ApiError } from "../api/client";
 import type {
   DnsRecord,
@@ -112,31 +112,34 @@ async function change<T>(request: Promise<T>): Promise<T> {
   return answer;
 }
 
-async function saveRecord(input: RecordInput): Promise<void> {
+async function saveRecord(input: RecordInput, via: ZoneApi): Promise<void> {
   const old = editing.value;
   const { id } = await change(
     old
-      ? api.replaceRecord(props.zone, old.id, input)
-      : api.addRecord(props.zone, input),
+      ? via.replaceRecord(props.zone, old.id, input)
+      : via.addRecord(props.zone, input),
   );
   changed.value = id;
   table.value?.show(id);
 }
 
-async function removeRecord(): Promise<void> {
-  await change(api.deleteRecord(props.zone, removing.value!.id));
+async function removeRecord(via: ZoneApi): Promise<void> {
+  await change(via.deleteRecord(props.zone, removing.value!.id));
 }
 
-async function changeSelected(changes: RecordChange[]): Promise<void> {
-  await change(api.changeRecords(props.zone, changes));
+async function changeSelected(
+  changes: RecordChange[],
+  via: ZoneApi,
+): Promise<void> {
+  await change(via.changeRecords(props.zone, changes));
 }
 
 async function saveSettings(input: ZoneInput): Promise<void> {
   await change(api.updateZone(props.zone, input));
 }
 
-async function removeZone(): Promise<void> {
-  await zones.remove(props.zone);
+async function removeZone(via: ZoneApi): Promise<void> {
+  await zones.remove(props.zone, via);
   notices.add(`The zone ${props.zone} is deleted.`);
   await router.push({ name: "zones" });
 }

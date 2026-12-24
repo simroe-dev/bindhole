@@ -22,6 +22,9 @@ func (s *Zones) Import(ctx context.Context, name, text string) (*Zone, error) {
 	if err != nil {
 		return nil, importError(err)
 	}
+	if err := s.checkGuardrails(ctx, &Zone{name: z.name}, z); err != nil {
+		return nil, err
+	}
 	// Past the serial of the file too: secondaries may have that one.
 	if err := s.createZone(ctx, zone, z, source.SOA().Serial); err != nil {
 		return nil, err

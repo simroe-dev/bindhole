@@ -34,6 +34,11 @@ With bindhole you can:
   deleted zone.
 - Lock the records of one name and type, so they stay as they are until someone unlocks
   them.
+- Be stopped before likely mistakes: records that a delegation would hide, `CNAME` records
+  left pointing at nothing, and, with the query log on, deletions of records that clients
+  still ask for. These [guardrails](docs/features.md#guardrails) can be overridden one change
+  at a time.
+- Set the name servers and SOA values that new zones get.
 - Test what `named` answers for a name right now, to see that a change is live.
 - Create a zone from an existing zone file, and download the file of any zone that bindhole
   can edit.
@@ -175,6 +180,11 @@ An update from 1.3.0 or older changes this:
   elsewhere there, or the web certificate links to one, add its directory with
   `BindReadOnlyPaths=` in `systemctl edit bindholed-worker`.
 
+An update from 1.3.1 or older changes this:
+
+- [Guardrails](docs/features.md#guardrails) refuse some changes, also those of scripts, until
+  the request has `?ignore_guardrails=true`.
+
 An update trusts GitHub. The checksum finds damaged downloads, not a changed release, and
 whoever can publish a release of this repository can run code as root on the servers that
 update.
@@ -230,6 +240,9 @@ by hand.
 In a reverse zone you can enter addresses: bindhole turns the network `192.0.2.0/24`
 into the zone `2.0.192.in-addr.arpa`, and `192.0.2.25` into the name `25` in it.
 
+If a [guardrail](docs/features.md#guardrails) stops a change, the dialog says why, and its
+button turns into **Do it anyway**.
+
 **Lock** on a record keeps all records of its name and type as they are, for example the
 ones that your mail depends on, until you **Unlock** them. You can give a reason, and anyone
 who runs into the lock will see it. See [Locks](docs/features.md#locks) for what a lock
@@ -238,7 +251,8 @@ prevents.
 **Test a record** on a zone's page asks `named` what it answers right now, so you can see
 that a change is live. See [Testing records](docs/features.md#testing-records).
 
-To import a zone, for example from another server, choose **From a zone file** under **New
+**New zones** in Settings has the name servers and SOA values that a new zone gets. To
+import a zone, for example from another server, choose **From a zone file** under **New
 zone**. **Export** on a zone's page downloads its file, comments included. See
 [Zone files](docs/features.md#zone-files) for what an import accepts.
 
@@ -251,8 +265,8 @@ the last 24 hours. The list of zones and each zone's page then show their counts
 
 - [REST API](docs/api.md): the requests, tokens and sessions, records, batches and the
   options of `named`.
-- [Features in detail](docs/features.md): history and backups, locks, zone files,
-  statistics and the query log.
+- [Features in detail](docs/features.md): history and backups, locks, guardrails, defaults
+  for new zones, zone files, statistics and the query log.
 - [Configuration](docs/configuration.md): the settings in `/etc/bindhole/bindhole.conf`.
 - [Development](docs/development.md): how to build, test and release bindhole, all in
   containers.

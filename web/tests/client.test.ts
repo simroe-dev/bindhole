@@ -1,5 +1,5 @@
 import { beforeEach, expect, test, vi } from "vitest";
-import { api } from "../src/api";
+import { api, zoneApi } from "../src/api";
 import {
   ApiError,
   onSessionLost,
@@ -48,9 +48,9 @@ test("changing", async () => {
     new Response(null, { status: 204 }),
   );
   const record = { name: "www", type: "A", data: ["192.0.2.1"], ttl: null };
-  expect(await api.addRecord("example.com", record)).toEqual({ id: "2" });
+  expect(await zoneApi.addRecord("example.com", record)).toEqual({ id: "2" });
   expect(
-    await api.deleteRecord("0/25.2.0.192.in-addr.arpa", "a/b"),
+    await zoneApi.deleteRecord("0/25.2.0.192.in-addr.arpa", "a/b"),
   ).toBeUndefined();
   expect(sent()).toEqual([
     {

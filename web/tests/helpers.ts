@@ -4,7 +4,7 @@ import { afterEach, expect, vi } from "vitest";
 import { createApp, type App } from "vue";
 import { createMemoryHistory } from "vue-router";
 import AppRoot from "../src/App.vue";
-import type { DnsRecord, Info, Zone } from "../src/api/types";
+import type { DnsRecord, Info, Zone, ZoneDefaults } from "../src/api/types";
 import { createAppRouter } from "../src/router";
 
 /** An answer with an error. */
@@ -40,6 +40,17 @@ export const info: Info = {
   pending: "",
 };
 
+/** The defaults for new zones until someone sets them. */
+export const zoneDefaults: ZoneDefaults = {
+  name_servers: [],
+  rname: "",
+  default_ttl: 3600,
+  refresh: 14400,
+  retry: 3600,
+  expire: 1209600,
+  minimum: 3600,
+};
+
 let unexpected: string[] = [];
 
 /**
@@ -54,6 +65,7 @@ export function serve(more: Record<string, unknown> = {}) {
     "GET /info": () => ({ ...info, pending }),
     "GET /deleted-zones": { zones: [] },
     "GET /statistics": { enabled: false, history: [] },
+    "GET /zone-defaults": zoneDefaults,
     ...more,
   };
   const changes: Call[] = [];
@@ -182,8 +194,8 @@ export async function fill(values: Record<string, string>): Promise<void> {
   for (const [name, value] of Object.entries(values)) {
     const element = field(name);
     element.value = value;
-    element.dispatchEvent(new Event("input"));
-    element.dispatchEvent(new Event("change"));
+    element.dispatchEvent(new Event("input", { bubbles: true }));
+    element.dispatchEvent(new Event("change", { bubbles: true }));
     await settle();
   }
 }

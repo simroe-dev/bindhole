@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from "vue";
 import { useRouter } from "vue-router";
-import { api } from "../api";
+import { api, type ZoneApi } from "../api";
 import type { NewZone } from "../api/types";
 import LoadError from "../components/LoadError.vue";
 import NewZoneDialog from "../components/NewZoneDialog.vue";
@@ -46,8 +46,8 @@ const found = computed(() => {
   );
 });
 
-async function create(input: NewZone): Promise<void> {
-  const zone = await store.create(input);
+async function create(input: NewZone, via: ZoneApi): Promise<void> {
+  const zone = await store.create(input, via);
   notices.add(`The zone ${zone.name} is ready.`);
   await router.push({ name: "zone", params: { zone: zone.name } });
 }

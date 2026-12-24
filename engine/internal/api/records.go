@@ -13,6 +13,10 @@ func (s *handlers) listRecords(w http.ResponseWriter, r *http.Request) {
 	}
 	query := r.URL.Query()
 	list := withLocks(z.Records(query.Get("name"), query.Get("type")), locks)
+	problems := z.Problems()
+	for i := range list {
+		list[i].Problem = problems[list[i].ID]
+	}
 	writeJSON(w, http.StatusOK, map[string][]listedRecord{"records": list})
 }
 

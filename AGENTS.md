@@ -19,7 +19,7 @@ it safely edits zone files and `named.conf`, validates and applies changes via
 - `engine/internal/config/` — TOML config loading + validation
 - `engine/internal/api/` — REST handlers, one file per area; `gate.go` decides who may do what
 - `engine/internal/auth/` — argon2id password hash, sessions + CSRF, bearer API token
-- `engine/internal/bind/` — the core: zone tokenizer/editor, named.conf parser/editor, validation gate, history of zones, rndc control, query counts and query log
+- `engine/internal/bind/` — the core: zone tokenizer/editor, named.conf parser/editor, validation gate, history of zones, locks and guardrails, rndc control, query counts and query log
 - `engine/internal/webui/` — `go:embed` of the built UI
 - `web/src/` — Vue 3 app: typed API client, Pinia stores, router, views, components
 - `web/tests/` — vitest; `helpers.ts` runs the whole UI against a fake `bindholed`
@@ -53,7 +53,7 @@ it safely edits zone files and `named.conf`, validates and applies changes via
 
 ## PR instructions
 
-- v1 scope is zones + records CRUD, history and restore of zones, record locks, zone file import and export, named.conf options editing, rndc control, record tests, query statistics, the query log, and installing and updating from GitHub releases.
+- v1 scope is zones + records CRUD, history and restore of zones, record locks, change guardrails, defaults for new zones, zone file import and export, named.conf options editing, rndc control, record tests, query statistics, the query log, and installing and updating from GitHub releases.
 - Stability comes before features: prefer conservative, well-tested changes; every write path is validate-before-commit.
 - Never pass user-supplied strings through a shell. All external calls (`rndc`, `named-checkzone`, `named-checkconf`, `dig`, `systemctl`) go through `exec.Command` argument arrays.
 - Match the existing style of surrounding code: Go via gofmt, bash shellcheck-clean with quoted variables, web via prettier/eslint.

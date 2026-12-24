@@ -24,8 +24,10 @@ type Zones struct {
 	Checkzone Checkzone
 	Conf      *NamedConf // gets a statement for each new zone
 	Serial    string     // SerialDate or SerialIncrement
+	Journal   *Journal   // the query log for the guardrails; without it, nothing counts as asked
 
-	now func() time.Time // for the tests
+	confirmed bool             // changes go past the guardrails
+	now       func() time.Time // for the tests
 }
 
 // How to find the next serial of a zone.
@@ -174,6 +176,9 @@ func (s *Zones) Create(ctx context.Context, name string, soa SOA, defaultTTL uin
 	}
 	z, err := newZone(zone+".", soa, defaultTTL, records)
 	if err != nil {
+		return nil, err
+	}
+	if err := s.checkGuardrails(ctx, &Zone{name: z.name}, z); err != nil {
 		return nil, err
 	}
 	if err := s.createZone(ctx, zone, z, 0); err != nil {
@@ -352,6 +357,8 @@ func (s *Zones) Update(ctx context.Context, name string, change func(*Zone) erro
 		return nil, err
 	}
 	before := z.lockedSets(locks)
+	prior := *z
+	prior.records = slices.Clone(z.records)
 	if err := change(z); err != nil {
 		return nil, err
 	}
@@ -370,6 +377,10 @@ func (s *Zones) Update(ctx context.Context, name string, change func(*Zone) erro
 		return nil, err
 	}
 	defer os.Remove(tmp) // it is gone already if all goes well
+	// After named-checkzone, so that users confirm only what would work.
+	if err := s.checkGuardrails(ctx, &prior, z); err != nil {
+		return nil, err
+	}
 	if err := s.StateDir.replace(z.Name(), old, tmp); err != nil {
 		return nil, err
 	}
@@ -389,6 +400,9 @@ func (s *Zones) Delete(ctx context.Context, name string) (*Zone, error) {
 		return nil, err
 	}
 	if err := s.refuseIfLocked(z.Name()); err != nil {
+		return nil, err
+	}
+	if err := s.checkGuardrails(ctx, z, nil); err != nil {
 		return nil, err
 	}
 	unlockConf, err := s.StateDir.lock(ctx)

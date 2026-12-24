@@ -53,7 +53,9 @@ find_zones() {
 delete_zones() {
     local zone
     for zone in "${zones[@]}"; do
-        if ! api DELETE "zones/${zone}"; then
+        # The user chose to delete everything, also zones that clients still
+        # ask for.
+        if ! api DELETE "zones/${zone}?ignore_guardrails=true"; then
             api POST bind/reconfig || true # BIND must not go on with the deleted ones
             die "bindhole stays, as it cannot delete the zone ${zone}."
         fi

@@ -1,5 +1,15 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, useId, useTemplateRef } from "vue";
+import {
+  computed,
+  onBeforeUnmount,
+  onMounted,
+  ref,
+  useId,
+  useTemplateRef,
+} from "vue";
+
+import { confirmedZoneApi, zoneApi, type ZoneApi } from "../api";
+import { ApiError } from "../api/client";
 import { useTask } from "../lib/task";
 import AlertBox from "./AlertBox.vue";
 
@@ -11,7 +21,8 @@ const props = defineProps<{
   danger?: boolean;
   cancel?: string; // the other button, "Cancel" if not given
   keep?: boolean; // stays open after the action, to show its result
-  action: () => Promise<unknown>;
+  // Changes zones through what it gets, which confirms after a guardrail.
+  action: (zones: ZoneApi) => Promise<unknown>;
 }>();
 const emit = defineEmits<{ close: [] }>();
 
@@ -21,8 +32,17 @@ onMounted(() => dialog.value?.showModal());
 // This gives the focus back to where it was before.
 onBeforeUnmount(() => dialog.value?.close());
 
+// A guardrail refused the change, and nothing has been edited since.
+const refused = ref(false);
+const label = computed(() => (refused.value ? "Do it anyway" : props.button));
+
 const { busy, error, run } = useTask(async () => {
-  await props.action();
+  try {
+    await props.action(refused.value ? confirmedZoneApi : zoneApi);
+  } catch (e) {
+    refused.value = e instanceof ApiError && e.key === "guardrail";
+    throw e;
+  }
   if (!props.keep) emit("close");
 });
 
@@ -42,7 +62,7 @@ function closed(): void {
     class="m-auto w-[min(32rem,calc(100%-2rem))] rounded-lg border border-line bg-panel p-5 text-ink backdrop:bg-shade"
     @close="closed"
   >
-    <form class="space-y-4" @submit.prevent="run()">
+    <form class="space-y-4" @input="refused = false" @submit.prevent="run()">
       <h2 :id="titleId">{{ title }}</h2>
       <slot />
       <AlertBox v-if="error">{{ error }}</AlertBox>
@@ -57,10 +77,10 @@ function closed(): void {
         </button>
         <button
           class="button"
-          :class="danger ? 'button-danger' : 'button-primary'"
+          :class="danger || refused ? 'button-danger' : 'button-primary'"
           :aria-disabled="busy"
         >
-          {{ busy ? `${button}…` : button }}
+          {{ busy ? `${label}…` : label }}
         </button>
       </div>
     </form>

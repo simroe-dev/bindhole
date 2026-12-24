@@ -439,6 +439,38 @@ logged() {
     [[ "$(api 200 GET querylog | jq .enabled)" == false ]]
 }
 
+@test "A new zone gets the defaults for new zones" {
+    api 200 PUT zone-defaults '{"name_servers": ["ns1.example.test."],
+        "rname": "admin.example.test.", "default_ttl": 600}'
+    api 201 POST zones '{"name": "defaults.test"}'
+    api 204 POST bind/reconfig
+    becomes "defaults.test. 600 IN NS ns1.example.test." ask defaults.test NS
+    [[ "$(ask defaults.test SOA +short)" == "ns1.example.test. admin.example.test. "* ]]
+    api 204 DELETE zones/defaults.test
+    api 204 POST bind/reconfig
+    api 200 PUT zone-defaults '{"name_servers": [], "rname": "", "default_ttl": 3600}'
+}
+
+@test "bindhole stops changes that would break names in use" {
+    local web cname
+    api 201 POST zones/example.test/records '{"name": "web", "type": "A", "data": ["10.9.8.61"]}'
+    api 201 POST zones/example.test/records '{"name": "alias", "type": "CNAME", "data": ["web"]}'
+    web="zones/example.test/records/$(record_id web A)"
+    [[ "$(api 409 DELETE "${web}")" == *"alias CNAME web"* ]]
+    cname="zones/example.test/records/$(record_id alias CNAME)"
+    api 204 DELETE "${cname}"
+
+    # Then the query log shows that this machine, not the server, asks for it.
+    api 204 PUT querylog '{"enabled": true}'
+    api 204 POST bind/reload
+    becomes 10.9.8.61 ask web.example.test A +short
+    becomes "web.example.test A" logged example.test
+    [[ "$(api 409 DELETE "${web}")" == *"still ask for what would go: web A ("* ]]
+    api 204 DELETE "${web}?ignore_guardrails=true"
+    api 204 PUT querylog '{"enabled": false}'
+    api 204 POST bind/reload
+}
+
 @test "The session ends" {
     api 204 DELETE auth
     api 401 GET zones

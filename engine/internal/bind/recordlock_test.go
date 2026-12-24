@@ -237,7 +237,7 @@ func TestLockLetsAnOldDelegationChange(t *testing.T) {
 	s := testZones(t)
 	lockedZone(t, s)
 	for _, line := range []string{"old A 192.0.2.5", "old NS ns.example.net."} {
-		if _, err := s.add(t, "example.test", line); err != nil {
+		if _, err := s.Confirmed().add(t, "example.test", line); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -250,7 +250,7 @@ func TestLockLetsAnOldDelegationChange(t *testing.T) {
 func TestLockStopsRestoreOfDelegation(t *testing.T) {
 	s := testZones(t)
 	lockedZone(t, s)
-	z, err := s.Update(t.Context(), "example.test", func(z *Zone) error {
+	z, err := s.Confirmed().Update(t.Context(), "example.test", func(z *Zone) error {
 		_, err := z.Add(rr("www NS ns.example.net."))
 		return err
 	})
