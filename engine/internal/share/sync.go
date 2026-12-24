@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"maps"
@@ -26,6 +27,10 @@ const (
 	maxBatch  = 1 << 20
 	maxRounds = 20 // in a row with one server
 )
+
+// protocol is the version of the state file and of the messages between servers. A change that
+// an older bindhole could take wrong raises it.
+const protocol = 1
 
 // The paths of the other servers' routes.
 const (
@@ -49,14 +54,15 @@ type envelope struct {
 
 // message is what the box of a sync or its answer holds.
 type message struct {
-	Kind   string         `json:"kind"`
-	From   cluster.NodeID `json:"from"`
-	To     cluster.NodeID `json:"to"`
-	Sent   time.Time      `json:"sent"`
-	Reply  []byte         `json:"reply,omitempty"` // the nonce of the box answered
-	Digest cluster.Digest `json:"digest"`          // of the sender's state
-	State  cluster.State  `json:"state"`           // that the receiver lacks
-	More   bool           `json:"more,omitempty"`  // than fits in this message
+	Version int            `json:"version"` // the protocol of the sender
+	Kind    string         `json:"kind"`
+	From    cluster.NodeID `json:"from"`
+	To      cluster.NodeID `json:"to"`
+	Sent    time.Time      `json:"sent"`
+	Reply   []byte         `json:"reply,omitempty"` // the nonce of the box answered
+	Digest  cluster.Digest `json:"digest"`          // of the sender's state
+	State   cluster.State  `json:"state"`           // that the receiver lacks
+	More    bool           `json:"more,omitempty"`  // than fits in this message
 }
 
 // peer is what this server knows of another one.
@@ -211,7 +217,7 @@ func (s *Share) ticket(key []byte, to cluster.NodeID) (string, error) {
 
 // seal fills in who sends msg and when, and seals it for the holder of key.
 func (s *Share) seal(key []byte, msg message) ([]byte, error) {
-	msg.From, msg.Sent = s.kept.ID, time.Now()
+	msg.Version, msg.From, msg.Sent = protocol, s.kept.ID, time.Now()
 	data, err := json.Marshal(msg)
 	if err != nil {
 		return nil, err
@@ -263,10 +269,22 @@ func (s *Share) open(key, box []byte, kind string, id cluster.NodeID) (message, 
 	if err := json.Unmarshal(plain, &msg); err != nil {
 		return message{}, fmt.Errorf("read a message of the cluster: %w", err)
 	}
+	if err := checkProtocol(msg.Version); err != nil {
+		return message{}, err
+	}
 	if msg.Kind != kind || msg.From != id || msg.To != s.kept.ID {
 		return message{}, fmt.Errorf("the message is not meant for this")
 	}
 	return msg, checkClock(msg.Sent)
+}
+
+// checkProtocol refuses what a newer bindhole sends, as this one could take it wrong.
+func checkProtocol(version int) error {
+	if version > protocol {
+		return errors.New(
+			"the servers run different versions of bindhole: run bindhole update on all")
+	}
+	return nil
 }
 
 func checkClock(sent time.Time) error {

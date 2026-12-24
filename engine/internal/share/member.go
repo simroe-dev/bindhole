@@ -49,6 +49,7 @@ const (
 
 // joinRequest is what the box of a new server holds.
 type joinRequest struct {
+	Version int            `json:"version"` // the protocol of the sender
 	From    cluster.NodeID `json:"from"`
 	Sent    time.Time      `json:"sent"`
 	Token   string         `json:"token"`
@@ -58,10 +59,11 @@ type joinRequest struct {
 }
 
 type joinAnswer struct {
-	To    cluster.NodeID `json:"to"`
-	Sent  time.Time      `json:"sent"`
-	Reply []byte         `json:"reply"` // the nonce of the box answered
-	State cluster.State  `json:"state"`
+	Version int            `json:"version"` // the protocol of the sender
+	To      cluster.NodeID `json:"to"`
+	Sent    time.Time      `json:"sent"`
+	Reply   []byte         `json:"reply"` // the nonce of the box answered
+	State   cluster.State  `json:"state"`
 }
 
 // JoinRequest is what the admin of a new server asks.
@@ -161,7 +163,8 @@ func (s *Share) AnswerJoin(body []byte, client netip.Addr) ([]byte, error) {
 		}
 		state = s.node.State
 	}
-	answer := joinAnswer{To: req.From, Sent: time.Now(), Reply: env.Box[:nonceSize], State: state}
+	answer := joinAnswer{Version: protocol, To: req.From, Sent: time.Now(),
+		Reply: env.Box[:nonceSize], State: state}
 	data, err := json.Marshal(answer)
 	if err != nil {
 		return nil, err
@@ -198,6 +201,9 @@ func (s *Share) openJoin(env envelope) (joinRequest, error) {
 	var req joinRequest
 	if err := json.Unmarshal(plain, &req); err != nil {
 		return joinRequest{}, refused
+	}
+	if err := checkProtocol(req.Version); err != nil {
+		return joinRequest{}, refuse(Refused, "%v", err)
 	}
 	if err := checkClock(req.Sent); err != nil {
 		return joinRequest{}, refuse(Refused, "%v", err)
@@ -288,9 +294,10 @@ func (s *Share) prepareJoin(ctx context.Context, r JoinRequest) (joining, error)
 		}
 	}
 	keys, err := seal.NewKeys()
-	req := joinRequest{From: cluster.NodeID(rand.Text()), Sent: time.Now(), Token: invite.Token,
-		Confirm: r.Confirm, Port: s.Port, Member: cluster.Member{Name: s.Name, URL: url,
-			Key: keys.Public, Cert: seal.CertHash(cert)}}
+	req := joinRequest{Version: protocol, From: cluster.NodeID(rand.Text()), Sent: time.Now(),
+		Token: invite.Token, Confirm: r.Confirm, Port: s.Port,
+		Member: cluster.Member{Name: s.Name, URL: url, Key: keys.Public,
+			Cert: seal.CertHash(cert)}}
 	return joining{req: req, invite: invite, keys: keys}, err
 }
 
@@ -362,6 +369,9 @@ func readJoinAnswer(keys seal.Keys, from, body []byte) (joinAnswer, error) {
 		return answer, err
 	}
 	err = json.Unmarshal(plain, &answer)
+	if err == nil {
+		err = checkProtocol(answer.Version)
+	}
 	if err == nil && answer.State.Global == nil {
 		err = errors.New("it sends no state")
 	}

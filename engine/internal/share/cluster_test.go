@@ -587,3 +587,96 @@ func TestOnlyTicketsOfTheClusterAreExpected(t *testing.T) {
 		t.Error("a ticket of a removed server is expected")
 	}
 }
+
+// sealed is v as the holder of keys would send it to the holder of to.
+func sealed(t *testing.T, keys seal.Keys, to []byte, v any) []byte {
+	t.Helper()
+	data, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	box, err := keys.Seal(to, data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return box
+}
+
+func wire(t *testing.T, v any) []byte {
+	t.Helper()
+	data, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
+}
+
+// What a newer bindhole has sent or written may mean something else than this one would read.
+func TestNewerFormatsAreRefused(t *testing.T) {
+	net := newNetwork()
+	a, b := net.add(t, "a"), net.add(t, "b")
+	b.join(t, a)
+	net.sync(t)
+	refused := func(what string, err error) {
+		t.Helper()
+		if err == nil || !strings.Contains(err.Error(), "bindhole update") {
+			t.Errorf("%s: got %v", what, err)
+		}
+	}
+	ofA, ofB := a.share.kept.Keys, b.share.kept.Keys
+	msg := message{Version: protocol + 1, Kind: ticketKind, From: b.share.kept.ID,
+		To: a.share.kept.ID, Sent: time.Now()}
+	box := sealed(t, ofB, ofA.Public, msg)
+	refused("a ticket", a.share.ExpectSync(
+		string(msg.From)+" "+base64.RawURLEncoding.EncodeToString(box)))
+
+	msg.Kind = syncKind
+	sent := envelope{From: msg.From, Box: sealed(t, ofB, ofA.Public, msg)}
+	_, err := a.share.AnswerSync(wire(t, sent))
+	refused("a sync", err)
+
+	invite, _, err := a.share.Invite(t.Context(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	parsed, err := seal.ParseInvite(invite)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keys, err := seal.NewKeys()
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := joinRequest{Version: protocol + 1, From: "new", Sent: time.Now(), Token: parsed.Token,
+		Member: cluster.Member{Key: keys.Public}}
+	join := envelope{Key: keys.Public, Box: sealed(t, keys, ofA.Public, req)}
+	_, err = a.share.AnswerJoin(wire(t, join), a.address)
+	refused("a join request", err)
+
+	answer := joinAnswer{Version: protocol + 1}
+	_, err = readJoinAnswer(keys, ofA.Public,
+		wire(t, envelope{Box: sealed(t, ofA, keys.Public, answer)}))
+	refused("a join answer", err)
+}
+
+func TestNewerStateFileIsNotRead(t *testing.T) {
+	net := newNetwork()
+	a := net.add(t, "a")
+	if _, _, err := a.share.Invite(t.Context(), ""); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(a.share.path())
+	if err != nil {
+		t.Fatal(err)
+	}
+	newer := strings.Replace(string(data), `"version":1,`, `"version":2,`, 1)
+	if newer == string(data) {
+		t.Fatalf("no version in %.100s", data)
+	}
+	if err := os.WriteFile(a.share.path(), []byte(newer), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := New(a.share.Config); err == nil || !strings.Contains(err.Error(), "newer") {
+		t.Errorf("got %v", err)
+	}
+}

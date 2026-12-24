@@ -95,6 +95,7 @@ type Share struct {
 
 // kept is the state file.
 type kept struct {
+	Version   int                   `json:"version"` // the protocol that wrote the file
 	ID        cluster.NodeID        `json:"id"`
 	Keys      seal.Keys             `json:"keys"`
 	State     cluster.State         `json:"state"`
@@ -169,6 +170,9 @@ func New(cfg Config) (*Share, error) {
 	if err := json.Unmarshal(data, &s.kept); err != nil {
 		return nil, fmt.Errorf("read %s: %w", s.path(), err)
 	}
+	if s.kept.Version > protocol {
+		return nil, fmt.Errorf("%s is of a newer bindhole: update this one", s.path())
+	}
 	if s.kept.Reload == nil {
 		s.kept.Reload = map[string]bool{} // left out of the file when empty
 	}
@@ -190,7 +194,7 @@ func (s *Share) path() string { return filepath.Join(s.Dir, stateFile) }
 
 // save writes the state file, which has keys and password hashes, so only root may read it.
 func (s *Share) save() error {
-	s.kept.State = s.node.State
+	s.kept.Version, s.kept.State = protocol, s.node.State
 	data, err := json.Marshal(s.kept) // not indented, as that would change the values
 	if err != nil {
 		return err
