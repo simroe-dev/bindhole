@@ -336,9 +336,8 @@ func (s *Share) applyOptions(ctx context.Context, todo *changes) error {
 		}
 		return nil
 	}
-	if _, err := s.Conf.SetOptions(ctx, values); err != nil {
-		s.problems["options"] = err.Error()
-		return err
+	if values = s.setOptions(ctx, values); len(values) == 0 {
+		return nil
 	}
 	s.kept.Reconfig, todo.saved = true, true
 	if options, err = s.Conf.Options(ctx); err != nil {
@@ -354,6 +353,27 @@ func (s *Share) applyOptions(ctx context.Context, todo *changes) error {
 	return nil
 }
 
+// setOptions writes the values, and returns those that named.conf has now. If it cannot take all
+// of them, they are written one at a time, so that one does not hold back the others.
+func (s *Share) setOptions(
+	ctx context.Context, values map[string]json.RawMessage,
+) map[string]json.RawMessage {
+	if _, err := s.Conf.SetOptions(ctx, values); err == nil {
+		return values
+	}
+	written := map[string]json.RawMessage{}
+	for _, name := range slices.Sorted(maps.Keys(values)) {
+		one := map[string]json.RawMessage{name: values[name]}
+		if _, err := s.Conf.SetOptions(ctx, one); err != nil {
+			slog.Warn("cannot set an option of the cluster", "option", name, "error", err)
+			s.problems["option "+name] = err.Error()
+			continue
+		}
+		written[name] = values[name]
+	}
+	return written
+}
+
 // newOptions are the values that other servers have set, but for those changed here and not
 // applied yet.
 func (s *Share) newOptions(options *bind.Options) (map[string]json.RawMessage, error) {
@@ -361,13 +381,16 @@ func (s *Share) newOptions(options *bind.Options) (map[string]json.RawMessage, e
 	for _, name := range sharedOptions {
 		r, ok := s.node.State.Global.Registers[optionKey+name]
 		was := s.kept.Options[name]
-		_, readOnly := options.ReadOnly[name]
-		if !ok || readOnly || string(r.Value) == was.Cluster {
+		if !ok || string(r.Value) == was.Cluster {
 			continue
 		}
 		local, err := optionText(options, name)
 		if err != nil {
 			return nil, err
+		}
+		if !shareable(options, name) {
+			s.keptOwn(options, name, string(r.Value) != local)
+			continue
 		}
 		if local != was.Local {
 			s.waiting["option "+name] = true
@@ -376,6 +399,14 @@ func (s *Share) newOptions(options *bind.Options) (map[string]json.RawMessage, e
 		values[name] = r.Value
 	}
 	return values, nil
+}
+
+// keptOwn notes an option that stays as it is here although the cluster has another value.
+func (s *Share) keptOwn(options *bind.Options, name string, differs bool) {
+	if entry, unaddable := options.Unaddable(name); unaddable && differs {
+		s.problems["option "+name] = fmt.Sprintf("This server keeps its own %s, as bindhole "+
+			"cannot set its entry %s on the others.", name, entry)
+	}
 }
 
 func (s *Share) applyDefaults(todo *changes) error {

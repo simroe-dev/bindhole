@@ -523,8 +523,7 @@ func (s *Share) publishOptions(ctx context.Context) error {
 		return err
 	}
 	for _, name := range sharedOptions {
-		// One that bindhole cannot edit here stays as each server has it.
-		if _, ok := options.ReadOnly[name]; ok {
+		if !shareable(options, name) {
 			continue
 		}
 		local, err := optionText(options, name)
@@ -552,6 +551,14 @@ func optionText(options *bind.Options, name string) (string, error) {
 		return "", fmt.Errorf("publish the option %s: %w", name, err)
 	}
 	return string(data), nil
+}
+
+// shareable reports whether an option can go to other servers and come from them. One that
+// bindhole cannot edit here, or could not set elsewhere, stays as each server has it.
+func shareable(options *bind.Options, name string) bool {
+	_, readOnly := options.ReadOnly[name]
+	_, unaddable := options.Unaddable(name)
+	return !readOnly && !unaddable
 }
 
 // read returns a zone as it can be shared, or why it cannot be.

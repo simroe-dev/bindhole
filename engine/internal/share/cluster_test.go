@@ -703,3 +703,56 @@ func TestLeavingTellsServersPastOneThatHangs(t *testing.T) {
 		t.Errorf("b has %d members after a left", got)
 	}
 }
+
+// An option that one server cannot take must not hold back the others. One with an entry that
+// bindhole cannot add, such as a key, stays as each server has it.
+func TestOptionsThatOthersCannotTake(t *testing.T) {
+	net := newNetwork()
+	a, b := net.add(t, "a"), net.add(t, "b")
+	b.join(t, a)
+	net.sync(t)
+	// By hand, as bindhole would not write these: a key, and a version that the stand-in for
+	// named-checkconf rejects.
+	write(t, a.conf.Path, "options {\n\trecursion no;\n"+
+		"\tallow-query { 192.0.2.0/24; };\n"+
+		"\tallow-transfer { key xfer; };\n"+
+		"\tversion \"reject me\";\n"+
+		"};\ninclude \""+a.conf.ZoneConf+"\";\n")
+	apply(t, a.share, bind.NeedsReconfig)
+	net.sync(t)
+
+	value := func(n *node, name string) string {
+		t.Helper()
+		options, err := n.conf.Options(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return fmt.Sprint(options.Values[name])
+	}
+	if got := value(b, "allow-query"); got != "[192.0.2.0/24]" {
+		t.Errorf("b has allow-query %s", got)
+	}
+	if got := value(b, "allow-transfer"); got != "[none]" { // closed by default
+		t.Errorf("b has allow-transfer %s", got)
+	}
+	got := b.share.Status().Problems
+	if got["option version"] == "" || got["option allow-query"] != "" {
+		t.Errorf("b says %v", got)
+	}
+
+	// Nor does a lose its key to a change elsewhere.
+	_, err := b.conf.SetOptions(t.Context(), map[string]json.RawMessage{
+		"allow-transfer": json.RawMessage(`["192.0.2.53"]`),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	apply(t, b.share, bind.NeedsReconfig)
+	net.sync(t)
+	if got := value(a, "allow-transfer"); got != "[key xfer]" {
+		t.Errorf("a has allow-transfer %s", got)
+	}
+	if got := a.share.Status().Problems["option allow-transfer"]; !strings.Contains(got, "key xfer") {
+		t.Errorf("a says %q", got)
+	}
+}

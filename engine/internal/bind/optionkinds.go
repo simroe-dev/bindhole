@@ -241,6 +241,18 @@ func changeWord(text string, st statement, word string) string {
 	return replacePart(text, last, word)
 }
 
+// Unaddable returns an entry of a list option that bindhole would refuse to add, such as a key,
+// if there is one: then the value cannot be set on another server.
+func (o *Options) Unaddable(name string) (string, bool) {
+	list, _ := o.Values[name].([]string)
+	for _, element := range list {
+		if _, err := checkAddress(element, 0); err != nil {
+			return element, true
+		}
+	}
+	return "", false
+}
+
 // checkList checks the elements that are new, and puts them in the usual form.
 func checkList(list, old []string, bits int) error {
 	if len(list) == 0 && (list == nil || old == nil || len(old) > 0) {

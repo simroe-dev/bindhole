@@ -364,7 +364,11 @@ They share their zones with records and SOA settings, locks, the defaults for ne
 web passwords, and the options `allow-query`, `allow-recursion`, `allow-transfer`,
 `rate-limit`, `recursion` and `version`. Each server keeps its own addresses, TLS
 certificate, `listen-on`, `hostname`, `server-id`, API token, statistics, query log and
-history.
+history. An option that bindhole cannot edit on a server, or with an entry that it could not
+add on others, such as `key`, stays as that server has it.
+
+Update all servers of a cluster together. A server refuses what a newer bindhole sends if it
+could take it wrong, and says so.
 
 ### Setting up
 

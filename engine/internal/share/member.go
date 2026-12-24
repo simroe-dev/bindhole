@@ -406,12 +406,11 @@ func (s *Share) changesBy(ctx context.Context, state cluster.State) (Preview, er
 	}
 	for _, name := range sharedOptions {
 		r, ok := state.Global.Registers[optionKey+name]
-		_, readOnly := options.ReadOnly[name]
 		local, err := optionText(options, name)
 		if err != nil {
 			return p, err
 		}
-		if ok && !readOnly && string(r.Value) != local {
+		if ok && shareable(options, name) && string(r.Value) != local {
 			p.Options = append(p.Options, name)
 		}
 	}
