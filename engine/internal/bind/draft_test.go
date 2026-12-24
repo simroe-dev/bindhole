@@ -101,7 +101,7 @@ func TestDraftIsLikeOneByOne(t *testing.T) {
 		// Without $TTL, the draft may write a TTL that the record would have anyway.
 		say := func(z *Zone) string { return join(z.entries) }
 		if text == noTTL {
-			say = func(z *Zone) string { return strings.Join(z.lockedSets(anyLock(z)), "\n") }
+			say = func(z *Zone) string { return fmt.Sprint(z.lockedSets(anyLock(z))) }
 		}
 		if got, want := say(fast), say(slow); got != want {
 			t.Fatalf("got\n%s\nwant\n%s\nfor %+v", got, want, list)

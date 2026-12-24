@@ -30,22 +30,29 @@ TimeoutStopSec=90
 # only write here, where nothing is run as root. The installer adds the directories of
 # bindhole.conf. For files right in /etc and a restart of BIND, it asks the helper.
 ProtectSystem=strict
-# Not in "strict" any more with ProtectProc= and others. Root's systemd-tmpfiles takes orders
-# from there, for example.
-ReadOnlyPaths=/run
-ReadWritePaths=/run/bindhole -/etc/named -/etc/named.d
+ReadWritePaths=-/etc/named -/etc/named.d
 @WRITE_PATHS@
-# With these, it could ask systemd or a container engine to run something as root.
-TemporaryFileSystem=/run/systemd
-BindReadOnlyPaths=/run/systemd/notify -/run/systemd/resolve
-InaccessiblePaths=-/run/dbus -/run/docker.sock -/run/podman -/run/containerd
-InaccessiblePaths=-/run/crio -/run/libvirt -/run/user
+# Services of root take orders on sockets, and a read-only mount does not keep anyone from
+# connecting. So /run is empty, but for the sockets of bindhole, the one to tell systemd of
+# the start, the journal, and what resolv.conf and named.conf may link to.
+TemporaryFileSystem=/run:ro
+BindPaths=/run/bindhole
+BindReadOnlyPaths=/run/systemd/notify -/run/systemd/resolve -/run/log/journal
+BindReadOnlyPaths=-/run/named -/run/netconfig
+# Container managers that take orders outside of /run.
+InaccessiblePaths=-/var/lib/lxd -/var/lib/incus -/var/snap
+# Keys that the worker never needs. Do not add files like /etc/shadow here: with SELinux,
+# systemd may not mount over them, and then the worker does not start.
+InaccessiblePaths=-/etc/ssh
+@KEY_PATHS@
 # It only asks BIND on this machine.
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
 RestrictNetworkInterfaces=lo
 # For files of other users, such as zone files that named owns, and to run the programs of
 # BIND as its user.
 CapabilityBoundingSet=CAP_CHOWN CAP_DAC_OVERRIDE CAP_FOWNER CAP_KILL CAP_SETGID CAP_SETUID
+# CAP_KILL stops a program of BIND that hangs. bindholed keeps its signals to itself with
+# Landlock: with PrivatePIDs=, systemd 257 kills running changes at a stop.
 NoNewPrivileges=yes
 ProtectHome=yes
 ProtectProc=invisible

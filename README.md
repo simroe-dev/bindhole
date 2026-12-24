@@ -253,7 +253,8 @@ the last 24 hours. The list of zones and each zone's page then show their counts
 `bindholed` serves the web UI as the user `bindhole-web`, without rights of root.
 `bindholed-worker` listens only on sockets of the server. It checks every login, session and
 token, and changes BIND. It can only write where BIND's files and the backups are, runs the
-programs of BIND as BIND's user, and cannot reach systemd. For the rest there is
+programs of BIND as BIND's user, and cannot reach systemd or other services through `/run`.
+It can signal no other processes and read no SSH keys. For the rest there is
 `bindholed-helper`, which takes [a few orders](docs/configuration.md#services) and no others.
 So someone who takes over `bindholed` gets
 nothing from the worker without a login. But whoever logs in after that does so through

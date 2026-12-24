@@ -90,20 +90,42 @@ setup_file() { reinstall; }
 }
 
 @test "The worker cannot become root of the whole system" {
+    local secrets=(/etc/ssh/stand-in_key /etc/ssl/private/stand-in.key
+        /etc/pki/tls/private/stand-in.key)
+    # Stand-ins for services of root that take orders on a socket, as snapd does, and for keys.
+    printf '[Socket]\nListenStream=/run/snapd.socket\n' >/etc/systemd/system/stand-in.socket
+    printf '[Service]\nExecStart=/bin/true\n' >/etc/systemd/system/stand-in.service
+    systemctl daemon-reload
+    systemctl start stand-in.socket
+    mkdir -p /etc/ssh /etc/ssl/private /etc/pki/tls/private /var/lib/lxd
+    echo secret | tee "${secrets[@]}" >/dev/null
+    touch /var/lib/lxd/unix.socket # a file, as SELinux lets systemd make no socket there
     # shellcheck disable=SC2016
     check 0 in_worker '
         for place in /etc /etc/systemd/system /etc/bindhole /usr/local/bin /root /var/spool /run; do
             touch "${place}/from-worker" && echo "It writes to ${place}."
         done
-        for way in /run/systemd/private /run/dbus/system_bus_socket; do
-            [[ -S "${way}" ]] && echo "It reaches ${way}."
-        done
+        find / -type s ! -path "/proc/*" 2>/dev/null |
+            grep -vxE "/run/(bindhole/[a-z]+\.sock|systemd/notify|systemd/resolve/io\.systemd\..*)" |
+            sed "s/^/It reaches /"
+        [[ -e /var/lib/lxd/unix.socket ]] && echo "It reaches the socket of LXD."
+        cat '"${secrets[*]}"' | grep -q . && echo "It reads keys."
         systemctl start systemd-tmpfiles-clean.service && echo "It gives orders to systemd."
         touch /var/lib/bindhole/from-worker && rm /var/lib/bindhole/from-worker && echo "The probe works."
         id -u'
+    systemctl stop stand-in.socket
+    rm /etc/systemd/system/stand-in.{socket,service} /run/snapd.socket /var/lib/lxd/unix.socket \
+        "${secrets[@]}"
+    systemctl daemon-reload
     has "The probe works."
-    has_no "It writes to" "It reaches" "It gives orders"
+    has_no "It writes to" "It reaches" "It reads keys" "It gives orders"
     [[ "${lines[-1]}" == 0 ]]
+
+    # The worker limits its signals itself, which programs of the unit do not show.
+    journalctl --sync
+    check 0 journalctl --unit bindholed-worker --output cat --since "-1 min"
+    has "signals of the worker reach only itself"
+    has_no "may signal any process"
 }
 
 @test "The programs of BIND run as its user" {

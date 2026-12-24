@@ -48,6 +48,8 @@ $ curl -H "Authorization: Bearer $token" -H "Content-Type: application/json" \
 - Whatever would change locked records fails with the error `record_locked`: a change,
   also in a batch, a restore of a version that has them differently, and a change of the
   default TTL if one of them has no TTL of its own.
+- So does a new delegation, which is `NS` records at a locked name or above it: `named`
+  would then refer clients elsewhere for that name instead of answering.
 - A zone with locks cannot be deleted. The `SOA` record cannot be locked.
 - The `comment`, one line of up to 256 bytes, is optional. It is in the error message.
 - In the list of records, a locked one has a `lock`. `GET …/locks` answers with
@@ -186,6 +188,9 @@ With acme.sh, give `--install-cert` these two paths as `--fullchain-file` and `-
 
 - `bindholed` reads changed files within ten seconds, without a restart. While only one
   of them fits, it keeps the old pair.
+- `bindholed-worker` may not read `/etc/ssl/private` and `/etc/pki/tls/private`. If the
+  certificate or key links into one of them, run the installer again after you make the
+  link.
 - Browsers can only log in under names that `bindholed` knows. So add the name of the
   certificate to `bindhole.conf`, before `[auth]`, like
   `allowed_hosts = ["ns1.example.com"]`, and restart `bindholed`.

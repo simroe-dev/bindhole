@@ -239,7 +239,8 @@ whichever exists.
 .SH SECURITY
 The web interface runs without the rights of root. The worker listens only on sockets of
 this server, and checks every login, session and token. It can write only to the directories
-of BIND's zones and configuration and of the backups, and cannot reach systemd. For the rest
+of BIND's zones and configuration and of the backups, and cannot reach systemd or other
+services through /run. For the rest
 it asks the helper, which takes four orders and no others. Someone who takes over
 the web interface gets nothing from the worker without a login, but sees the passwords of
 those who log in from then on, and has the key of the TLS certificate.

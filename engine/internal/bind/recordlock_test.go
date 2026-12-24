@@ -200,6 +200,76 @@ func TestLockReservesName(t *testing.T) {
 	}
 }
 
+// A delegation at or above a locked name would have named refer clients elsewhere.
+func TestLockStopsDelegation(t *testing.T) {
+	s := testZones(t)
+	lockedZone(t, s,
+		RecordLock{Name: "www", Type: "A"}, RecordLock{Name: "host.sub", Type: "A"},
+		RecordLock{Name: "child", Type: "DS"}, RecordLock{Name: "free", Type: "TXT"})
+	before := read(t, s.File("example.test"))
+
+	for _, tc := range []struct{ line, lock string }{
+		{"www NS ns.example.net.", "www A"},
+		{"WWW NS ns.example.net.", "www A"},
+		{"sub NS ns.example.net.", "host.sub A"},
+		{"free NS ns.example.net.", "free TXT"},
+	} {
+		_, err := s.add(t, "example.test", tc.line)
+		wantError(t, tc.line, err, RecordLocked, "delegate locked names")
+		wantError(t, tc.line, err, RecordLocked, tc.lock)
+	}
+	if got := read(t, s.File("example.test")); got != before {
+		t.Errorf("the zone is\n%s", got)
+	}
+
+	// Elsewhere, below the name, and where the locked records are those of the parent.
+	for _, line := range []string{
+		"other NS ns.example.net.", "deep.www NS ns.example.net.", "child NS ns.example.net.",
+	} {
+		if _, err := s.add(t, "example.test", line); err != nil {
+			t.Errorf("%s: %v", line, err)
+		}
+	}
+}
+
+// A delegation that was there before the lock stays editable.
+func TestLockLetsAnOldDelegationChange(t *testing.T) {
+	s := testZones(t)
+	lockedZone(t, s)
+	for _, line := range []string{"old A 192.0.2.5", "old NS ns.example.net."} {
+		if _, err := s.add(t, "example.test", line); err != nil {
+			t.Fatal(err)
+		}
+	}
+	lock(t, s, RecordLock{Name: "old", Type: "A"})
+	if _, err := s.add(t, "example.test", "old NS ns2.example.net."); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestLockStopsRestoreOfDelegation(t *testing.T) {
+	s := testZones(t)
+	lockedZone(t, s)
+	z, err := s.Update(t.Context(), "example.test", func(z *Zone) error {
+		_, err := z.Add(rr("www NS ns.example.net."))
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := z.Records("www", "NS")[0].ID
+	if _, err := s.Update(t.Context(), "example.test", func(z *Zone) error {
+		_, err := z.Remove(id)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	lock(t, s, RecordLock{Name: "www", Type: "A"})
+
+	_, err = s.Restore(t.Context(), "example.test", history(t, s, "example.test", 2)[0].ID)
+	wantError(t, "restore", err, RecordLocked, "delegate locked names")
+}
+
 func TestLockStopsDeleteAndRestore(t *testing.T) {
 	s := testZones(t)
 	lockedZone(t, s)

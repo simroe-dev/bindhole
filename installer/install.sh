@@ -175,13 +175,26 @@ write_paths() {
     done
 }
 
+# key_paths: hides the directories for the TLS keys of other services, unless the certificate
+# or key of the web UI links into one.
+key_paths() {
+    local dir file
+    for dir in /etc/ssl/private /etc/pki/tls/private; do
+        for file in "${config%/*}"/tls/{fullchain,privkey}.pem; do
+            [[ "$(readlink -f "${file}")" != "${dir}"/* ]] || continue 2
+        done
+        printf 'InaccessiblePaths=-%s\n' "${dir}"
+    done
+}
+
 install_units() {
     local paths text
     # systemd leaves out what does not exist at the start.
     mkdir -p "$(setting state_dir)"
     paths="$(write_paths)" || die "Correct ${config}, and then start this again."
     text="$(<"${here}/advanced/Templates/bindholed-worker.service")"
-    printf '%s\n' "${text/@WRITE_PATHS@/"${paths}"}" >/etc/systemd/system/bindholed-worker.service
+    text="${text/@WRITE_PATHS@/"${paths}"}"
+    printf '%s\n' "${text/@KEY_PATHS@/"$(key_paths)"}" >/etc/systemd/system/bindholed-worker.service
     install -m 644 "${here}/advanced/Templates/bindholed.service" \
         "${here}/advanced/Templates/bindholed-helper.service" /etc/systemd/system/
     chmod 644 /etc/systemd/system/bindholed-worker.service

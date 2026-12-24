@@ -36,6 +36,12 @@ func main() {
 	if err != nil {
 		os.Exit(2) // parseFlags has printed why
 	}
+	if chosen.flag == "worker" && chosen.daemon {
+		if err := confineSignals(); err != nil {
+			slog.Error("bindholed failed", "error", err)
+			os.Exit(1)
+		}
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	err = chosen.run(ctx)
 	stop()

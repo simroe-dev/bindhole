@@ -115,10 +115,17 @@ func (s *Zones) UnlockRecords(ctx context.Context, zone string, which RecordLock
 	return s.StateDir.saveRecordLocks(z.Name(), slices.Delete(locks, i, i+1))
 }
 
-// lockedSets describes what each lock keeps, TTLs included, to notice an edit
-// that changes it however it came about.
-func (z *Zone) lockedSets(locks []RecordLock) []string {
-	sets := make([]string, len(locks))
+// lockedSet is what one lock keeps.
+type lockedSet struct {
+	records string // with their TTLs
+	away    bool   // a delegation has named refer clients elsewhere for the name
+}
+
+// lockedSets describes what each lock keeps, to notice an edit that changes it
+// however it came about.
+func (z *Zone) lockedSets(locks []RecordLock) []lockedSet {
+	sets := make([]lockedSet, len(locks))
+	delegated := z.delegations()
 	for i, l := range locks {
 		var lines []string
 		for _, rec := range z.records {
@@ -127,25 +134,58 @@ func (z *Zone) lockedSets(locks []RecordLock) []string {
 			}
 		}
 		slices.Sort(lines) // records may move in the file
-		sets[i] = strings.Join(lines, "\n")
+		sets[i].records = strings.Join(lines, "\n")
+		sets[i].away = slices.ContainsFunc(delegated, l.delegatedAwayBy(z.name))
 	}
 	return sets
 }
 
-// checkLocked refuses an edit of a locked record; before is what lockedSets gave
-// ahead of the edit.
-func (z *Zone) checkLocked(locks []RecordLock, before []string) error {
-	var changed []RecordLock
-	for i, set := range z.lockedSets(locks) {
-		if set != before[i] {
-			changed = append(changed, locks[i])
+// delegations returns the names below the zone's own that have NS records.
+func (z *Zone) delegations() []string {
+	var names []string
+	for _, rec := range z.records {
+		if rec.Type == "NS" && !strings.EqualFold(rec.name, z.name) {
+			names = append(names, strings.ToLower(rec.name))
 		}
 	}
-	if len(changed) == 0 {
-		return nil
+	return names
+}
+
+// delegatedAwayBy tells whether a delegation at a name takes what l keeps out of zone.
+func (l RecordLock) delegatedAwayBy(zone string) func(string) bool {
+	name := strings.ToLower(zone)
+	if l.Name != "@" {
+		name = strings.ToLower(l.Name) + "." + name
 	}
-	return refuse(RecordLocked, "This would change locked records: %s. Unlock them first.",
-		lockNames(changed))
+	return func(at string) bool {
+		// NS and DS records at the delegation itself stay in this zone.
+		same := name == at && l.Type != "NS" && l.Type != "DS"
+		return same || strings.HasSuffix(name, "."+at)
+	}
+}
+
+// checkLocked refuses an edit of a locked record; before is what lockedSets gave
+// ahead of the edit.
+func (z *Zone) checkLocked(locks []RecordLock, before []lockedSet) error {
+	var changed, delegated []RecordLock
+	for i, set := range z.lockedSets(locks) {
+		switch {
+		case set.records != before[i].records:
+			changed = append(changed, locks[i])
+		case set.away && !before[i].away:
+			delegated = append(delegated, locks[i])
+		}
+	}
+	if len(changed) > 0 {
+		return refuse(RecordLocked, "This would change locked records: %s. Unlock them first.",
+			lockNames(changed))
+	}
+	if len(delegated) > 0 {
+		return refuse(RecordLocked,
+			"This would delegate locked names to other name servers: %s. Unlock them first.",
+			lockNames(delegated))
+	}
+	return nil
 }
 
 // lockNames lists locks for a user, like "www A, @ MX (ask the mail team)".

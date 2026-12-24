@@ -342,10 +342,17 @@ detect() {
     check 0 curl --silent --show-error --cacert /tmp/trusted.pem \
         --resolve acme.example:443:127.0.0.1 https://acme.example/api/auth/session
 
+    # The key may link into a private directory, which the worker may then read.
+    mkdir -p /etc/ssl/private
+    mv "${tls}/privkey.pem" /etc/ssl/private/bindhole-test.pem
+    ln -s /etc/ssl/private/bindhole-test.pem "${tls}/privkey.pem"
     before="$(cat "${tls}"/*)"
     forget_starts
     check 0 install --yes
     [[ "$(cat "${tls}"/*)" == "${before}" ]]
+    check 0 curl --silent --show-error --cacert /tmp/trusted.pem \
+        --resolve acme.example:443:127.0.0.1 https://acme.example/api/auth/session
     check 0 bash /usr/lib/bindhole/uninstall.sh --purge --yes
     [[ ! -e /etc/bindhole ]]
+    rm /etc/ssl/private/bindhole-test.pem
 }

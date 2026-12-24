@@ -25,10 +25,11 @@ works() {
     copy_release
     check 0 install_old
     echo "${password}" | bindhole password
-    # Not create_zone, whose scripts are those of the new version.
-    curl --silent --show-error --fail --output /dev/null \
+    # Not create_zone, whose scripts are those of the new version. The certificate is
+    # self-signed.
+    curl --silent --show-error --fail --insecure --output /dev/null \
         --header "Authorization: Bearer $(</etc/bindhole/token)" \
-        --header 'Content-Type: application/json' http://127.0.0.1:8080/api/zones \
+        --header 'Content-Type: application/json' https://127.0.0.1:8443/api/zones \
         --data '{"name": "kept.test", "records": [
             {"name": "@", "type": "NS", "data": ["ns1"]},
             {"name": "ns1", "type": "A", "data": ["192.0.2.1"]}]}'
@@ -36,12 +37,12 @@ works() {
     works
 }
 
-@test "An upgrade keeps everything, and does not turn on TLS" {
+@test "An upgrade keeps everything" {
     local config
     config="$(</etc/bindhole/bindhole.conf)"
     check 0 install_new
     [[ "$(</etc/bindhole/bindhole.conf)" == "${config}" ]]
-    [[ "$(bindholed --get tls)" == false ]]
+    [[ "$(bindholed --get tls)" == true ]]
     check 0 systemctl is-active bindholed bindholed-worker bindholed-helper
     works
     # The first change of a zone that the old version has made.
@@ -60,7 +61,7 @@ works() {
     check 0 install_old
     works
     check 0 systemctl is-active bindholed
-    check 0 install_new --tls
+    check 0 install_new
     check 0 systemctl is-active bindholed bindholed-worker bindholed-helper
     works
 }
