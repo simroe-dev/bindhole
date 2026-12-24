@@ -29,6 +29,7 @@ type network struct {
 	mu      sync.Mutex
 	servers map[string]*node // by URL
 	cut     map[string]bool
+	hang    map[string]bool // servers that never answer
 }
 
 // node is one server of a test.
@@ -61,7 +62,7 @@ func (f *fakeLogins) SetPassword(_ context.Context, role auth.Role, hash auth.Ha
 	return nil
 }
 
-func (n *node) Do(_ context.Context, r courier.Request) ([]byte, error) {
+func (n *node) Do(ctx context.Context, r courier.Request) ([]byte, error) {
 	u, err := url.Parse(r.URL)
 	if err != nil {
 		return nil, err
@@ -69,7 +70,14 @@ func (n *node) Do(_ context.Context, r courier.Request) ([]byte, error) {
 	n.net.mu.Lock()
 	to := n.net.servers["https://"+u.Host]
 	cut := n.net.cut[n.url] || to != nil && n.net.cut[to.url]
+	hangs := to != nil && n.net.hang[to.url]
 	n.net.mu.Unlock()
+	if hangs {
+		<-ctx.Done()
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if to == nil || cut {
 		return nil, errors.New("connection refused")
 	}
@@ -87,7 +95,8 @@ func (n *node) Do(_ context.Context, r courier.Request) ([]byte, error) {
 }
 
 func newNetwork() *network {
-	return &network{servers: map[string]*node{}, cut: map[string]bool{}}
+	return &network{servers: map[string]*node{}, cut: map[string]bool{},
+		hang: map[string]bool{}}
 }
 
 // add returns a server with a zone that only it has, and a password of its own.
@@ -678,5 +687,19 @@ func TestNewerStateFileIsNotRead(t *testing.T) {
 	}
 	if _, err := New(a.share.Config); err == nil || !strings.Contains(err.Error(), "newer") {
 		t.Errorf("got %v", err)
+	}
+}
+
+// A server that does not answer must not keep the others from hearing that one has left.
+func TestLeavingTellsServersPastOneThatHangs(t *testing.T) {
+	net, a, b, c := three(t)
+	net.hang[c.url] = true
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	if err := a.share.Leave(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := len(b.share.Status().Members); got != 2 {
+		t.Errorf("b has %d members after a left", got)
 	}
 }

@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"bindhole/engine/internal/bind"
@@ -524,9 +525,12 @@ func (s *Share) Leave(ctx context.Context) error {
 	s.mu.Unlock()
 	ctx, cancel := context.WithTimeout(ctx, tellTimeout)
 	defer cancel()
+	// All at once, so that one that does not answer leaves the others their time.
+	var telling sync.WaitGroup
 	for id, member := range members {
-		s.tell(ctx, id, member)
+		telling.Go(func() { s.tell(ctx, id, member) })
 	}
+	telling.Wait()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.node, s.kept = nil, newKept()
