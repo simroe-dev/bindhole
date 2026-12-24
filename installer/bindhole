@@ -17,6 +17,8 @@ source "${scripts}/reload.sh"
 source "${scripts}/password.sh"
 # shellcheck source=installer/advanced/Scripts/zone.sh
 source "${scripts}/zone.sh"
+# shellcheck source=installer/advanced/Scripts/cluster.sh
+source "${scripts}/cluster.sh"
 
 usage() {
     cat <<'TEXT'
@@ -27,6 +29,8 @@ Usage: bindhole <command>
   reconfig     let BIND read its configuration again, but only the zones that are new
   restart      stop BIND and start it again
   zones list   list the zones that bindhole manages
+  cluster      share zones with other bindhole servers: status, invite, join,
+               remove and leave
   password     set the password of the web UI, or with viewer one that only lets look
   version      show the versions of bindhole and BIND
   update       update bindhole to its newest release, or only --check for one
@@ -58,6 +62,11 @@ case "$*" in
     zones | "zones list")
         by_socket || as_root "$@"
         list_zones
+        ;;
+    cluster | "cluster "*)
+        as_root "$@"
+        shift
+        cluster_command "$@"
         ;;
     password)
         as_root "$@"

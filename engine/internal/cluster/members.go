@@ -34,6 +34,12 @@ func (s State) Removed(id NodeID) bool {
 	return ok
 }
 
+// MemberName is the name of a server, also of one that was removed.
+func (s State) MemberName(id NodeID) string {
+	m, _ := decode[Member](s.Global.Registers[memberPrefix+string(id)])
+	return m.Name
+}
+
 // Members are the servers of the cluster.
 func (s State) Members() map[NodeID]Member {
 	members := map[NodeID]Member{}

@@ -353,3 +353,77 @@ queries; without it, there are 200.
   service that writes very many, by default after some ten thousand in 30 seconds.
 - If a `logging` statement of your own sends the category `queries` elsewhere, like to a
   file, bindhole shows no queries.
+
+## Clusters
+
+Several bindhole servers can act as one: each answers for the same zones, and each of them can
+change them. Plain BIND servers as secondaries are planned.
+
+They share their zones with records and SOA settings, locks, the defaults for new zones, both
+web passwords, and the options `allow-query`, `allow-recursion`, `allow-transfer`,
+`rate-limit`, `recursion` and `version`. Each server keeps its own addresses, TLS
+certificate, `listen-on`, `hostname`, `server-id`, API token, statistics, query log and
+history.
+
+### Setting up
+
+The servers need bindhole with [TLS](#tls), clocks set by NTP, and to reach each other's web UI
+port. On a server of the cluster, or on the first one:
+
+```bash
+sudo bindhole cluster invite
+```
+
+It prints a join string, which lets one server join within an hour. The web UI makes one too,
+under Settings, Servers. On the new server:
+
+```bash
+sudo bindhole cluster join
+```
+
+Paste the string. The command first shows what joining changes, and asks:
+
+- Zones that the cluster has too get the cluster's records. The ones that were here stay in
+  the zone's history, and are listed with the conflicts.
+- Zones that only the new server has are added to the cluster.
+- The options of BIND and the web passwords become those of the cluster.
+
+Apply the changes of the new server before. The new server reaches the inviting one at the
+address in the join string, and the others reach the new one at the address that it connects
+from. Where that does not work, give the address with `--url https://ns2.example.com:8443`.
+
+### How changes travel
+
+A change is shared when it is applied, with "Apply changes" or `bindhole reload`, so that
+half-done edits stay where they are. Locks, defaults and passwords are shared at once. The
+other servers apply what arrives by themselves, but a zone with changes that are not applied
+there waits for them, and the web UI says so. All servers give a zone the same serial.
+
+### Conflicts
+
+Where two servers change the same records without knowing of each other, the later change
+wins. The other one is listed under Settings, Servers, with "Use this one instead" and
+"Dismiss". In the same way:
+
+- A lock holds against changes by servers that did not know of it yet.
+- Deleting a zone holds against changes that the deleting server had not seen.
+- A `CNAME` and other records of one name: the later one stays.
+- If `named-checkzone` on a server refuses a merged zone, such as with another version of
+  BIND, the latest of the changes are undone on all servers, and listed.
+
+### Removing and leaving
+
+`sudo bindhole cluster remove ns3` takes a server out, or "Remove" on the Servers page, and
+`sudo bindhole cluster leave` takes this one out. A removed server does not come back with its
+old keys: it has to join again. It keeps its zones and password hashes, so change the
+passwords after removing one that you no longer trust.
+
+`bindhole cluster status` shows the servers, when each was last reached, and what waits or
+does not work.
+
+### Limits
+
+- Zones with records that bindhole cannot write, or with `$INCLUDE` or `$GENERATE`, are not
+  shared, and the Servers page says why.
+- Comments in zone files stay on their server.
+- Every server of a cluster is trusted with everything that the cluster shares.

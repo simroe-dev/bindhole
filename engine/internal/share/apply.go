@@ -58,13 +58,17 @@ func (s *Share) applyFiles(ctx context.Context) error {
 		err := s.applyZone(ctx, zone, names, &todo)
 		switch {
 		case errors.Is(err, bind.ErrEdited):
-			s.waiting[zone] = true
+			// An apply does not help a zone that cannot be shared.
+			if s.kept.Unshared[zone] == "" {
+				s.waiting[zone] = true
+			}
 		case err != nil:
 			slog.Warn("cannot apply the changes of the cluster", "zone", zone, "error", err)
 			s.problems[zone] = err.Error()
 		}
 	}
 	err = errors.Join(s.applyOptions(ctx, &todo), s.applyDefaults(&todo))
+	s.showWaiting()
 	// Applying can write too: a raised serial, or a reverted change, for the others.
 	if !reflect.DeepEqual(before, s.node.State.Digest()) {
 		todo.saved = true

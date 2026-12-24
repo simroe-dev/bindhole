@@ -117,6 +117,10 @@ func (z *Zone) become(want Content) error {
 	return z.setSerial(serial)
 }
 
+// SetRecords makes the zone have exactly records, but for the SOA record. It leaves the
+// names and types that have them already, with their comments.
+func (z *Zone) SetRecords(records []Record) error { return z.setRecords(records) }
+
 // setRecords makes the zone have exactly records, and leaves the names and types that have
 // them already.
 func (z *Zone) setRecords(records []Record) error {

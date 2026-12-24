@@ -51,6 +51,8 @@ With bindhole you can:
 - Use [TLS](docs/features.md#tls), with a self-signed certificate at first, which an ACME
   client can replace.
 - Give people a second password that lets them see everything and change nothing.
+- Run several servers as one [cluster](docs/features.md#clusters): they share their zones, DNS
+  options and web passwords, and each of them can change these.
 - See the status of BIND, reload it or reconfigure it through `rndc`, and restart it through
   `systemctl`.
 - Count the queries that `named` answers, by zone, record type and response code, and per
@@ -185,6 +187,8 @@ An update from 1.3.1 or older changes this:
 
 - [Guardrails](docs/features.md#guardrails) refuse some changes, also those of scripts, until
   the request has `?ignore_guardrails=true`.
+- A new service, `bindholed-sync`, runs as the new user `bindhole-sync`. It only waits unless
+  the server joins a [cluster](docs/features.md#clusters).
 
 An update trusts GitHub. The checksum finds damaged downloads, not a changed release, and
 whoever can publish a release of this repository can run code as root on the servers that
@@ -199,6 +203,7 @@ update.
 | `bindhole reconfig`   | the same, but only for the configuration and new zones; this is fast |
 | `bindhole restart`    | restarts BIND after checking the configuration and all zones         |
 | `bindhole zones list` | lists the zones that bindhole manages                                |
+| `bindhole cluster`    | shares zones with other servers: status, invite, join, remove, leave |
 | `bindhole password`   | sets the password for the web UI                                     |
 | `bindhole password viewer` | sets a second one, for logins that can change nothing           |
 | `bindhole version`    | shows the versions of bindhole and BIND                              |

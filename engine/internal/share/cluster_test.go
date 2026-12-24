@@ -293,7 +293,7 @@ func TestConcurrentChangesAreMergedAndListed(t *testing.T) {
 	net.requireSame(t, example, "www A 192.0.2.30")
 	for _, n := range []*node{a, b, c} {
 		list := n.share.Status().Conflicts
-		if len(list) != 1 || !strings.Contains(string(list[0].Value), "192.0.2.10") {
+		if len(list) != 1 || !strings.Contains(string(list[0].Lost), "192.0.2.10") {
 			t.Errorf("%s has conflicts %+v", n.name, list)
 		}
 	}

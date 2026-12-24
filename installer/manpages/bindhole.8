@@ -66,6 +66,34 @@ refuses the restart if BIND might not come back.
 List the zones that bindhole manages, with the number of their records and their serial.
 For a zone that it cannot edit, show the reason.
 .TP
+.B cluster status
+Show the other bindhole servers that share the zones with this one, when each was last
+reached, what waits here for
+.BR "bindhole reload" ,
+and what does not work. The exit status is 1 if something does not.
+.TP
+.BR "cluster invite" " [\fB\-\-url\fR \fIaddress\fR]"
+Print a join string for one new server, which works once, for an hour. A server that is in
+no cluster starts one, which needs TLS. The others reach this server at
+.IR address ,
+by default that of the web interface.
+.TP
+.BR "cluster join" " [\fB\-\-url\fR \fIaddress\fR] [\fB\-\-yes\fR]"
+Join the cluster of a join string, which the command asks for or reads from a pipe. It
+first shows what that changes on this server, and asks. With
+.B \-\-yes
+it does not ask. The zones that the cluster has too get its records, and the zones that
+only this server has are added to it. Give
+.B \-\-url
+if the others cannot reach this server at the address that it connects from.
+.TP
+.BR "cluster remove" " \fIname\fR [\fB\-\-yes\fR]"
+Take another server out of the cluster. It keeps what it has, so change the passwords if
+you no longer trust it.
+.TP
+.BR "cluster leave" " [\fB\-\-yes\fR]"
+Take this server out of its cluster. It keeps its zones.
+.TP
 .B password
 Set the password of the web interface. The command asks for it, or reads it from a pipe.
 It needs at least 8 characters. All browsers have to log in again after that.

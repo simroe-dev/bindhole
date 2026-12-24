@@ -91,8 +91,9 @@ const { error, run: logout } = useTask(async () => {
 
     <main class="mx-auto w-full max-w-6xl p-4 md:p-8">
       <PendingChanges />
-      <!-- The page of another zone has to start from the beginning. -->
-      <RouterView :key="String(route.params.zone)" />
+      <!-- The page of another zone has to start from the beginning. So does one
+        whose data has changed by what arrived from other servers. -->
+      <RouterView :key="`${String(route.params.zone)} ${bind.arrived}`" />
     </main>
   </div>
 </template>

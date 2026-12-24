@@ -9,6 +9,7 @@ import { useAuthStore } from "../stores/auth";
 import DashboardView from "../views/DashboardView.vue";
 import LoginView from "../views/LoginView.vue";
 import QueriesView from "../views/QueriesView.vue";
+import ServersView from "../views/ServersView.vue";
 import SettingsView from "../views/SettingsView.vue";
 import ZoneDetailView from "../views/ZoneDetailView.vue";
 import ZoneHistoryView from "../views/ZoneHistoryView.vue";
@@ -43,6 +44,7 @@ const routes: RouteRecordRaw[] = [
         }),
       },
       { path: "settings", name: "settings", component: SettingsView },
+      { path: "settings/servers", name: "servers", component: ServersView },
     ],
   },
   { path: "/:unknown(.*)*", redirect: "/" },
@@ -53,6 +55,7 @@ const titles: Record<string, string> = {
   zones: "Zones",
   queries: "Queries",
   settings: "Settings",
+  servers: "Servers",
 };
 
 export function createAppRouter(history: RouterHistory = createWebHistory()) {

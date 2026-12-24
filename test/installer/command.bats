@@ -42,6 +42,12 @@ setup_file() { reinstall; }
     COMP_WORDS=(bindhole status "") COMP_CWORD=2
     _bindhole
     [[ -z "${COMPREPLY[*]}" ]]
+    COMP_WORDS=(bindhole cluster "") COMP_CWORD=2
+    _bindhole
+    [[ "${COMPREPLY[*]}" == "invite join leave remove status" ]]
+    COMP_WORDS=(bindhole cluster join "") COMP_CWORD=3
+    _bindhole
+    [[ "${COMPREPLY[*]}" == "--url --yes" ]]
 }
 
 @test "version works for all users" {
@@ -324,6 +330,41 @@ setup_file() { reinstall; }
     check 0 bindhole status
     has "bindholed v0.0.0-test runs." "BIND 9."
     forget_starts
+}
+
+@test "cluster starts a cluster of one server, and leaves it" {
+    check 0 bindhole cluster
+    has "This server is in no cluster."
+    check 1 bindhole cluster remove nobody --yes
+    has "There is no other server \"nobody\"."
+    bindhole reload
+    check 0 bindhole cluster invite
+    has "bindhole-join:"
+    local invite
+    invite="$(grep '^bindhole-join:' <<<"${output}")"
+    check 0 bindhole cluster status
+    has "this server"
+    check 1 bindhole cluster join --yes <<<"${invite}"
+    has "in a cluster already"
+    check 1 bindhole cluster join --yes bindhole-join:nonsense
+    check 2 bindhole cluster join --nonsense
+    has "Usage: bindhole cluster join"
+    check 0 bindhole cluster leave --yes
+    [[ ! -e /var/lib/bindhole/cluster/state.json ]]
+    check 1 bindhole cluster join --yes </dev/null
+    has "Wrong join string"
+}
+
+@test "Names from a cluster cannot control the terminal" {
+    check 1 with_scripts '
+        /usr/local/bin/bindholed() {
+            printf "%s\n200" "{\"cluster\": true, \"members\": [{\"name\":
+                \"ns\\u001b[31m\", \"url\": \"https://x\", \"self\": true}],
+                \"waiting\": [], \"conflicts\": [],
+                \"problems\": {\"a.example\": \"red \\u009b1A\"}}"
+        }
+        cluster_status'
+    has "ns [31m" "a.example: red  1A"
 }
 
 @test "password takes a password from a pipe" {

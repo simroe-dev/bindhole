@@ -21,7 +21,20 @@ type fakeCluster struct {
 }
 
 func (f *fakeCluster) Attach(l share.Logins) { f.logins = l }
-func (f *fakeCluster) Status() share.Status  { return share.Status{Cluster: true} }
+func (f *fakeCluster) Waiting() []string     { return []string{"example.test"} }
+
+func (f *fakeCluster) UseConflict(
+	_ context.Context, id string, _ *bind.Zones,
+) (bind.Need, error) {
+	f.calls = append(f.calls, "use "+id)
+	return bind.NeedsReload, nil
+}
+
+func (f *fakeCluster) DismissConflict(id string) error {
+	f.calls = append(f.calls, "dismiss "+id)
+	return nil
+}
+func (f *fakeCluster) Status() share.Status { return share.Status{Cluster: true} }
 
 func (f *fakeCluster) Invite(_ context.Context, url string) (string, time.Time, error) {
 	f.calls = append(f.calls, "invite "+url)
@@ -74,8 +87,14 @@ func TestClusterRoutes(t *testing.T) {
 	c.expect(502, share.Unreachable, "POST", "/api/cluster/membership", `{"join":"j"}`)
 	c.expect(204, "", "DELETE", "/api/cluster/membership", "")
 	c.expect(204, "", "DELETE", "/api/cluster/members/abc", "")
+	c.expect(204, "", "POST", "/api/cluster/conflicts/c1/use?ignore_guardrails=true", "")
+	c.expect(204, "", "DELETE", "/api/cluster/conflicts/c2", "")
+	res := c.expect(200, "", "GET", "/api/info", "")
+	if !strings.Contains(res.body, `"pending":"reload","waiting":["example.test"]`) {
+		t.Errorf("info says %s", res.body)
+	}
 	want := []string{`answer join {"a":1} from 127.0.0.1`, `answer sync {"b":2}`,
-		"invite https://ns1:8443", "join j", "leave", "remove abc"}
+		"invite https://ns1:8443", "join j", "leave", "remove abc", "use c1", "dismiss c2"}
 	if !slices.Equal(f.calls, want) {
 		t.Errorf("asked %q, want %q", f.calls, want)
 	}

@@ -25,14 +25,15 @@ import (
 
 // The keys of what a Share refuses, see bind.Error.
 const (
-	NeedsTLS     = "cluster_needs_tls"
-	NotInCluster = "cluster_none"
-	InCluster    = "cluster_joined"
-	BadJoin      = "cluster_bad_join"
-	Refused      = "cluster_refused"
-	Unreachable  = "cluster_unreachable"
-	NoSuchServer = "cluster_no_such_server"
-	Unapplied    = "cluster_unapplied"
+	NeedsTLS       = "cluster_needs_tls"
+	NotInCluster   = "cluster_none"
+	InCluster      = "cluster_joined"
+	BadJoin        = "cluster_bad_join"
+	Refused        = "cluster_refused"
+	Unreachable    = "cluster_unreachable"
+	NoSuchServer   = "cluster_no_such_server"
+	Unapplied      = "cluster_unapplied"
+	NoSuchConflict = "cluster_no_such_conflict"
 )
 
 const (
@@ -502,6 +503,7 @@ func (s *Share) Leave(ctx context.Context) error {
 	clear(s.peers)
 	clear(s.waiting)
 	clear(s.problems)
+	s.showWaiting()
 	return errors.Join(err, os.Remove(s.path()))
 }
 
@@ -609,16 +611,6 @@ type MemberStatus struct {
 	Problem     string         `json:"problem,omitempty"`
 }
 
-// Conflict is a write that is not served.
-type Conflict struct {
-	ID    string          `json:"id"`
-	Zone  string          `json:"zone,omitempty"`
-	Key   string          `json:"key"`
-	Value json.RawMessage `json:"value"`
-	Node  cluster.NodeID  `json:"node"`
-	Time  time.Time       `json:"time"`
-}
-
 // Status returns the cluster as this server sees it.
 func (s *Share) Status() Status {
 	s.mu.Lock()
@@ -633,13 +625,7 @@ func (s *Share) Status() Status {
 	st.Waiting = append(st.Waiting, slices.Sorted(maps.Keys(s.waiting))...)
 	maps.Copy(st.Problems, s.kept.Unshared)
 	maps.Copy(st.Problems, s.problems)
-	for _, c := range s.node.Conflicts() {
-		if strings.HasPrefix(c.Key, passwordKey) {
-			c.Value = json.RawMessage(`"*"`)
-		}
-		st.Conflicts = append(st.Conflicts, Conflict{ID: c.ID, Zone: c.Zone, Key: c.Key,
-			Value: c.Value, Node: c.Node, Time: time.UnixMilli(c.Time)})
-	}
+	st.Conflicts = s.conflicts()
 	return st
 }
 
@@ -648,7 +634,8 @@ func (s *Share) memberStatus() []MemberStatus {
 	for id, m := range s.node.State.Members() {
 		st := MemberStatus{ID: id, Name: m.Name, URL: m.URL, Self: id == s.kept.ID}
 		if p, ok := s.peers[id]; ok {
-			st.LastContact, st.Problem = p.contact, p.problem
+			// Whole seconds in UTC, as jq of bindhole cluster status reads them.
+			st.LastContact, st.Problem = p.contact.UTC().Truncate(time.Second), p.problem
 		}
 		list = append(list, st)
 	}

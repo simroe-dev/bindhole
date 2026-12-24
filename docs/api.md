@@ -46,6 +46,8 @@ the query log](features.md) are described on a page of their own.
 | `POST /api/cluster/membership`                     | admin or token   | join a cluster, or show what would change |
 | `DELETE /api/cluster/membership`                   | admin or token   | leave the cluster                        |
 | `DELETE /api/cluster/members/{id}`                 | admin or token   | remove another server                    |
+| `POST /api/cluster/conflicts/{id}/use`             | admin or token   | serve a lost change instead              |
+| `DELETE /api/cluster/conflicts/{id}`               | admin or token   | dismiss a conflict, on all servers       |
 
 `POST /api/cluster/join` and `POST /api/cluster/sync` are for the other servers of a cluster.
 They need no login, as their messages are sealed with the keys of the servers.
@@ -96,7 +98,8 @@ viewer; an empty one removes the viewer. A request with the header `X-Background
 count as use of the session.
 
 `GET /api/info` has in `pending` what `named` needs before it uses all changes made through
-bindhole: `reload`, `reconfig`, or nothing.
+bindhole: `reload`, `reconfig`, or nothing. In a [cluster](#clusters), `waiting` lists the
+zones and options that have changes of other servers, which wait for an apply here.
 
 Errors have the form `{"error": {"key": "unauthorized", "message": "…"}}`.
 
@@ -282,27 +285,30 @@ the restart if `named` might not come back.
 
 ## Clusters
 
-Several bindhole servers can share their zones, records, locks, defaults for new zones, web
-passwords and the options `allow-query`, `allow-recursion`, `allow-transfer`, `rate-limit`,
-`recursion` and `version`. Each of them can change these, and all give a zone the same
-serial. They need TLS, clocks set by NTP, and a way to reach each other's web UI port.
+[Clusters](features.md#clusters) says what servers share; `bindhole cluster` and the Servers
+page use these routes.
 
-```console
-$ echo '{}' | sudo bindholed --api "POST cluster/invite"      # on a server of the cluster
-$ echo '{"join": "bindhole-join:…"}' |                          # on the new one
-    sudo bindholed --api "POST cluster/membership"
-```
+`POST /api/cluster/invite` answers with `join`, a string for one new server that works once,
+for an hour, and `expires`. Its `url` is where others reach this server, by default the
+address of the request.
 
-The first request on the new server only says what would change: `replaced` are zones that
-the cluster has too, whose records replace the ones here, `added` are zones that only this
-server has, which all servers get, and `options` and `passwords` say which settings the
-cluster's take the place of. Send it again with `"confirm": true` to join. A join string
-works once, for an hour, and holds a secret: pipe it in, as other users can see the arguments
-of a command. If the other servers cannot reach this one at the address that it connects
-from, add `"url": "https://ns2.example.com:8443"`.
+`POST /api/cluster/membership` takes `{"join": "…", "url": "…", "confirm": false}` on the new
+server, and answers what joining would change: `replaced` are zones that the cluster has too,
+whose records replace the ones here, `added` are zones that only this server has, which all
+servers get, and `options` and `passwords` say which settings get the cluster's values. Send
+it again with `"confirm": true` to join. The join string holds a secret: pipe it in, as other
+users can see the arguments of a command.
 
-A change is shared when it is applied: after `bindhole reload` or "Apply changes". Locks,
-defaults and passwords are shared at once. Where two servers have changed the same records
-without knowing of each other, the later change wins, and the other one is listed in
-`conflicts`. A zone with changes that are not applied on a server waits there for them.
+`GET /api/cluster` has `cluster`, `false` without one, `removed`, and:
 
+- `members`: `id`, `name`, `url`, `self`, `last_contact`, and `problem`, why the two do not
+  sync.
+- `waiting`: zones and options that wait for an apply on this server.
+- `problems`: by zone or option, why it does not follow the cluster.
+- `conflicts`: `id`, `kind` (`records`, `lock`, `settings`, `zone`, `replaced`, `option`,
+  `password` or `defaults`), `zone`, `name`, `type`, `option`, the `lost` value and the
+  `served` one, the `server` whose change was lost, its `time`, and whether it is `usable`.
+
+`POST /api/cluster/conflicts/{id}/use` makes the lost value a change of this server, with the
+usual locks and guardrails, also `?ignore_guardrails=true`. Zones and options need an apply
+like other changes.

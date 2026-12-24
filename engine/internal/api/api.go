@@ -189,6 +189,8 @@ func (s *server) routes() []route {
 		{"POST /api/cluster/membership", admin, s.clusterRoute(s.joinCluster)},
 		{"DELETE /api/cluster/membership", admin, s.clusterRoute(s.leaveCluster)},
 		{"DELETE /api/cluster/members/{id}", admin, s.clusterRoute(s.removeMember)},
+		{"POST /api/cluster/conflicts/{id}/use", admin, s.clusterRoute(s.useConflict)},
+		{"DELETE /api/cluster/conflicts/{id}", admin, s.clusterRoute(s.dismissConflict)},
 		{"POST /api/cluster/join", anyone, s.clusterRoute(s.peerJoin)},
 		{"POST /api/cluster/sync", anyone, s.clusterRoute(s.peerSync)},
 	}
@@ -336,6 +338,7 @@ var errorStatus = map[string]int{
 	share.Unreachable:      http.StatusBadGateway,
 	share.NoSuchServer:     http.StatusNotFound,
 	share.Unapplied:        http.StatusConflict,
+	share.NoSuchConflict:   http.StatusNotFound,
 }
 
 func bindError(w http.ResponseWriter, r *http.Request, err error) {

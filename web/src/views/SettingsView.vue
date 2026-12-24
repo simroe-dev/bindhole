@@ -17,6 +17,16 @@ onMounted(useConfigStore().load);
     <BindControls v-if="!auth.isViewer" />
     <OptionsForm />
     <ZoneDefaultsForm />
+    <section class="panel space-y-3">
+      <h2>Servers</h2>
+      <p class="hint">
+        Other bindhole servers can share the zones, DNS options and web
+        passwords of this one.
+      </p>
+      <RouterLink :to="{ name: 'servers' }" class="button inline-block">
+        Manage servers
+      </RouterLink>
+    </section>
     <PasswordForm v-if="!auth.isViewer" />
   </div>
 </template>

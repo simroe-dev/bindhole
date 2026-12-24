@@ -98,6 +98,50 @@ export interface Info {
   version: string;
   named: NamedStatus;
   pending: "" | "reload" | "reconfig"; // before BIND uses all changes
+  waiting?: string[]; // changes of other servers of a cluster that wait
+}
+
+/** A server of a cluster. */
+export interface Member {
+  id: string;
+  name: string;
+  url: string;
+  self?: boolean;
+  last_contact?: string;
+  problem?: string; // why they do not sync
+}
+
+/** A change that another one replaced without having seen it. */
+export interface Conflict {
+  id: string;
+  kind:
+    | "records"
+    | "lock"
+    | "settings"
+    | "zone"
+    | "replaced" // a zone as it was before its server joined
+    | "option"
+    | "password"
+    | "defaults";
+  zone?: string;
+  name?: string; // of records and locks
+  type?: string;
+  option?: string; // of BIND, or the login of a password
+  lost: unknown; // see docs/api.md
+  served: unknown;
+  server: string; // whose change it was
+  time: string;
+  usable: boolean; // it can be used instead
+}
+
+/** The servers that share their zones with this one. */
+export interface Cluster {
+  cluster: boolean;
+  removed?: boolean; // this server, from the cluster
+  members: Member[];
+  waiting: string[]; // zones and options that wait for an apply here
+  problems: Record<string, string>;
+  conflicts: Conflict[];
 }
 
 export type BindCommand = "reload" | "reconfig" | "restart";

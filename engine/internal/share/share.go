@@ -18,6 +18,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"bindhole/engine/internal/auth"
@@ -80,6 +81,9 @@ type Share struct {
 	Config
 	logins Logins
 	kick   chan struct{} // there may be something to send or apply
+
+	// waitingNow is what waiting was after the last apply, for those who cannot wait for mu.
+	waitingNow atomic.Pointer[[]string]
 
 	mu       sync.Mutex
 	node     *cluster.Node // nil without a cluster
@@ -244,9 +248,11 @@ func (s *Share) hashes() map[auth.Role]auth.Hash {
 // Applied publishes what named uses since it did done, which began at start: after a reload,
 // all of it, and after a reconfig, the zones that came or went and the options.
 func (s *Share) Applied(ctx context.Context, done bind.Need, start time.Time) error {
-	return s.publish(func() error {
+	err := s.publish(func() error {
 		return errors.Join(s.publishZones(done, start), s.publishOptions(ctx))
 	})
+	// What other servers have changed may have waited for this.
+	return errors.Join(err, s.apply(ctx))
 }
 
 // Locks publishes the locks of a zone, which the other servers have to keep at once.
@@ -284,6 +290,21 @@ func (s *Share) publish(change func() error) error {
 	err := errors.Join(change(), s.save())
 	s.wake()
 	return err
+}
+
+// Waiting returns the zones and options that have changes of other servers, which wait for an
+// apply here.
+func (s *Share) Waiting() []string {
+	if list := s.waitingNow.Load(); list != nil {
+		return *list
+	}
+	return nil
+}
+
+// showWaiting notes for Waiting what waits now. The caller holds mu.
+func (s *Share) showWaiting() {
+	list := slices.Sorted(maps.Keys(s.waiting))
+	s.waitingNow.Store(&list)
 }
 
 // wake has Run send and apply what is new.

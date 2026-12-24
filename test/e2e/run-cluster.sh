@@ -150,9 +150,11 @@ login() {
         --data "{\"password\":\"$2\"}" https://localhost:8443/api/auth
 }
 
-# member SERVER NAME: the id of the server NAME in the list of SERVER.
-member() {
-    field "$1" "GET cluster" ".members[] | select(.name == \"$2\") | .id"
+# status_of SERVER: "ok" if bindhole cluster status finds nothing wrong.
+status_of() {
+    if on "$1" bindhole cluster status >/dev/null 2>&1; then
+        echo ok
+    fi
 }
 
 check_join() {
@@ -168,9 +170,12 @@ check_join() {
     # The join string works once.
     refused ns3 "POST cluster/membership" \
         "{\"join\":\"${invite}\",\"confirm\":true}"
-    join_cluster ns3 ns2
+    # ns3 joins with the command, which shows what changes and asks.
+    invite="$(on ns2 bindhole cluster invite | grep '^bindhole-join:')"
+    on ns3 bindhole cluster join --yes --url https://ns3:8443 <<<"${invite}"
     agree example.test www.example.test 192.0.2.10
     agree local.test www.local.test 192.0.2.20
+    becomes ok status_of ns1
     becomes 200 login ns3 "password of ns1"
     becomes 401 login ns2 "password of ns2"
 }
@@ -188,10 +193,25 @@ check_partition() {
     becomes 192.0.2.33 answer_of ns3 www.example.test
     "${container[@]}" network connect --alias ns3 "${network}" bindhole-ns3
     agree example.test www.example.test 192.0.2.33
-    local server
+    local server lost
+    lost='[.conflicts[] | select(.kind == "records") | .lost.data[0][0]]'
     for server in "${servers[@]}"; do
-        becomes '["192.0.2.12"]' field "${server}" "GET cluster" \
-            '[.conflicts[] | select(.key == "rr www A") | .value.data[0][0]]'
+        becomes '["192.0.2.12"]' field "${server}" "GET cluster" "${lost}"
+    done
+    use_lost ns2
+}
+
+# use_lost SERVER: takes the records that lost there, for all servers.
+use_lost() {
+    local server id
+    id="$(field "$1" "GET cluster" '.conflicts[] |
+        select(.kind == "records") | .id')"
+    api "$1" "POST cluster/conflicts/${id}/use" >/dev/null
+    api "$1" "POST bind/reload" >/dev/null
+    agree example.test www.example.test 192.0.2.12
+    for server in "${servers[@]}"; do
+        becomes '[]' field "${server}" "GET cluster" \
+            '[.conflicts[] | select(.kind == "records")]'
     done
 }
 
@@ -209,14 +229,18 @@ check_locks_and_zones() {
 }
 
 check_removal() {
-    api ns1 "DELETE cluster/members/$(member ns1 ns3)" >/dev/null
+    on ns1 bindhole cluster remove ns3 --yes
     becomes true field ns3 "GET cluster" .removed
+    if on ns3 bindhole cluster status; then
+        echo "ns3 does not say that it was removed" >&2
+        return 1
+    fi
     api ns3 "POST zones/example.test/records" \
         '{"name":"extra","type":"A","data":["192.0.2.66"]}' >/dev/null
     api ns3 "POST bind/reload" >/dev/null
     sleep 5 # longer than a change takes to arrive
     becomes '' answer_of ns1 extra.example.test
-    api ns2 "DELETE cluster/membership" >/dev/null
+    on ns2 bindhole cluster leave --yes
     becomes 1 field ns1 "GET cluster" '.members | length'
 }
 

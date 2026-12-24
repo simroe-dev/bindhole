@@ -1,6 +1,7 @@
 # Security policy
 
-bindhole is a web UI and REST API for managing an authoritative BIND DNS server. Its daemon,
+bindhole is a web UI and REST API for managing an authoritative BIND DNS server, or a cluster
+of them. Its daemon,
 `bindholed`, serves them as a user without rights, a worker checks the logins and edits BIND's
 files, and a small helper does what needs all rights of root. bindhole was written with AI and is not intended for
 production use.
@@ -38,6 +39,8 @@ For example:
 - secrets that other users of the server can read,
 - a way to get more through the socket of the group `bindhole` than the status and the list
   of zones,
+- a way to join a cluster without one of its join strings, or to read or change anything
+  through the routes for other servers without the key of a server of the cluster,
 - a way to make `online-install.sh` or `bindhole update` run something that is not a release of this
   repository.
 
@@ -67,5 +70,11 @@ These are not vulnerabilities:
   cannot be changed once published, but whoever can publish one can run code on the servers
   that update. Nothing updates by itself.
 - The password for the development setup under `dev/` is public.
+- A server of a [cluster](docs/features.md#clusters) can change everything that the cluster
+  shares, on all servers, including the web passwords. Only let servers join that you trust
+  like your own.
+- Whoever has a join string can join with it within its hour, so pass it on safely.
+- A removed server keeps its copy of the zones and password hashes. Change the passwords after
+  removing one that you no longer trust.
 
 The [README](README.md#security-notes) has more on running bindhole safely.

@@ -37,6 +37,28 @@ func (n *Name) UnmarshalText(text []byte) error {
 func rrKey(n Name) string   { return "rr " + n.Owner + " " + n.Type }
 func lockKey(n Name) string { return "lock " + n.Owner + " " + n.Type }
 
+// What the keys of a zone hold, see Kind.
+const (
+	KindRecords  = "records"  // an RRSet
+	KindLock     = "lock"     // a Lock
+	KindSettings = "settings" // the SOA values
+	KindZone     = "zone"     // a Life
+	KindReplaced = "replaced" // the sets that a zone had before its server joined
+)
+
+// Kind says what a key of a zone holds, and of which records if of some.
+func Kind(key string) (string, Name) {
+	kind, rest, _ := strings.Cut(key, " ")
+	owner, rrtype, _ := strings.Cut(rest, " ")
+	switch kind {
+	case "rr":
+		return KindRecords, Name{Owner: owner, Type: rrtype}
+	case "lock":
+		return KindLock, Name{Owner: owner, Type: rrtype}
+	}
+	return kind, Name{} // the other keys are their kind
+}
+
 // RRSet is the records of a name and type.
 type RRSet struct {
 	Data [][]string `json:"data"` // of each record, sorted

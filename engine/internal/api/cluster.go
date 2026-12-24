@@ -10,6 +10,7 @@ import (
 	"net/netip"
 	"time"
 
+	"bindhole/engine/internal/bind"
 	"bindhole/engine/internal/cluster"
 	"bindhole/engine/internal/share"
 )
@@ -18,6 +19,9 @@ import (
 type Cluster interface {
 	Attach(share.Logins)
 	Status() share.Status
+	Waiting() []string
+	UseConflict(context.Context, string, *bind.Zones) (bind.Need, error)
+	DismissConflict(string) error
 	Invite(ctx context.Context, url string) (string, time.Time, error)
 	Join(context.Context, share.JoinRequest) (share.Preview, error)
 	Leave(context.Context) error
@@ -111,6 +115,31 @@ func (s *server) removeMember(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	slog.Info("server removed from the cluster", "client", clientAddr(r), "id", id)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// useConflict serves what a conflict has lost, as a change of this server. The query
+// ignore_guardrails=true confirms it, as for other changes of zones.
+func (s *server) useConflict(w http.ResponseWriter, r *http.Request) {
+	ctx := context.WithoutCancel(r.Context())
+	need, err := s.cluster.UseConflict(ctx, r.PathValue("id"), s.zonesFor(r))
+	if err != nil {
+		bindError(w, r, err)
+		return
+	}
+	if need != bind.NeedsNothing {
+		s.changed(need)
+	}
+	slog.Info("lost change used instead", "client", clientAddr(r), "id", r.PathValue("id"))
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *server) dismissConflict(w http.ResponseWriter, r *http.Request) {
+	if err := s.cluster.DismissConflict(r.PathValue("id")); err != nil {
+		bindError(w, r, err)
+		return
+	}
+	slog.Info("conflict dismissed", "client", clientAddr(r), "id", r.PathValue("id"))
 	w.WriteHeader(http.StatusNoContent)
 }
 

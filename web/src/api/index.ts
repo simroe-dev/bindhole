@@ -2,6 +2,7 @@ import { getSession, request, type Cause, type Session } from "./client";
 import type {
   Answer,
   BindCommand,
+  Cluster,
   DnsRecord,
   Info,
   NamedConfig,
@@ -45,6 +46,11 @@ function zoneChanges(query: string) {
       request<DnsRecord>("PUT", `${recordPath(zone, id)}${query}`, record),
     deleteRecord: (zone: string, id: string) =>
       request<void>("DELETE", `${recordPath(zone, id)}${query}`),
+    useConflict: (id: string) =>
+      request<void>(
+        "POST",
+        `/cluster/conflicts/${encodeURIComponent(id)}/use${query}`,
+      ),
     changeRecords: (zone: string, changes: RecordChange[]) =>
       request<{ records: DnsRecord[] }>(
         "POST",
@@ -77,6 +83,14 @@ export const api = {
   getConfig: () => request<NamedConfig>("GET", "/config/named"),
   setOptions: (options: Partial<NamedOptions>) =>
     request<NamedConfig>("PUT", "/config/named", { options }),
+
+  getCluster: () => request<Cluster>("GET", "/cluster"),
+  inviteServer: () =>
+    request<{ join: string; expires: string }>("POST", "/cluster/invite", {}),
+  removeServer: (id: string) =>
+    request<void>("DELETE", `/cluster/members/${encodeURIComponent(id)}`),
+  dismissConflict: (id: string) =>
+    request<void>("DELETE", `/cluster/conflicts/${encodeURIComponent(id)}`),
 
   getStatistics: (zone = "", cause?: Cause) =>
     request<Statistics>("GET", `/statistics${ofZone(zone)}`, undefined, cause),

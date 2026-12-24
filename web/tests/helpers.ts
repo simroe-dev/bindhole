@@ -98,7 +98,9 @@ function pendingAfter(
   before: Info["pending"],
 ): Info["pending"] {
   if (request === "POST /bind/reload") return "";
-  if (/^GET|\/auth|\/locks/.test(request)) return before;
+  const keeps = /^GET|\/auth|\/locks|\/cluster\/invite|\/cluster\/members/;
+  if (keeps.test(request) || request.startsWith("DELETE /cluster"))
+    return before;
   const reconfig = /^(PUT \/config|DELETE \/zones\/[^/]*$)/.test(request);
   return reconfig && before === "" ? "reconfig" : "reload";
 }

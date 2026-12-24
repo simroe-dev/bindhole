@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { computed } from "vue";
 import { useTask } from "../lib/task";
 import { useAuthStore } from "../stores/auth";
 import { useBindStore } from "../stores/bind";
@@ -9,20 +10,36 @@ import AlertBox from "./AlertBox.vue";
 const auth = useAuthStore();
 const bind = useBindStore();
 const notices = useNoticesStore();
+// Changes of other servers of a cluster that wait for this one.
+const waiting = computed(() =>
+  (bind.info?.waiting ?? []).map((name) =>
+    name.startsWith("option ") ? `the ${name}` : name,
+  ),
+);
+// A reload, as only that has named read the zones that they wait for.
+const command = computed(() =>
+  waiting.value.length > 0 ? "reload" : bind.pending,
+);
 const { busy, error, run } = useTask(async () => {
-  if (!bind.pending) return;
-  await bind.run(bind.pending);
+  if (!command.value) return;
+  const arriving = waiting.value.length > 0;
+  await bind.run(command.value);
+  if (arriving) bind.arrived++;
   notices.add("BIND uses all changes now.");
 });
 </script>
 
 <template>
   <AlertBox
-    v-if="bind.pending"
+    v-if="command"
     kind="warn"
     class="mb-6 flex flex-wrap items-center gap-x-4 gap-y-2"
   >
-    <p class="flex-1 basis-64">
+    <p v-if="waiting.length > 0" class="flex-1 basis-64">
+      Changes of other servers wait until this one applies its own:
+      {{ waiting.join(", ") }}.
+    </p>
+    <p v-else class="flex-1 basis-64">
       There are saved changes that BIND does not use yet.
     </p>
     <button
