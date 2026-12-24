@@ -74,8 +74,8 @@ Route 53:
   all records of a name and type that the [query log](#query-log) has recent queries for. As in
   Route 53, a record is in use for 15 minutes and its TTL after a query, for an hour at most.
   Queries from the server itself do not count, as **Test a record** sends one. Without the query
-  log, bindhole cannot tell, and if it cannot read the journal, it lets the change through and
-  says so in its log.
+  log, bindhole cannot tell. If it cannot read the journal, or finds more lines than it reads
+  and none of them counts, it asks you to confirm the change.
 
 The web UI says why, and offers **Do it anyway**. The API refuses the change with the error
 `guardrail`; send the request again with `?ignore_guardrails=true` to make it anyway:

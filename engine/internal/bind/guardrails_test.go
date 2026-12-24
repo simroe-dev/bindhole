@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -185,11 +186,51 @@ func TestGuardrailQueriedZone(t *testing.T) {
 	}
 }
 
+// A check that did not run is no pass: the user has to say that the change is meant.
 func TestGuardrailUnreadableLog(t *testing.T) {
 	s := testZones(t)
-	askedZone(t, s, map[string]string{"EXIT": "2"}, logged{"192.0.2.7", "www.example.test", "A", 0})
-	if err := drop(t, s, "www A"); err != nil {
-		t.Errorf("without the log: %v", err)
+	askedZone(t, s, map[string]string{"EXIT": "2"})
+	wantError(t, "without the log", drop(t, s, "www A"), Guardrail, "cannot read the query log")
+	if err := drop(t, s.Confirmed(), "www A"); err != nil {
+		t.Errorf("confirmed: %v", err)
+	}
+}
+
+// Queries that do not count, such as those of the server itself, can fill all lines that are
+// read.
+func TestGuardrailFullQueryLog(t *testing.T) {
+	s := testZones(t)
+	own := logged{"127.0.0.1", "www.example.test", "A", time.Second}
+	askedZone(t, s, map[string]string{}, slices.Repeat([]logged{own}, maxLogMatches)...)
+	wantError(t, "a full log", drop(t, s, "www A"), Guardrail, "more lines than bindhole reads")
+}
+
+// journalctl takes each search as one argument, and its regular expressions have limits, so
+// many names are searched for in pieces.
+func TestQueryPatternsOfManyNames(t *testing.T) {
+	z, err := newZone("example.test.", testSOA, 3600, testRecords)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := queryCheck{names: indexOf(z)}
+	var sets []removedSet
+	for i := range 5000 {
+		name := fmt.Sprintf("host%d.example.test.", i)
+		sets = append(sets, removedSet{name: name, rrtype: "A"})
+	}
+	patterns := check.patterns(sets)
+	if len(patterns) < 2 {
+		t.Fatalf("%d patterns", len(patterns))
+	}
+	found := 0
+	for _, pattern := range patterns {
+		if len(pattern) > maxPattern+len("query: () ") {
+			t.Errorf("a pattern has %d bytes", len(pattern))
+		}
+		found += strings.Count(pattern, " IN (A|ANY)")
+	}
+	if found != len(sets) {
+		t.Errorf("the patterns have %d of %d sets", found, len(sets))
 	}
 }
 

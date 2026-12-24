@@ -14,6 +14,9 @@ import (
 const (
 	listed        = 5    // names in a sentence of a refusal
 	maxLogMatches = 1000 // of the query log, newest first
+	// maxPattern is about how long the regular expression of one search is: journalctl takes
+	// it as one argument, and it has a limit once compiled.
+	maxPattern = 16 << 10
 )
 
 // Confirmed returns Zones for a change that the user has confirmed: it goes past the guardrails,
@@ -235,6 +238,27 @@ func (c queryCheck) isCut(set removedSet) bool {
 	return set.rrtype == "NS" && slices.Contains(c.names.cuts, set.name)
 }
 
+// patterns finds the lines of the query log about any of sets, in searches that are not too
+// long for journalctl.
+func (c queryCheck) patterns(sets []removedSet) []string {
+	var patterns, piece []string
+	size := 0
+	for _, set := range sets {
+		alternative := c.pattern(set)
+		if size+len(alternative) > maxPattern && len(piece) > 0 {
+			patterns = append(patterns, anyOf(piece))
+			piece, size = nil, 0
+		}
+		piece = append(piece, alternative)
+		size += len(alternative) + len("|")
+	}
+	return append(patterns, anyOf(piece))
+}
+
+func anyOf(alternatives []string) string {
+	return "query: (" + strings.Join(alternatives, "|") + ") "
+}
+
 // pattern finds the lines of the query log about a set.
 func (c queryCheck) pattern(set removedSet) string {
 	name, types := quoted(set.name), "("+set.rrtype+"|ANY)"
@@ -306,25 +330,41 @@ func ago(age time.Duration) string {
 }
 
 // stillQueried are the sets that a change removes although clients ask for them, as far as the
-// query log tells. Without the log, or if it cannot be read, no change is refused.
+// query log tells. Where bindhole cannot read all of that, it says so, for the user to confirm.
 func (s *Zones) stillQueried(ctx context.Context, before, after *Zone) []string {
 	sets := removedSets(before, after)
 	if len(sets) == 0 {
 		return nil
 	}
 	check := queryCheck{indexOf(before), s.Conf.LocalAddress().Addr(), s.time()}
-	pattern := `query: (\S+\.)?` + quoted(before.name) + " IN " // the whole zone goes
+	patterns := []string{`query: (\S+\.)?` + quoted(before.name) + " IN "} // the whole zone goes
 	if after != nil {
-		alternatives := make([]string, len(sets))
-		for i, set := range sets {
-			alternatives[i] = check.pattern(set)
-		}
-		pattern = "query: (" + strings.Join(alternatives, "|") + ") "
+		patterns = check.patterns(sets)
 	}
-	queries, err := s.Journal.Recent(ctx, pattern, maxLogMatches)
+	queries, complete, err := s.searchQueries(ctx, patterns)
 	if err != nil {
 		slog.Warn("cannot check the query log", "zone", before.Name(), "error", err)
-		return nil
+		return []string{"bindhole cannot read the query log, so it cannot tell whether clients still ask for what would go."}
 	}
-	return sentence("Clients still ask for what would go", check.asked(sets, before.name, queries))
+	asked := check.asked(sets, before.name, queries)
+	if len(asked) == 0 && !complete {
+		return []string{"The query log has more lines than bindhole reads, so it cannot tell whether clients still ask for what would go."}
+	}
+	return sentence("Clients still ask for what would go", asked)
+}
+
+// searchQueries reads the lines of the last hour that match the patterns, and reports whether
+// those are all of them.
+func (s *Zones) searchQueries(ctx context.Context, patterns []string) ([]Query, bool, error) {
+	var queries []Query
+	complete := true
+	for _, pattern := range patterns {
+		found, err := s.Journal.Recent(ctx, pattern, maxLogMatches)
+		if err != nil {
+			return nil, false, err
+		}
+		queries = append(queries, found...)
+		complete = complete && len(found) < maxLogMatches
+	}
+	return queries, complete, nil
 }
