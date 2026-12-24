@@ -43,7 +43,7 @@ so please do not add Makefile targets that need toolchains on the host.
 | `make test-upgrade`   | an upgrade from the last release        |
 | `make test-vm`        | the services with SELinux, in a machine |
 | `make test-race`      | the engine, for data races              |
-| `make fuzz`           | the parsers, with random input          |
+| `make fuzz`           | parsers and merging, with random input  |
 | `make check-vulnerabilities` | known flaws in the dependencies  |
 | `make build`          | the full build                          |
 

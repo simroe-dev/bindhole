@@ -178,12 +178,14 @@ test-race:
 	$(CONTAINER) run --rm $(ENGINE_MOUNTS) $(ENGINE_ENV) -e CGO_ENABLED=1 -w /src/engine "$(GO_IMAGE)" \
 		go test -race -count=1 ./...
 
-# Feeds the parsers of files that others have written. What it finds goes to testdata/fuzz.
+# Feeds the parsers of files that others have written, and the merging of what servers write.
+# What it finds goes to testdata/fuzz.
 fuzz:
 	$(CONTAINER) run --rm $(ENGINE_MOUNTS) $(ENGINE_ENV) -w /src/engine "$(GO_IMAGE)" sh -c '\
 		for test in FuzzParseZone FuzzEditZone FuzzParseConf; do \
 			go test ./internal/bind -run "^$$test$$" -fuzz "^$$test$$" -fuzztime "$(FUZZ_TIME)" || exit 1; \
-		done'
+		done && \
+		go test ./internal/cluster -run "^FuzzConverge$$" -fuzz "^FuzzConverge$$" -fuzztime "$(FUZZ_TIME)"'
 
 # Known flaws in what bindholed is made of. This one asks vuln.go.dev and the npm registry.
 check-vulnerabilities:

@@ -16,6 +16,7 @@ it safely edits zone files and `named.conf`, validates and applies changes via
 - `engine/internal/helper/` — the orders that the helper takes from the worker, and the open ports that it gives to the web process
 - `engine/internal/socket/` — the unix sockets between them, and who may connect
 - `engine/internal/safefile/` — writes files whole, with the right access
+- `engine/internal/cluster/` — what the servers of a cluster share, and how their writes merge; no I/O
 - `engine/internal/config/` — TOML config loading + validation
 - `engine/internal/api/` — REST handlers, one file per area; `gate.go` decides who may do what
 - `engine/internal/auth/` — argon2id password hash, sessions + CSRF, bearer API token

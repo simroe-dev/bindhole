@@ -1,0 +1,194 @@
+package cluster
+
+import (
+	"maps"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+const zone = "example.test"
+
+var www = Name{Owner: "www", Type: "A"}
+
+// pair returns two servers that share a zone with www A 192.0.2.1. Their one clock makes each
+// write later than all before it.
+func pair(t *testing.T) (a, b *Node) {
+	t.Helper()
+	at := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	now := func() time.Time {
+		at = at.Add(time.Second)
+		return at
+	}
+	a, b = NewNode("a", now), NewNode("b", now)
+	a.CreateZone(zone, 100, "soa", map[Name]RRSet{
+		{Owner: "@", Type: "NS"}: set("ns."),
+		www:                      set("192.0.2.1"),
+	})
+	pull(t, b, a)
+	return a, b
+}
+
+func set(values ...string) RRSet {
+	var s RRSet
+	for _, v := range values {
+		s.Data = append(s.Data, []string{v})
+	}
+	return s
+}
+
+// exchange syncs both ways until both have everything.
+func exchange(t *testing.T, a, b *Node) {
+	t.Helper()
+	for range 3 {
+		pull(t, a, b)
+		pull(t, b, a)
+	}
+}
+
+// records lists the records that n serves, like "www A 192.0.2.1".
+func records(n *Node) string {
+	z := zoneOf(n, zone)
+	var lines []string
+	for name, s := range z.Sets {
+		for _, data := range s.Data {
+			lines = append(lines, name.Owner+" "+name.Type+" "+strings.Join(data, " "))
+		}
+	}
+	slices.Sort(lines)
+	return strings.Join(lines, "; ")
+}
+
+// lost lists the values that the conflicts of n hold, like "rr www A".
+func lost(n *Node) []string {
+	var list []string
+	for _, c := range n.Conflicts() {
+		list = append(list, c.Key+" "+string(c.Value))
+	}
+	return list
+}
+
+// check syncs both servers and requires the same records and conflicts on them.
+func check(t *testing.T, a, b *Node, served string, conflicts ...string) {
+	t.Helper()
+	exchange(t, a, b)
+	for _, n := range []*Node{a, b} {
+		if got := records(n); got != served {
+			t.Errorf("serves %q, want %q", got, served)
+		}
+		if got := lost(n); !slices.Equal(got, conflicts) {
+			t.Errorf("conflicts %q, want %q", got, conflicts)
+		}
+	}
+	if x, y := zoneOf(a, zone).Serial, zoneOf(b, zone).Serial; x != y {
+		t.Errorf("serials %d and %d", x, y)
+	}
+}
+
+func TestChangesOfOtherNamesBothStay(t *testing.T) {
+	a, b := pair(t)
+	a.SetSets(zone, map[Name]RRSet{{"mail", "A"}: set("192.0.2.2")})
+	b.SetSets(zone, map[Name]RRSet{{"ftp", "A"}: set("192.0.2.3")})
+	check(t, a, b, "@ NS ns.; ftp A 192.0.2.3; mail A 192.0.2.2; www A 192.0.2.1")
+}
+
+func TestLaterChangeWins(t *testing.T) {
+	a, b := pair(t)
+	a.SetSets(zone, map[Name]RRSet{www: set("192.0.2.2")})
+	b.SetSets(zone, map[Name]RRSet{www: set("192.0.2.3")})
+	check(t, a, b, "@ NS ns.; www A 192.0.2.3", `rr www A {"data":[["192.0.2.2"]],"ttl":null}`)
+}
+
+func TestSameChangeIsNoConflict(t *testing.T) {
+	a, b := pair(t)
+	a.SetSets(zone, map[Name]RRSet{www: set("192.0.2.2")})
+	b.SetSets(zone, map[Name]RRSet{www: set("192.0.2.2")})
+	check(t, a, b, "@ NS ns.; www A 192.0.2.2")
+}
+
+func TestChangeSeenBeforeIsNoConflict(t *testing.T) {
+	a, b := pair(t)
+	a.SetSets(zone, map[Name]RRSet{www: set("192.0.2.2")})
+	pull(t, b, a)
+	b.SetSets(zone, map[Name]RRSet{www: set("192.0.2.3")})
+	check(t, a, b, "@ NS ns.; www A 192.0.2.3")
+}
+
+func TestLaterCNAMEWins(t *testing.T) {
+	a, b := pair(t)
+	a.SetSets(zone, map[Name]RRSet{{"shop", "A"}: set("192.0.2.2")})
+	b.SetSets(zone, map[Name]RRSet{{"shop", "CNAME"}: set("www.example.test.")})
+	check(t, a, b, "@ NS ns.; shop CNAME www.example.test.; www A 192.0.2.1",
+		`rr shop A {"data":[["192.0.2.2"]],"ttl":null}`)
+}
+
+func TestDeletionBeatsUnseenChange(t *testing.T) {
+	a, b := pair(t)
+	a.DeleteZone(zone)
+	b.SetSets(zone, map[Name]RRSet{www: set("192.0.2.2")})
+	check(t, a, b, "", `rr www A {"data":[["192.0.2.2"]],"ttl":null}`)
+	if zoneOf(a, zone).Exists {
+		t.Error("the zone still exists")
+	}
+}
+
+func TestLockBeatsUnawareChange(t *testing.T) {
+	a, b := pair(t)
+	a.Lock(zone, www, "")
+	b.SetSets(zone, map[Name]RRSet{www: set("192.0.2.2")})
+	conflict := `rr www A {"data":[["192.0.2.2"]],"ttl":null}`
+	check(t, a, b, "@ NS ns.; www A 192.0.2.1", conflict)
+	b.Unlock(zone, www)
+	check(t, a, b, "@ NS ns.; www A 192.0.2.1", conflict) // it stays out
+	a.SetSets(zone, map[Name]RRSet{www: set("192.0.2.4")})
+	check(t, a, b, "@ NS ns.; www A 192.0.2.4", conflict)
+}
+
+// A hand edit on a server that has the lock is its owner's choice, as on a single server.
+func TestChangeThatSawTheLockWins(t *testing.T) {
+	a, b := pair(t)
+	a.Lock(zone, www, "")
+	pull(t, b, a)
+	b.SetSets(zone, map[Name]RRSet{www: set("192.0.2.2")})
+	check(t, a, b, "@ NS ns.; www A 192.0.2.2")
+}
+
+func TestLockKeepsZoneOfUnawareDeletion(t *testing.T) {
+	a, b := pair(t)
+	b.DeleteZone(zone)
+	a.Lock(zone, www, "")
+	check(t, a, b, "@ NS ns.; www A 192.0.2.1")
+}
+
+func TestNewZoneHasNoOldRecords(t *testing.T) {
+	a, b := pair(t)
+	a.DeleteZone(zone)
+	pull(t, b, a)
+	before := zoneOf(a, zone).Serial
+	b.CreateZone(zone, 1, "soa", map[Name]RRSet{{"@", "NS"}: set("ns2.")})
+	check(t, a, b, "@ NS ns2.")
+	if after := zoneOf(a, zone).Serial; after <= max(before, 100) {
+		t.Errorf("the serial is %d", after)
+	}
+}
+
+func TestDismissedConflictIsGoneEverywhere(t *testing.T) {
+	a, b := pair(t)
+	a.SetGlobal("password admin", "first")
+	b.SetGlobal("password admin", "second")
+	exchange(t, a, b)
+	list := a.Conflicts()
+	if len(list) != 1 || list[0].Zone != "" || string(list[0].Value) != `"first"` {
+		t.Fatalf("conflicts %+v", list)
+	}
+	a.Dismiss(list[0].ID)
+	exchange(t, a, b)
+	if len(a.Conflicts()) > 0 || len(b.Conflicts()) > 0 {
+		t.Errorf("still listed: %q %q", lost(a), lost(b))
+	}
+	if !maps.EqualFunc(a.State.Global.Registers, b.State.Global.Registers,
+		func(x, y Register) bool { return string(x.Value) == string(y.Value) }) {
+		t.Error("the servers share different values")
+	}
+}
