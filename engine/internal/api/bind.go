@@ -73,7 +73,13 @@ func (s *handlers) control(
 	if command == restart {
 		command = bind.NeedsReload
 	}
-	s.did(command, start)
-	published("what named uses", s.share.Applied(ctx, command, start))
+	s.applied(ctx, command, start)
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// applied notes that named uses what it has been told to read since start, and shares that with
+// a cluster.
+func (s *handlers) applied(ctx context.Context, done bind.Need, start time.Time) {
+	s.did(done, start)
+	published("what named uses", s.share.Applied(ctx, done, start))
 }

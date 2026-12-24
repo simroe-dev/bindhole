@@ -50,8 +50,12 @@ func TestChangesArePublished(t *testing.T) {
 	c.expect(200, "", "PUT", "/api/zone-defaults", `{"default_ttl":600}`)
 	c.expect(204, "", "PUT", "/api/auth/password",
 		`{"role":"viewer","password":"only looking","current_password":"`+testPassword+`"}`)
+	c.mustLogin(testPassword) // the new password has ended the session
+	// The switch of the statistics makes named read named.conf, too.
+	c.expect(204, "", "PUT", "/api/statistics", `{"enabled":false}`)
 	want := []string{"applied reload", "applied reconfig", "applied reload",
-		"locks example.test", "locks example.test", "defaults", "password viewer"}
+		"locks example.test", "locks example.test", "defaults", "password viewer",
+		"applied reconfig"}
 	if !slices.Equal(share.calls, want) {
 		t.Errorf("published %q, want %q", share.calls, want)
 	}

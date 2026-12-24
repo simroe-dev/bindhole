@@ -99,7 +99,7 @@ func (s *handlers) setStatistics(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadGateway, "command_failed", err.Error())
 		return
 	}
-	s.did(bind.NeedsReconfig, start)
+	s.applied(ctx, bind.NeedsReconfig, start)
 	// reconfig succeeds even if named cannot open the port.
 	if on {
 		stats, err := waitStatistics(ctx, s.statisticsPort)
