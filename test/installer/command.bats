@@ -36,6 +36,9 @@ setup_file() { reinstall; }
     COMP_WORDS=(bindhole zones "") COMP_CWORD=2
     _bindhole
     [[ "${COMPREPLY[*]}" == "list" ]]
+    COMP_WORDS=(bindhole update "") COMP_CWORD=2
+    _bindhole
+    [[ " ${COMPREPLY[*]} " == *" --system-ports "* ]]
     COMP_WORDS=(bindhole status "") COMP_CWORD=2
     _bindhole
     [[ -z "${COMPREPLY[*]}" ]]
@@ -322,6 +325,9 @@ setup_file() { reinstall; }
     check 1 bash -c 'echo "no newline at the end" | bindhole password viewer'
     has "need different passwords"
     check 0 bash -c 'echo "only looking" | bindhole password viewer'
+    [[ "$(login "only looking")" == 200 ]]
+    check 1 bash -c 'true | bindhole password viewer' # as if a command before had failed
+    has "Nothing came through the pipe"
     [[ "$(login "only looking")" == 200 ]]
     check 0 bash -c 'echo | bindhole password viewer'
     has "There is no viewer any more."

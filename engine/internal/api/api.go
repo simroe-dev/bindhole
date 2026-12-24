@@ -172,7 +172,7 @@ func newServer(o Options) *server {
 	for _, rt := range s.routes() {
 		s.mux.HandleFunc(rt.pattern, func(w http.ResponseWriter, r *http.Request) {
 			if s.authorize(w, r, rt.access) {
-				rt.handler(w, r)
+				rt.handler(w, s.noteViewer(r))
 			}
 		})
 	}
@@ -289,5 +289,10 @@ func bindError(w http.ResponseWriter, r *http.Request, err error) {
 		return
 	}
 	slog.Error("request failed", "method", r.Method, "path", r.URL.Path, "client", clientAddr(r), "error", err)
-	writeError(w, http.StatusInternalServerError, "internal_error", err.Error())
+	// Such reasons name paths of the server, which a viewer has no need to know.
+	message := err.Error()
+	if r.Context().Value(viewing{}) != nil {
+		message = "bindholed could not do this. Its log says why."
+	}
+	writeError(w, http.StatusInternalServerError, "internal_error", message)
 }

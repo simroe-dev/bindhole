@@ -9,7 +9,6 @@ import (
 // parser must never read a file differently than BIND: it rejects what it is
 // not sure about.
 type statement struct {
-	line       int // where it starts
 	start, end int // its place in the text of the file, with the semicolon
 	parts      []part
 }
@@ -62,7 +61,7 @@ func (s *confScanner) statements() ([]statement, error) {
 }
 
 func (s *confScanner) statement() (statement, error) {
-	st := statement{line: s.line, start: s.pos}
+	st := statement{start: s.pos}
 	for {
 		if err := s.gap(); err != nil {
 			return st, err

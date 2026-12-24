@@ -267,6 +267,27 @@ detect() {
     check 0 install --yes
 }
 
+@test "The worker may not write where root runs or trusts files" {
+    local config=/etc/bindhole/bindhole.conf
+    check 0 bash -c 'source "$1"
+        for dir in / /etc /etc/bindhole /etc/systemd/system /usr/local/bin /bin /var /var/lib \
+            /var/spool/cron /var/lib/dpkg/info /root; do
+            is_trusted_dir "${dir}" || echo "${dir} is writable"
+        done
+        for dir in /etc/bind /etc/bind/zones /etc/named.d /var/named/bindhole \
+            /var/lib/named/bindhole /var/lib/bindhole /srv/zones; do
+            ! is_trusted_dir "${dir}" || echo "${dir} is refused"
+        done' - "${release}/installer/install.sh"
+    [[ -z "${output}" ]]
+
+    save "${config}"
+    sed -i 's|^zone_dir = .*|zone_dir = "/etc"|' "${config}"
+    check 1 install --yes
+    has "bind.zone_dir would let bindholed-worker write to /etc"
+    restore "${config}"
+    check 0 install --yes
+}
+
 @test "It does not touch a named.conf with mistakes" {
     local config=/etc/bindhole/bindhole.conf named_conf
     named_conf="$(bindholed --get bind.named_conf)"

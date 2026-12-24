@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"strings"
 	"testing"
 
 	"bindhole/engine/internal/auth"
@@ -43,6 +44,22 @@ func TestViewerOnlyLooks(t *testing.T) {
 	c.expect(204, "", "DELETE", "/api/auth", "")
 	c.mustLogin(testPassword)
 	c.expect(204, "", "POST", "/api/bind/reload", "")
+}
+
+func TestViewerGetsNoReason(t *testing.T) {
+	o := withViewer(t)
+	o.Zones.Dir = "/dev/null"
+	c := newClient(t, serve(t, o))
+	c.mustLogin(viewerPassword)
+	res := c.expect(500, "internal_error", "GET", "/api/zones", "")
+	if strings.Contains(res.body, "/dev/null") || !strings.Contains(res.body, "Its log says why.") {
+		t.Errorf("a viewer got %s", res.body)
+	}
+	c.mustLogin(testPassword)
+	res = c.expect(500, "internal_error", "GET", "/api/zones", "")
+	if !strings.Contains(res.body, "/dev/null") {
+		t.Errorf("the admin got %s", res.body)
+	}
 }
 
 func TestViewerPassword(t *testing.T) {

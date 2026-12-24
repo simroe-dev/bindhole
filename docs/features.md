@@ -274,7 +274,8 @@ $ curl -H "Authorization: Bearer $token" http://localhost:8080/api/statistics
 
 `PUT /api/querylog` with `{"enabled": true}` sets `querylog yes` in the options of
 `named.conf`, so that the log stays on after a restart, and tells the running `named`
-with `rndc querylog on`. `false` turns it off.
+with `rndc querylog on`. `false` turns it off. If `rndc` fails, `named.conf` stays as it
+was.
 
 `GET /api/querylog` answers with the newest queries of the last 24 hours, from the
 journal of the system:

@@ -65,6 +65,23 @@ func TestLoadTokenFile(t *testing.T) {
 	}
 }
 
+// Who owns the file could have written a token of their own into it.
+func TestLoadTokenOfAnotherUser(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("only root can give a file away")
+	}
+	path := filepath.Join(t.TempDir(), "token")
+	if err := os.WriteFile(path, []byte("0123456789abcdef"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chown(path, 65534, 65534); err != nil {
+		t.Fatal(err)
+	}
+	if token, err := LoadToken(path); err == nil || token != "" {
+		t.Errorf("got %q, %v", token, err)
+	}
+}
+
 func TestLoadTokenMissingDirectory(t *testing.T) {
 	if token, err := LoadToken(filepath.Join(t.TempDir(), "missing", "token")); err == nil || token != "" {
 		t.Errorf("got %q, %v", token, err)

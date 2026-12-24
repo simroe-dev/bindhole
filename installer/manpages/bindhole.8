@@ -73,7 +73,7 @@ line on a pipe removes it.
 .B version
 Show the versions of bindhole and BIND.
 .TP
-.BR update " [\fB\-\-check\fR] [\fB\-\-version\fR \fIversion\fR] [\fB\-\-yes\fR]"
+.BR update " [\fB\-\-check\fR] [\fB\-\-version\fR \fIversion\fR] [\fB\-\-yes\fR] [\fB\-\-tls\fR] [\fB\-\-system\-ports\fR]"
 Update bindhole to its newest release on GitHub.
 .B \-up
 is another name for it. It downloads the release, checks it against the checksums of the
@@ -88,6 +88,10 @@ installs that release, also an older one, down to 1.2.1.
 asks no questions. Without
 .BR \-\-version ,
 it never goes back to an older release.
+.B \-\-tls
+turns TLS on, and
+.B \-\-system\-ports
+moves the web interface to the ports 80 and, with TLS, 443.
 .TP
 .B help
 List all commands.

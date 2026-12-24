@@ -156,18 +156,35 @@ func (s *handlers) setQueryLog(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := context.WithoutCancel(r.Context())
-	value := json.RawMessage(strconv.FormatBool(on))
-	options := map[string]json.RawMessage{"querylog": value}
-	if _, err := s.conf.SetOptions(ctx, options); err != nil {
+	before, err := s.conf.Options(ctx)
+	if err != nil {
+		bindError(w, r, err)
+		return
+	}
+	if err := s.writeQueryLog(ctx, on); err != nil {
 		bindError(w, r, err)
 		return
 	}
 	if err := s.named.SetQueryLog(ctx, bind.QueryLog{Enabled: on}); err != nil {
+		// Else named.conf would switch the log at the next start, although this failed.
+		if undo := s.writeQueryLog(ctx, before.Values["querylog"]); undo != nil {
+			slog.Error("cannot put querylog back in named.conf", "error", undo)
+		}
 		writeError(w, http.StatusBadGateway, "command_failed", err.Error())
 		return
 	}
 	slog.Info("query log changed", "enabled", on, "client", clientAddr(r))
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// writeQueryLog sets querylog in named.conf, or removes it with nil.
+func (s *handlers) writeQueryLog(ctx context.Context, value any) error {
+	raw, err := json.Marshal(value)
+	if err != nil {
+		return err
+	}
+	_, err = s.conf.SetOptions(ctx, map[string]json.RawMessage{"querylog": raw})
+	return err
 }
 
 // zoneParam is the zone of the query, spelled as named's counts and log have it.

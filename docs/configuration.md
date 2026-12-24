@@ -11,6 +11,7 @@ tls = false                         # true: TLS on tls_port, and listen redirect
 tls_port = 8443                     # on the address of listen
 hsts = false                        # true: browsers must use TLS for this name from now on
 trusted_proxies = []                # reverse proxies that say who the client is
+allowed_hosts = []                  # more names under which browsers may log in
 state_dir = "/var/lib/bindhole"     # has the backups of changed files, and the locks
 keep_versions = 0                   # backups of each file that stay; 0: all; the installer
                                     # writes 100 into a new file
@@ -18,7 +19,7 @@ keep_versions = 0                   # backups of each file that stay; 0: all; th
 [auth]
 password_hash = ""                  # argon2id; while empty, web login is off
 viewer_password_hash = ""           # for logins that change nothing
-token_file = "/etc/bindhole/token"  # API token, created on the first start
+token_file = "/etc/bindhole/token"  # API token of root, created on the first start
 remote_token = false                # true: the token works from other computers too
 session_timeout = "30m"             # for a browser session that is not used
 
@@ -64,7 +65,8 @@ a file under its hands.
 
 After a change of `zone_dir`, `state_dir`, or the directory of `named_conf` or `zone_conf`,
 run the installer again: `bindholed-worker` can only write to the directories that the
-installer has put into its unit.
+installer has put into its unit. It refuses a directory that root runs or trusts, such as
+`/usr` or `/var/lib`, and in `/etc` takes only those of BIND, `/etc/bind` and `/etc/named`.
 
 `bindholed` runs the programs in this file, so it does not start if others than root can
 change it.
@@ -101,4 +103,6 @@ They reach each other through sockets in `/run/bindhole`. `systemctl restart bin
 restarts all three. To change how one of them runs, use `systemctl edit` with its name.
 
 If bindhole runs in a container, the container needs the capability `SYS_ADMIN`. Without it,
-systemd cannot sandbox the services, and `bindholed` does not start.
+systemd cannot sandbox the services, and `bindholed` does not start. In a container that runs
+as root, `SYS_ADMIN` lets it come close to root on the host, so prefer one without root, as
+rootless podman makes them.

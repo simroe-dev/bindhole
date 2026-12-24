@@ -1,6 +1,7 @@
 package api
 
 import (
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -183,6 +184,19 @@ func TestQueryLog(t *testing.T) {
 	}
 	if want := []string{"querylog true", "querylog false"}; !slices.Equal(named.calls, want) {
 		t.Errorf("named was told %q", named.calls)
+	}
+}
+
+// A switch that rndc does not take must not take effect at the next start either.
+func TestQueryLogNotSwitched(t *testing.T) {
+	o := options(t)
+	o.Named = &fakeNamed{err: errors.New("rndc: connect failed")}
+	c := newClient(t, serve(t, o))
+	c.mustLogin(testPassword)
+	before := readFile(t, o.Conf.Path)
+	c.expect(502, "command_failed", "PUT", "/api/querylog", `{"enabled":true}`)
+	if after := readFile(t, o.Conf.Path); after != before {
+		t.Errorf("named.conf is\n%s\nwas\n%s", after, before)
 	}
 }
 

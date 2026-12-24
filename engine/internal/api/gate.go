@@ -93,6 +93,20 @@ func (g *gate) authorizeToken(w http.ResponseWriter, r *http.Request, token stri
 	return true
 }
 
+// viewing marks the requests of a viewer, who is not told why something failed inside.
+type viewing struct{}
+
+// noteViewer marks a request of a viewer's session, once it is authorized.
+func (g *gate) noteViewer(r *http.Request) *http.Request {
+	if _, ok := bearerToken(r); ok {
+		return r
+	}
+	if sess, ok := g.session(r); ok && sess.Role == auth.Viewer {
+		return r.WithContext(context.WithValue(r.Context(), viewing{}, true))
+	}
+	return r
+}
+
 // proxied marks requests that came through a proxy.
 type proxied struct{}
 

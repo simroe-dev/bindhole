@@ -40,7 +40,8 @@ log](features.md) are described on a page of their own.
 | `GET /api/querylog`                                | session or token | newest queries, also `?zone=&limit=`     |
 | `PUT /api/querylog`                                | admin or token   | turn the query log on or off             |
 
-A session is that of the admin, or of a viewer, who can only send `GET` requests.
+A session is that of the admin, or of a viewer, who can only read, with `GET` requests, and
+log out.
 
 Scripts send the token from [`token_file`](configuration.md), which only root can read.
 bindholed takes it only from the server itself. For scripts on other computers, or behind a

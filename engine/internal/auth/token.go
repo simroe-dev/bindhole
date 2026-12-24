@@ -22,7 +22,10 @@ func LoadToken(path string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	// The token gives full control: refuse one that other users may have read.
+	// The token gives full control: refuse one that another user may have chosen or read.
+	if !safefile.OwnedByRoot(info) {
+		return "", fmt.Errorf("%s: the API token belongs to another user than root: delete the file to get a new one", path)
+	}
 	if mode := info.Mode().Perm(); mode&0o077 != 0 {
 		return "", fmt.Errorf("%s: other users can access the API token (mode %04o): delete the file to get a new token, or run chmod 600 on it", path, mode)
 	}

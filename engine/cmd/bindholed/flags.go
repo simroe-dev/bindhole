@@ -73,8 +73,6 @@ func (c *command) process(flags *flag.FlagSet, name, usage string, run process) 
 }
 
 // parseFlags prints to messages what is wrong.
-//
-// Exemption: over 60 lines because the flags and what they do are one flat list.
 func parseFlags(args []string, messages io.Writer) (*command, error) {
 	c := &command{daemon: true}
 	c.run = func(ctx context.Context) error { return runWeb(ctx, systemSockets) }

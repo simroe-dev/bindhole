@@ -160,18 +160,36 @@ install_files() {
     ok "Installed bindhole ${version}"
 }
 
+# is_trusted_dir DIR: whether root runs or trusts what is there, so that the worker must not
+# write in it. Of /etc, only the directories of BIND are for the worker.
+is_trusted_dir() {
+    local dir
+    dir="$(realpath -m -- "$1")/"
+    case "${dir}" in
+        /etc/bind/* | /etc/named/* | /etc/named.d/*) return 1 ;;
+        // | /var/ | /var/lib/ | /var/cache/ | /var/log/ | /opt/) return 0 ;;
+        /etc/* | /boot/* | /root/* | /run/* | /usr/* | /bin/* | /sbin/*) return 0 ;;
+        /lib/* | /lib64/* | /var/spool/*) return 0 ;;
+        /var/lib/dpkg/* | /var/lib/rpm/* | /var/lib/systemd/*) return 0 ;;
+    esac
+    return 1
+}
+
 # write_paths: the directories of the config file that the worker has to write in. Those files
 # that are right in /etc, the helper writes.
 write_paths() {
     local key dir
-    for key in state_dir bind.zone_dir; do
+    for key in state_dir bind.zone_dir bind.named_conf bind.zone_conf; do
         dir="$(setting "${key}")" || return
+        if [[ "${key}" == *_conf ]]; then
+            dir="${dir%/*}"
+            [[ "$(realpath -m -- "${dir:-/}")" != /etc ]] || continue
+        fi
+        if is_trusted_dir "${dir:-/}"; then
+            fail "${key} would let bindholed-worker write to ${dir:-/}, which root trusts."
+            return 1
+        fi
         printf 'ReadWritePaths="-%s"\n' "${dir//%/%%}"
-    done
-    for key in bind.named_conf bind.zone_conf; do
-        dir="$(setting "${key}")" || return
-        dir="${dir%/*}"
-        [[ "${dir}" == /etc ]] || printf 'ReadWritePaths="-%s"\n' "${dir//%/%%}"
     done
 }
 
@@ -412,6 +430,8 @@ main() {
     install_files
     install_config
     set_web_options
+    # Before anything is made in a directory that it must not be in.
+    write_paths >/dev/null || die "Correct ${config}, and then start this again."
     create_zone_dir
     install_units
     include_zones

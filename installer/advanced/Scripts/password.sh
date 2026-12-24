@@ -25,8 +25,11 @@ change_password() {
             fail "The two passwords are not the same."
             return 1
         fi
-    else
-        IFS= read -r password || true # it also sets the variable if the line has no end
+    # read sets the variable also if the line has no end. But if a command before the pipe
+    # fails, nothing comes at all, not even the empty line that removes a viewer.
+    elif ! IFS= read -r password && [[ -z "${password}" ]]; then
+        fail "Nothing came through the pipe, so the password stays as it is."
+        return 1
     fi
     api PUT auth/password "$(printf '%s' "${password}" |
         jq -Rs --arg role "${role}" '{password: ., role: $role}')" || return
