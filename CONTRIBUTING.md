@@ -25,8 +25,9 @@ license requires that you offer them its source code. This applies to forks as w
 For a large change, please open an issue first so we can talk about the approach.
 
 Version 1 covers zones and records (with their history, locks, guardrails and zone files),
-the defaults for new zones, the options in `named.conf`, control through `rndc`, testing
-records, query statistics and the query log.
+the defaults for new zones, clusters of servers that share them, the options in `named.conf`,
+control through `rndc`, testing records, query statistics, the query log, and installing and
+updating from GitHub releases.
 
 ## Setup and tests
 

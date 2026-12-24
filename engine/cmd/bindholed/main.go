@@ -1,6 +1,7 @@
-// Command bindholed manages the local BIND server via a REST API and web UI. It runs as three
+// Command bindholed manages the local BIND server via a REST API and web UI. It runs as four
 // processes. The web process has the ports, as a user without rights. The worker checks the
-// logins and changes BIND. The helper does for it what needs all rights of root.
+// logins and changes BIND. The helper does for it what needs all rights of root. The sync
+// process sends what the worker has for the other servers of a cluster.
 package main
 
 import (

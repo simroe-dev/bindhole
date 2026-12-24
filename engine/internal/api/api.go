@@ -347,7 +347,8 @@ func bindError(w http.ResponseWriter, r *http.Request, err error) {
 		return
 	}
 	slog.Error("request failed", "method", r.Method, "path", r.URL.Path, "client", clientAddr(r), "error", err)
-	// Such reasons name paths of the server, which a viewer has no need to know.
+	// Such reasons name paths of the server, so a viewer gets none of them. Refusals above
+	// are shown as they are.
 	message := err.Error()
 	if r.Context().Value(viewing{}) != nil {
 		message = "bindholed could not do this. Its log says why."

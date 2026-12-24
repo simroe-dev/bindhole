@@ -8,7 +8,8 @@ bindhole manages an authoritative BIND DNS server through a web interface.
 
 Version 1.3.1 is the latest release. It has the daemon with its web UI and REST API, the
 installer, the `bindhole` command and the tests. Its releases on GitHub come with binaries for
-x86-64.
+x86-64. This page describes the code in `main`, which has more: guardrails, defaults for new
+zones and clusters are not in a release yet.
 
 | Directory    | Contents                                                             |
 |--------------|----------------------------------------------------------------------|
@@ -52,7 +53,8 @@ With bindhole you can:
   client can replace.
 - Give people a second password that lets them see everything and change nothing.
 - Run several servers as one [cluster](docs/features.md#clusters): they share their zones, DNS
-  options and web passwords, and each of them can change these.
+  options and web passwords, and each of them can change these. A zone that you delete with
+  bindhole on one of them is deleted on all.
 - See the status of BIND, reload it or reconfigure it through `rndc`, and restart it through
   `systemctl`.
 - Count the queries that `named` answers, by zone, record type and response code, and per
