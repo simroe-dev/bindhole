@@ -106,8 +106,9 @@ func (s server) open(t *testing.T) *Share {
 type fakeNamed struct {
 	mu       sync.Mutex
 	calls    []string
-	statuses int   // calls of Status
-	err      error // of ReloadZone
+	statuses int    // calls of Status
+	err      error  // of ReloadZone
+	reading  func() // runs during each ReloadZone, if set
 }
 
 func (f *fakeNamed) note(call string) {
@@ -123,6 +124,9 @@ func (f *fakeNamed) Reconfig(context.Context) error {
 
 func (f *fakeNamed) ReloadZone(_ context.Context, zone string) error {
 	f.note("reload " + zone)
+	if f.reading != nil {
+		f.reading()
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.err
@@ -157,10 +161,14 @@ func create(t *testing.T, s server) *Share {
 	return share
 }
 
-// apply is what the API does after named has read everything again.
+// apply is what happens after the API has had named read everything again: it publishes, and
+// Run applies what has waited for that.
 func apply(t *testing.T, share *Share, done bind.Need) {
 	t.Helper()
 	if err := share.Applied(t.Context(), done, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := share.apply(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 }

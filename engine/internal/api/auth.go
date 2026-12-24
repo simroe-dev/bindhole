@@ -141,28 +141,37 @@ func (g *gate) setPassword(w http.ResponseWriter, r *http.Request) {
 	if _, withToken := bearerToken(r); !withToken && !g.mayTryPassword(w, clientAddr(r)) {
 		return // a token is the right one, or authorize would have refused it
 	}
+	if !g.changePassword(w, r, body) {
+		return
+	}
+	// Without passwordMu: the cluster may take a moment, and logins must not wait for it.
+	published("a password", g.share.Password(body.Role))
+	slog.Info("web password changed", "client", clientAddr(r), "role", body.Role)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// changePassword saves and takes a new password, and answers the request itself if it cannot.
+func (g *gate) changePassword(w http.ResponseWriter, r *http.Request, body passwordInput) bool {
 	g.passwordMu.Lock()
 	defer g.passwordMu.Unlock()
 	if !g.knowsPassword(w, r, body.Current) {
-		return
+		return false
 	}
 	var hash auth.Hash
 	if !body.removesViewer() {
 		if g.isOthers(body) {
 			writeError(w, http.StatusBadRequest, "same_password",
 				"The admin and the viewer need different passwords, as only these tell them apart.")
-			return
+			return false
 		}
 		hash = auth.NewHash(body.Password)
 	}
 	if err := g.usePassword(r.Context(), body.Role, hash); err != nil {
 		slog.Error("cannot save the web password", "error", err)
 		writeError(w, http.StatusInternalServerError, "not_saved", "The password is unchanged: "+err.Error())
-		return
+		return false
 	}
-	published("a password", g.share.Password(body.Role, hash))
-	slog.Info("web password changed", "client", clientAddr(r), "role", body.Role)
-	w.WriteHeader(http.StatusNoContent)
+	return true
 }
 
 // usePassword saves a new password, takes it, and ends all sessions. The caller holds

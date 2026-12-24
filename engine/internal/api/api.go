@@ -35,7 +35,7 @@ type Sharer interface {
 	Applied(ctx context.Context, done bind.Need, start time.Time) error
 	Locks(zone string) error
 	Defaults(bind.ZoneDefaults) error
-	Password(auth.Role, auth.Hash) error
+	Password(auth.Role) error // as this server has it now
 }
 
 // alone is the Sharer of a server without a cluster.
@@ -44,7 +44,7 @@ type alone struct{}
 func (alone) Applied(context.Context, bind.Need, time.Time) error { return nil }
 func (alone) Locks(string) error                                  { return nil }
 func (alone) Defaults(bind.ZoneDefaults) error                    { return nil }
-func (alone) Password(auth.Role, auth.Hash) error                 { return nil }
+func (alone) Password(auth.Role) error                            { return nil }
 
 // published warns if a change has not reached the cluster.
 func published(what string, err error) {

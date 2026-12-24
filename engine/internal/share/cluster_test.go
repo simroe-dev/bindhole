@@ -395,7 +395,7 @@ func TestPasswordsSpread(t *testing.T) {
 	net, a, _, c := three(t)
 	hash := auth.NewHash("a new one for all")
 	a.logins.hashes[auth.Admin] = hash
-	if err := a.share.Password(auth.Admin, hash); err != nil {
+	if err := a.share.Password(auth.Admin); err != nil {
 		t.Fatal(err)
 	}
 	net.sync(t)
@@ -435,6 +435,14 @@ func TestFailedReloadIsTriedAgain(t *testing.T) {
 	if got := b.share.Status().Problems[example]; !strings.Contains(got, "connection refused") {
 		t.Errorf("b says %q", got)
 	}
+	// It stays listed while named tries again.
+	during := ""
+	b.named.reading = func() { during = b.share.Status().Problems[example] }
+	net.sync(t)
+	if !strings.Contains(during, "connection refused") {
+		t.Errorf("while named reads, b says %q", during)
+	}
+	b.named.reading = nil
 	b.named.fail(nil)
 	b.named.calls = nil
 	net.sync(t)
@@ -754,5 +762,46 @@ func TestOptionsThatOthersCannotTake(t *testing.T) {
 	}
 	if got := a.share.Status().Problems["option allow-transfer"]; !strings.Contains(got, "key xfer") {
 		t.Errorf("a says %q", got)
+	}
+}
+
+// named can take long to read the zones. The other servers, the status and changes here must
+// not wait for that.
+func TestNothingWaitsForNamed(t *testing.T) {
+	_, a, b, _ := three(t)
+	a.setA(t, "192.0.2.10")
+	a.exchangeAll(t)
+	reading, finish := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	b.named.reading = func() {
+		once.Do(func() {
+			close(reading)
+			<-finish
+		})
+	}
+	applied := make(chan error)
+	go func() { applied <- b.share.apply(t.Context()) }()
+	<-reading
+	served := make(chan struct{})
+	go func() {
+		defer close(served)
+		_ = b.share.Status()
+		a.exchangeAll(t) // b answers
+		if err := b.share.Applied(t.Context(), bind.NeedsReload, time.Now()); err != nil {
+			t.Error(err)
+		}
+	}()
+	select {
+	case <-served:
+	case <-time.After(5 * time.Second):
+		t.Error("b waits for named")
+	}
+	close(finish)
+	<-served
+	if err := <-applied; err != nil {
+		t.Error(err)
+	}
+	if got := b.share.Status().Problems; len(got) > 0 {
+		t.Errorf("b says %v", got)
 	}
 }

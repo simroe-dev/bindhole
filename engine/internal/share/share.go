@@ -56,7 +56,8 @@ type Courier interface {
 	Do(context.Context, courier.Request) ([]byte, error)
 }
 
-// Logins are the web passwords, which the servers of a cluster share.
+// Logins are the web passwords, which the servers of a cluster share. The share asks for them
+// with its own lock held, so nothing may call the share while it holds theirs.
 type Logins interface {
 	Password(auth.Role) auth.Hash
 	SetPassword(context.Context, auth.Role, auth.Hash) error
@@ -251,13 +252,12 @@ func (s *Share) hashes() map[auth.Role]auth.Hash {
 }
 
 // Applied publishes what named uses since it did done, which began at start: after a reload,
-// all of it, and after a reconfig, the zones that came or went and the options.
+// all of it, and after a reconfig, the zones that came or went and the options. What other
+// servers have changed may have waited for this: publishing wakes Run, which applies it.
 func (s *Share) Applied(ctx context.Context, done bind.Need, start time.Time) error {
-	err := s.publish(func() error {
+	return s.publish(func() error {
 		return errors.Join(s.publishZones(done, start), s.publishOptions(ctx))
 	})
-	// What other servers have changed may have waited for this.
-	return errors.Join(err, s.apply(ctx))
 }
 
 // Locks publishes the locks of a zone, which the other servers have to keep at once.
@@ -277,10 +277,11 @@ func (s *Share) Defaults(d bind.ZoneDefaults) error {
 	})
 }
 
-// Password publishes a password of the web UI, at once. An empty hash removes it.
-func (s *Share) Password(role auth.Role, hash auth.Hash) error {
+// Password publishes the password that the web UI has for role now, at once, also if it has
+// none any more. It reads it here, so that two changes at once end up alike everywhere.
+func (s *Share) Password(role auth.Role) error {
 	return s.publish(func() error {
-		s.publishPassword(role, hash)
+		s.publishPassword(role, s.logins.Password(role))
 		return nil
 	})
 }

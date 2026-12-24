@@ -325,5 +325,5 @@ func (s *Share) usePassword(ctx context.Context, c cluster.Conflict) error {
 	if err := s.logins.SetPassword(ctx, role, hash); err != nil {
 		return err
 	}
-	return s.Password(role, hash)
+	return s.Password(role)
 }

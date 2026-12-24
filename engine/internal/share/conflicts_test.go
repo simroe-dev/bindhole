@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"bindhole/engine/internal/auth"
 	"bindhole/engine/internal/bind"
@@ -170,7 +171,7 @@ func TestLostPasswordCanBeUsedInstead(t *testing.T) {
 			hash = auth.NewHash("the password of c")
 		}
 		n.logins.hashes[auth.Admin] = hash
-		if err := n.share.Password(auth.Admin, hash); err != nil {
+		if err := n.share.Password(auth.Admin); err != nil {
 			t.Fatal(err)
 		}
 	})
@@ -194,7 +195,21 @@ func TestWaitingZonesAreListed(t *testing.T) {
 	if got := b.share.Waiting(); !slices.Equal(got, []string{example}) {
 		t.Errorf("b waits for %q", got)
 	}
-	apply(t, b.share, bind.NeedsReload)
+	select {
+	case <-b.share.kick: // drop what an earlier exchange has left
+	default:
+	}
+	if err := b.share.Applied(t.Context(), bind.NeedsReload, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-b.share.kick: // Run applies what waited
+	default:
+		t.Error("publishing does not wake Run")
+	}
+	if err := b.share.apply(t.Context()); err != nil {
+		t.Fatal(err)
+	}
 	if got := b.share.Waiting(); len(got) > 0 {
 		t.Errorf("b still waits for %q", got)
 	}

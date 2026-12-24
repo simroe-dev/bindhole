@@ -30,7 +30,8 @@ type changes struct {
 	saved   bool // the state file has to be written
 }
 
-// apply writes into the files what other servers have changed, and has named use it.
+// apply writes into the files what other servers have changed, and has named use it. Only Run
+// calls it, one at a time.
 func (s *Share) apply(ctx context.Context) error {
 	s.mu.Lock()
 	if s.node == nil {
@@ -38,22 +39,24 @@ func (s *Share) apply(ctx context.Context) error {
 		return nil
 	}
 	passwords := s.newPasswords()
-	err := s.applyFiles(ctx)
+	unread, err := s.applyFiles(ctx)
 	s.mu.Unlock()
-	return errors.Join(err, s.setPasswords(ctx, passwords))
+	// Without mu, as named can take long, and publishing and the others must not wait.
+	return errors.Join(err, s.use(ctx, unread), s.setPasswords(ctx, passwords))
 }
 
-// applyFiles does all but the passwords. A zone with changes here that are not applied waits
-// for them.
-func (s *Share) applyFiles(ctx context.Context) error {
+// applyFiles writes the files, and returns what named has to read then. A zone with changes
+// here that are not applied waits for them. The caller holds mu.
+func (s *Share) applyFiles(ctx context.Context) (reading, error) {
 	names, err := s.Zones.List()
 	if err != nil {
-		return err
+		return reading{}, err
 	}
 	todo := changes{blocked: s.blocked(ctx)}
 	before := s.node.State.Digest()
 	clear(s.waiting)
-	clear(s.problems)
+	// Those of zones that named has still to read are known again once it has tried.
+	maps.DeleteFunc(s.problems, func(key, _ string) bool { return !s.kept.Reload[key] })
 	for _, zone := range slices.Sorted(maps.Keys(s.node.State.Zones)) {
 		err := s.applyZone(ctx, zone, names, &todo)
 		switch {
@@ -77,11 +80,7 @@ func (s *Share) applyFiles(ctx context.Context) error {
 	if todo.saved {
 		err = errors.Join(err, s.save()) // before named reads, in case of a crash
 	}
-	read, useErr := s.use(ctx, todo.blocked)
-	if read {
-		err = errors.Join(err, s.save())
-	}
-	return errors.Join(err, useErr)
+	return s.toRead(todo.blocked), err
 }
 
 // blocked reports whether named.conf has changes that wait for an apply here, which a
@@ -425,47 +424,82 @@ func (s *Share) applyDefaults(todo *changes) error {
 	return nil
 }
 
-// use has named read what is due, checks that it serves the new serials, and reports whether
-// some of it is done.
-func (s *Share) use(ctx context.Context, blocked bool) (bool, error) {
-	done := false
-	if s.kept.Reconfig {
-		if blocked {
-			return false, nil // it would use changes here that wait for an apply
-		}
-		if err := s.Named.Reconfig(ctx); err != nil {
-			return false, fmt.Errorf("named cannot use the changes of the cluster: %w", err)
-		}
-		s.kept.Reconfig, done = false, true
-	}
-	for _, zone := range slices.Sorted(maps.Keys(s.kept.Reload)) {
-		if _, ok := s.kept.Published[zone]; ok {
-			if err := s.reload(ctx, zone); err != nil {
-				slog.Warn("named does not serve a zone of the cluster yet", "zone", zone, "error", err)
-				s.problems[zone] = err.Error()
-				continue // and try again
-			}
-		}
-		delete(s.kept.Reload, zone)
-		done = true
-	}
-	return done, nil
+// reading is what named is told to read of what has been written.
+type reading struct {
+	id       cluster.NodeID // of this server, which may leave the cluster meanwhile
+	reconfig bool
+	reload   map[string]uint32 // the serial that named is to serve, by zone
+	failed   map[string]error  // why it does not yet
 }
 
-// reload has named read a zone again, and waits until it serves it.
-func (s *Share) reload(ctx context.Context, zone string) error {
+// toRead returns what named has to read. The caller holds mu.
+func (s *Share) toRead(blocked bool) reading {
+	r := reading{id: s.kept.ID, reload: map[string]uint32{}, failed: map[string]error{}}
+	if s.kept.Reconfig && blocked {
+		return r // it would use changes here that wait for an apply
+	}
+	r.reconfig = s.kept.Reconfig
+	for zone := range s.kept.Reload {
+		if z, ok := s.kept.Published[zone]; ok {
+			r.reload[zone] = z.Serial
+		} else {
+			delete(s.kept.Reload, zone) // it is gone, so there is nothing to read
+		}
+	}
+	return r
+}
+
+// use has named read r, and notes what it has read.
+func (s *Share) use(ctx context.Context, r reading) error {
+	if r.reconfig {
+		if err := s.Named.Reconfig(ctx); err != nil {
+			return fmt.Errorf("named cannot use the changes of the cluster: %w", err)
+		}
+	}
+	for _, zone := range slices.Sorted(maps.Keys(r.reload)) {
+		if err := s.reload(ctx, zone, r.reload[zone]); err != nil {
+			slog.Warn("named does not serve a zone of the cluster yet", "zone", zone, "error", err)
+			r.failed[zone] = err
+		}
+	}
+	return s.noteRead(r)
+}
+
+// noteRead saves what named has read, so that it is not told again.
+func (s *Share) noteRead(r reading) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.node == nil || s.kept.ID != r.id || !r.reconfig && len(r.reload) == 0 {
+		return nil
+	}
+	if r.reconfig {
+		s.kept.Reconfig = false
+	}
+	for zone := range r.reload {
+		if err, failed := r.failed[zone]; failed {
+			s.problems[zone] = err.Error() // and try again
+			continue
+		}
+		delete(s.kept.Reload, zone)
+		delete(s.problems, zone)
+	}
+	return s.save()
+}
+
+// reload has named read a zone again, and waits until it serves the serial.
+func (s *Share) reload(ctx context.Context, zone string, serial uint32) error {
 	if err := s.Named.ReloadZone(ctx, zone); err != nil {
 		return err
 	}
-	return s.serves(ctx, zone)
+	return s.serves(ctx, zone, serial)
 }
 
-// serves waits until named serves the serial of the file of a zone.
-func (s *Share) serves(ctx context.Context, zone string) error {
+// serves waits until named serves the serial of a zone.
+func (s *Share) serves(ctx context.Context, zone string, serial uint32) error {
 	if s.Dig.Path == "" {
 		return nil
 	}
-	want := strconv.FormatUint(uint64(s.kept.Published[zone].Serial), 10)
+	want := strconv.FormatUint(uint64(serial), 10)
 	var asked error
 	for range checkTimes {
 		answer, err := s.Dig.Ask(ctx, s.Conf.LocalAddress(), zone, "@", "SOA")
@@ -507,8 +541,8 @@ func (s *Share) newPasswords() map[auth.Role]auth.Hash {
 	return passwords
 }
 
-// setPasswords gives them to the web UI, without the lock of the share: whoever sets a
-// password holds the logins and then publishes it.
+// setPasswords gives them to the web UI, without mu, as setting a password waits for the
+// logins that are in progress.
 func (s *Share) setPasswords(ctx context.Context, passwords map[auth.Role]auth.Hash) error {
 	if s.logins == nil {
 		return nil

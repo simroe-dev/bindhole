@@ -466,9 +466,9 @@ func (s *Share) enter(
 		err = errors.Join(err, textErr)
 	}
 	err = errors.Join(err, s.save())
-	s.wake()
+	s.wake() // Run applies the state
 	s.mu.Unlock()
-	return errors.Join(err, s.apply(ctx))
+	return err
 }
 
 func (s *Share) takeOver(
