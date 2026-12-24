@@ -112,6 +112,11 @@ delete_state() {
         find "${state_dir}/locks" -maxdepth 1 -type f -name '*.json' -delete
         rmdir --ignore-fail-on-non-empty "${state_dir}/locks"
     fi
+    # What the server shares with its cluster.
+    if [[ -d "${state_dir}/cluster" ]]; then
+        rm -f "${state_dir}/cluster/state.json"
+        rmdir --ignore-fail-on-non-empty "${state_dir}/cluster"
+    fi
     # Empty files, one for each zone that there has been.
     if [[ -d "${state_dir}/zone-locks" ]]; then
         find "${state_dir}/zone-locks" -maxdepth 1 -type f -empty -delete

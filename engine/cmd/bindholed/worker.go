@@ -16,6 +16,7 @@ import (
 	"bindhole/engine/internal/bind"
 	"bindhole/engine/internal/config"
 	"bindhole/engine/internal/helper"
+	"bindhole/engine/internal/share"
 	"bindhole/engine/internal/socket"
 	"bindhole/engine/internal/tlscert"
 	"bindhole/engine/internal/worker"
@@ -105,7 +106,7 @@ func apiOptions(
 	}
 	zones := used.zones(cfg, conf)
 	zones.Journal = &journal // for the guardrails
-	return api.Options{
+	options := api.Options{
 		Version:        version,
 		Named:          named{used.rndc, toHelper},
 		Conf:           conf,
@@ -123,7 +124,16 @@ func apiOptions(
 		SessionTimeout: cfg.Auth.SessionTimeout,
 		Hosts:          serverNames(cfg),
 		Proxies:        proxies,
-	}, nil
+	}
+	// A server of a cluster publishes what it changes.
+	shared, ok, err := share.Open(filepath.Join(cfg.StateDir, "cluster"), zones, conf)
+	if err != nil {
+		return api.Options{}, err
+	}
+	if ok {
+		options.Share = shared
+	}
+	return options, nil
 }
 
 // newWorker returns what the web process gets from the worker.

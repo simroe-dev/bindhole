@@ -3,6 +3,7 @@
 package api
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -27,6 +28,30 @@ type Named interface {
 	SetQueryLog(context.Context, bind.QueryLog) error
 }
 
+// Sharer publishes what this server changes to the other servers of its cluster. share.Share
+// implements it.
+type Sharer interface {
+	Applied(ctx context.Context, done bind.Need, start time.Time) error
+	Locks(zone string) error
+	Defaults(bind.ZoneDefaults) error
+	Password(auth.Role, auth.Hash) error
+}
+
+// alone is the Sharer of a server without a cluster.
+type alone struct{}
+
+func (alone) Applied(context.Context, bind.Need, time.Time) error { return nil }
+func (alone) Locks(string) error                                  { return nil }
+func (alone) Defaults(bind.ZoneDefaults) error                    { return nil }
+func (alone) Password(auth.Role, auth.Hash) error                 { return nil }
+
+// published warns if a change has not reached the cluster.
+func published(what string, err error) {
+	if err != nil {
+		slog.Warn("cannot publish to the cluster", "what", what, "error", err)
+	}
+}
+
 // Options is what the API needs from the rest of bindholed.
 type Options struct {
 	Version        string
@@ -38,6 +63,7 @@ type Options struct {
 	Pending        *bind.Pending // changes that named does not use yet
 	StatisticsPort uint16        // for the statistics channel that bindhole adds
 	Dig            bind.Dig      // asks named what it answers
+	Share          Sharer        // nil without a cluster
 
 	Token          string    // the API token of the CLI
 	RemoteToken    bool      // the token also works from other hosts
@@ -61,6 +87,7 @@ type handlers struct {
 	pending        *bind.Pending
 	dig            bind.Dig
 	statisticsPort uint16
+	share          Sharer
 }
 
 func newHandlers(o Options) *handlers {
@@ -74,6 +101,7 @@ func newHandlers(o Options) *handlers {
 		pending:        o.Pending,
 		dig:            o.Dig,
 		statisticsPort: o.StatisticsPort,
+		share:          cmp.Or[Sharer](o.Share, alone{}),
 	}
 }
 

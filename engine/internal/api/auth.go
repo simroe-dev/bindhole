@@ -147,6 +147,7 @@ func (g *gate) setPassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	g.passwords[body.Role] = hash
+	published("a password", g.share.Password(body.Role, hash))
 	g.sessions.EndAll()
 	slog.Info("web password changed", "client", clientAddr(r), "role", body.Role)
 	w.WriteHeader(http.StatusNoContent)

@@ -3,6 +3,7 @@ package cluster
 import (
 	"cmp"
 	"encoding/json"
+	"fmt"
 	"maps"
 	"slices"
 	"strings"
@@ -18,6 +19,19 @@ const (
 type Name struct {
 	Owner string // "@" for the zone itself
 	Type  string
+}
+
+// MarshalText writes a name as "owner TYPE", so that it can be the key of a JSON object.
+func (n Name) MarshalText() ([]byte, error) { return []byte(n.Owner + " " + n.Type), nil }
+
+// UnmarshalText reads what MarshalText wrote.
+func (n *Name) UnmarshalText(text []byte) error {
+	owner, rrtype, ok := strings.Cut(string(text), " ")
+	if !ok {
+		return fmt.Errorf("%q is not a name and type", text)
+	}
+	n.Owner, n.Type = owner, rrtype
+	return nil
 }
 
 func rrKey(n Name) string   { return "rr " + n.Owner + " " + n.Type }

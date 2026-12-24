@@ -39,6 +39,20 @@ func NewNode(id NodeID, now func() time.Time) *Node {
 	}
 }
 
+// LoadNode returns the server id with a state that it had before; its writes follow all in it.
+func LoadNode(id NodeID, state State, now func() time.Time) *Node {
+	n := NewNode(id, now)
+	if state.Global != nil {
+		n.State.Global = state.Global
+		n.observe(state.Global)
+	}
+	for zone, s := range state.Zones {
+		n.State.Zones[zone] = s
+		n.observe(s)
+	}
+	return n
+}
+
 // space returns the space of a zone, which is new if nobody has written the zone.
 func (n *Node) space(zone string) *Space {
 	s, ok := n.State.Zones[zone]
@@ -105,6 +119,18 @@ func setValues(sets map[Name]RRSet) map[string]json.RawMessage {
 		}
 	}
 	return values
+}
+
+// RaiseSerial makes the serials of a zone at least serial, such as that of its file.
+func (n *Node) RaiseSerial(zone string, serial uint32) {
+	s, ok := n.State.Zones[zone]
+	if !ok {
+		return
+	}
+	// Serials wrap: newer is less than half the circle ahead (RFC 1982).
+	if writes := uint32(s.VV.Sum()); int32(serial-(s.Base+writes)) > 0 {
+		s.Base = serial - writes
+	}
 }
 
 // SetSettings writes the SOA values of a zone.
@@ -213,14 +239,20 @@ func (n *Node) Dismiss(id string) {
 	n.SetGlobal(dismissedPrefix+id, true)
 }
 
-// Digest counts the writes of each space, "" standing for Global.
-type Digest map[string]VV
+// Seen is what a server has of a space.
+type Seen struct {
+	VV   VV     `json:"vv"`
+	Base uint32 `json:"base,omitempty"` // of the serial of a zone
+}
+
+// Digest says what a server has of each space, "" standing for Global.
+type Digest map[string]Seen
 
 // Digest returns what a server with s has seen.
 func (s State) Digest() Digest {
-	d := Digest{"": s.Global.VV.Join(nil)}
+	d := Digest{"": {VV: s.Global.VV.Join(nil)}}
 	for zone, space := range s.Zones {
-		d[zone] = space.VV.Join(nil)
+		d[zone] = Seen{VV: space.VV.Join(nil), Base: space.Base}
 	}
 	return d
 }
@@ -229,11 +261,11 @@ func (s State) Digest() Digest {
 // whole, so that no write can be missed.
 func (s State) Lacking(d Digest) State {
 	missing := State{Zones: map[string]*Space{}}
-	if !d[""].Covers(s.Global.VV) {
+	if !d[""].VV.Covers(s.Global.VV) {
 		missing.Global = s.Global.Clone()
 	}
 	for zone, space := range s.Zones {
-		if !d[zone].Covers(space.VV) {
+		if seen := d[zone]; !seen.VV.Covers(space.VV) || seen.Base < space.Base {
 			missing.Zones[zone] = space.Clone()
 		}
 	}

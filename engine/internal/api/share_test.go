@@ -1,0 +1,71 @@
+package api
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"testing"
+	"time"
+
+	"bindhole/engine/internal/auth"
+	"bindhole/engine/internal/bind"
+)
+
+// fakeShare notes what the API publishes.
+type fakeShare struct{ calls []string }
+
+func (f *fakeShare) Applied(_ context.Context, done bind.Need, _ time.Time) error {
+	f.calls = append(f.calls, "applied "+string(done))
+	return nil
+}
+
+func (f *fakeShare) Locks(zone string) error {
+	f.calls = append(f.calls, "locks "+zone)
+	return nil
+}
+
+func (f *fakeShare) Defaults(bind.ZoneDefaults) error {
+	f.calls = append(f.calls, "defaults")
+	return nil
+}
+
+func (f *fakeShare) Password(role auth.Role, _ auth.Hash) error {
+	f.calls = append(f.calls, "password "+string(role))
+	return errors.New("the state is full") // the change stays all the same
+}
+
+func TestChangesArePublished(t *testing.T) {
+	o := options(t)
+	share := &fakeShare{}
+	o.Share = share
+	c := newClient(t, serve(t, o))
+	c.mustLogin(testPassword)
+
+	c.expect(204, "", "POST", "/api/bind/reload", "")
+	c.expect(204, "", "POST", "/api/bind/reconfig", "")
+	c.expect(204, "", "POST", "/api/bind/restart", "")
+	const locks = "/api/zones/example.test/locks"
+	c.expect(201, "", "POST", locks, `{"name":"www","type":"A"}`)
+	c.expect(204, "", "DELETE", locks+"?name=www&type=A", "")
+	c.expect(200, "", "PUT", "/api/zone-defaults", `{"default_ttl":600}`)
+	c.expect(204, "", "PUT", "/api/auth/password",
+		`{"role":"viewer","password":"only looking","current_password":"`+testPassword+`"}`)
+	want := []string{"applied reload", "applied reconfig", "applied reload",
+		"locks example.test", "locks example.test", "defaults", "password viewer"}
+	if !slices.Equal(share.calls, want) {
+		t.Errorf("published %q, want %q", share.calls, want)
+	}
+}
+
+func TestFailedApplyPublishesNothing(t *testing.T) {
+	o := options(t)
+	share := &fakeShare{}
+	o.Share = share
+	o.Named.(*fakeNamed).err = errors.New("rndc: connection refused")
+	c := newClient(t, serve(t, o))
+	c.mustLogin(testPassword)
+	c.expect(502, "command_failed", "POST", "/api/bind/reload", "")
+	if len(share.calls) > 0 {
+		t.Errorf("published %q", share.calls)
+	}
+}

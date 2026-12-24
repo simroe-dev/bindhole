@@ -173,6 +173,36 @@ func TestNewZoneHasNoOldRecords(t *testing.T) {
 	}
 }
 
+// A raised serial is no write, but the other servers have to take it.
+func TestRaisedSerialSpreads(t *testing.T) {
+	a, b := pair(t)
+	a.RaiseSerial(zone, 5000)
+	check(t, a, b, "@ NS ns.; www A 192.0.2.1")
+	if got := zoneOf(b, zone).Serial; got != 5000 {
+		t.Errorf("the serial is %d, want 5000", got)
+	}
+	b.RaiseSerial(zone, 3000) // an older one changes nothing
+	if got := zoneOf(b, zone).Serial; got != 5000 {
+		t.Errorf("the serial is %d, want 5000", got)
+	}
+}
+
+func TestLoadedServerWritesAfterItsState(t *testing.T) {
+	a, _ := pair(t)
+	a.SetSets(zone, map[Name]RRSet{www: set("192.0.2.9")})
+	data := encode(a.State)
+	state, ok := decode[State](Register{Value: data})
+	if !ok {
+		t.Fatal("the state does not load")
+	}
+	// Its wall clock is behind: still, the next write is later than all.
+	loaded := LoadNode("a", state, func() time.Time { return time.Unix(0, 0) })
+	loaded.SetSets(zone, map[Name]RRSet{www: set("192.0.2.10")})
+	if got := records(loaded); got != "@ NS ns.; www A 192.0.2.10" {
+		t.Errorf("serves %q", got)
+	}
+}
+
 func TestDismissedConflictIsGoneEverywhere(t *testing.T) {
 	a, b := pair(t)
 	a.SetGlobal("password admin", "first")

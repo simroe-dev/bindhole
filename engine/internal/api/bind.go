@@ -74,5 +74,6 @@ func (s *handlers) control(
 		command = bind.NeedsReload
 	}
 	s.did(command, start)
+	published("what named uses", s.share.Applied(ctx, command, start))
 	w.WriteHeader(http.StatusNoContent)
 }

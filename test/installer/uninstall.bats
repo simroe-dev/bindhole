@@ -120,8 +120,12 @@ nothing_left() {
     mkdir -p /var/lib/bindhole/locks
     echo "[]" >/var/lib/bindhole/locks/gone.example.json
     touch /var/lib/bindhole/locks/notes
+    # What a server of a cluster shares.
+    mkdir -p /var/lib/bindhole/cluster
+    echo '{}' >/var/lib/bindhole/cluster/state.json
 
     check 0 uninstall --purge --yes
+    [[ ! -e /var/lib/bindhole/cluster ]]
     has "named.conf goes on to include ${zone_conf}" "Deleted the zones" "Removed bindhole"
     [[ "$(ls "${zone_dir}")" == by-hand ]]
     [[ "$(ls /var/lib/bindhole/backups)" == notes ]]

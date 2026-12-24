@@ -1,6 +1,7 @@
 package api
 
 import (
+	"cmp"
 	"context"
 	"crypto/subtle"
 	"crypto/tls"
@@ -30,6 +31,7 @@ type gate struct {
 	passwordMu   sync.RWMutex
 	passwords    map[auth.Role]auth.Hash
 	savePassword func(context.Context, auth.Role, auth.Hash) error
+	share        Sharer
 }
 
 func newGate(o Options) *gate {
@@ -44,6 +46,7 @@ func newGate(o Options) *gate {
 			auth.Viewer: o.ViewerPassword,
 		},
 		savePassword: o.SavePassword,
+		share:        cmp.Or[Sharer](o.Share, alone{}),
 	}
 }
 
