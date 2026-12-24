@@ -6,10 +6,9 @@
 
 bindhole manages an authoritative BIND DNS server through a web interface.
 
-Version 1.3.1 is the latest release. It has the daemon with its web UI and REST API, the
+Version 1.4.0 is the latest release. It has the daemon with its web UI and REST API, the
 installer, the `bindhole` command and the tests. Its releases on GitHub come with binaries for
-x86-64. This page describes the code in `main`, which has more: guardrails, defaults for new
-zones and clusters are not in a release yet.
+x86-64.
 
 | Directory    | Contents                                                             |
 |--------------|----------------------------------------------------------------------|
