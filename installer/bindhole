@@ -50,6 +50,18 @@ as_root() {
     exec sudo /usr/local/bin/bindhole "$@"
 }
 
+# refuse_join_strings ARGUMENT...: has to come before as_root. All users see the
+# arguments of processes, and sudo logs them.
+refuse_join_strings() {
+    case "$*" in
+        *bindhole-join:*)
+            fail "Do not pass a join string as an argument: all users can see it, and sudo logs it." \
+                "Run bindhole cluster join, and paste it when asked."
+            exit 2
+            ;;
+    esac
+}
+
 case "$*" in
     status)
         by_socket || as_root "$@"
@@ -64,6 +76,7 @@ case "$*" in
         list_zones
         ;;
     cluster | "cluster "*)
+        refuse_join_strings "$@"
         as_root "$@"
         shift
         cluster_command "$@"

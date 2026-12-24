@@ -96,8 +96,8 @@ cluster_invite() {
     info "On the new server, run: sudo bindhole cluster join"
 }
 
-# cluster_join [--url URL] [--yes] [JOIN]: joins after showing what that
-# changes. Without JOIN, it asks for it, so that other users cannot see it.
+# cluster_join [--url URL] [--yes]: joins after showing what that changes. It
+# asks for the join string or reads it from a pipe, so that no user can see it.
 cluster_join() {
     local url="" join="" yes=""
     while [[ $# -gt 0 ]]; do
@@ -107,7 +107,6 @@ cluster_join() {
                 [[ $# -lt 2 ]] || shift
                 ;;
             --yes) yes=yes ;;
-            bindhole-join:*) join="$1" ;;
             *)
                 cluster_misused "join [--url https://ns2:8443] [--yes]"
                 return
@@ -115,7 +114,7 @@ cluster_join() {
         esac
         shift
     done
-    [[ -n "${join}" ]] || read_join join
+    read_join join
     preview_join "${join}" "${url}" || return
     if [[ -z "${yes}" ]]; then
         [[ -t 0 ]] || die "There is no terminal to ask at. To go on, use --yes."

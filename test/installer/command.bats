@@ -346,7 +346,9 @@ setup_file() { reinstall; }
     has "this server"
     check 1 bindhole cluster join --yes <<<"${invite}"
     has "in a cluster already"
-    check 1 bindhole cluster join --yes bindhole-join:nonsense
+    # Refused before sudo, which would log it: "someone" may not use sudo.
+    check 2 sudo -u someone /usr/local/bin/bindhole cluster join bindhole-join:x
+    has "Do not pass a join string as an argument"
     check 2 bindhole cluster join --nonsense
     has "Usage: bindhole cluster join"
     check 0 bindhole cluster leave --yes
