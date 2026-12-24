@@ -1,6 +1,6 @@
 {
   "name": "bindhole-web",
-  "version": "1.2.3",
+  "version": "1.3.0",
   "private": true,
   "description": "bindhole web UI (Vue 3 + TypeScript + Vite)",
   "license": "AGPL-3.0-or-later",
