@@ -174,7 +174,7 @@ func (s *Zones) repair(ctx context.Context, zone string, old *Zone) (*Zone, erro
 		return nil, err
 	}
 	defer unlock()
-	broken, err := readFile(s.File(zone))
+	broken, err := s.readZone(zone)
 	if err != nil {
 		return nil, err
 	}

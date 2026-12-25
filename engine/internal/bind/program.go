@@ -49,6 +49,9 @@ func FindAccount(name string) (*Account, error) {
 		if err := errors.Join(uidErr, gidErr); err != nil {
 			return nil, fmt.Errorf("user %s: %w", name, err)
 		}
+		if uid == 0 {
+			return nil, fmt.Errorf("the programs of BIND must not run as root, as user %s does: set bind.user to the user that named runs as, or leave it out", name)
+		}
 		return &Account{Uid: uint32(uid), Gid: uint32(gid)}, nil
 	}
 	return nil, fmt.Errorf("there is no user %q for named: set bind.user", names)

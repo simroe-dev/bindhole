@@ -145,23 +145,31 @@ func (q *Queue) giveJob(w http.ResponseWriter, r *http.Request) {
 }
 
 func (q *Queue) takeResult(w http.ResponseWriter, r *http.Request) {
-	var res result
-	// Base64 makes a body a third longer.
-	body := http.MaxBytesReader(w, r.Body, 2*maxBody)
-	if err := json.NewDecoder(body).Decode(&res); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
-	}
-	q.mu.Lock()
-	answered, ok := q.waiting[r.PathValue("id")]
-	delete(q.waiting, r.PathValue("id"))
-	q.mu.Unlock()
+	// Before the result is read: it can be large, so only one is read for each job.
+	answered, ok := q.claim(r.PathValue("id"))
 	if !ok {
 		http.NotFound(w, r)
 		return
 	}
+	var res result
+	// Base64 makes a body a third longer.
+	body := http.MaxBytesReader(w, r.Body, 2*maxBody)
+	if err := json.NewDecoder(body).Decode(&res); err != nil {
+		answered <- result{Error: "bindholed-sync hands back a result that cannot be read"}
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
 	answered <- res // has room, as each id gets one result
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// claim takes the channel for the result of a job out of those that wait.
+func (q *Queue) claim(id string) (chan<- result, bool) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	answered, ok := q.waiting[id]
+	delete(q.waiting, id)
+	return answered, ok
 }
 
 // Run takes the jobs of the worker at socketPath and sends them, until ctx is done.

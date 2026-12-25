@@ -38,7 +38,7 @@ func main() {
 		os.Exit(2) // parseFlags has printed why
 	}
 	if chosen.flag == "worker" && chosen.daemon {
-		if err := confineSignals(); err != nil {
+		if err := confine(); err != nil {
 			slog.Error("bindholed failed", "error", err)
 			os.Exit(1)
 		}

@@ -23,14 +23,16 @@ import (
 	"bindhole/engine/internal/worker"
 )
 
+// writeConfig makes a config for a test, with stand-ins for the programs of BIND. Run as
+// root, bindholed runs them as "nobody", so they and what they read are open to it.
 func writeConfig(t *testing.T, listen string) string {
 	t.Helper()
 	dir := t.TempDir()
-	path := filepath.Join(dir, "bindhole.conf")
-	testdata, err := filepath.Abs("../../internal/bind/testdata")
-	if err != nil {
+	// t.TempDir is in a directory that only this user may enter.
+	if err := errors.Join(os.Chmod(filepath.Dir(dir), 0o755), os.Chmod(dir, 0o755)); err != nil {
 		t.Fatal(err)
 	}
+	path := filepath.Join(dir, "bindhole.conf")
 	namedConf, zoneConf := filepath.Join(dir, "named.conf"), filepath.Join(dir, "zones.conf")
 	text := fmt.Sprintf(`
 listen = %q
@@ -44,22 +46,37 @@ rndc = "/nonexistent/rndc"
 checkzone = %q
 checkconf = %q
 service = "not-a-unit-of-bindhole"
-user = "root"
+user = "nobody"
 named_conf = %q
 zone_conf = %q
 zone_dir = %q
 serial = "increment"
-`, listen, filepath.Join(dir, "state"), filepath.Join(dir, "token"), filepath.Join(testdata, "fake-checkzone.sh"),
-		filepath.Join(testdata, "fake-checkconf.sh"), namedConf, zoneConf, filepath.Join(dir, "zones"))
-	for name, text := range map[string]string{
-		path:      text,
-		namedConf: "include \"" + zoneConf + "\";\noptions { recursion no; };\n",
-	} {
-		if err := os.WriteFile(name, []byte(text), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
+`, listen, filepath.Join(dir, "state"), filepath.Join(dir, "token"),
+		standIn(t, dir, "fake-checkzone.sh"), standIn(t, dir, "fake-checkconf.sh"),
+		namedConf, zoneConf, filepath.Join(dir, "zones"))
+	writeAs(t, path, text, 0o600)
+	writeAs(t, namedConf, "include \""+zoneConf+"\";\noptions { recursion no; };\n", 0o644)
 	return path
+}
+
+// standIn copies a stand-in for a program of BIND to dir.
+func standIn(t *testing.T, dir, name string) string {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join("../../internal/bind/testdata", name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, name)
+	writeAs(t, path, string(data), 0o755)
+	return path
+}
+
+// writeAs writes a file with a mode that does not depend on the umask.
+func writeAs(t *testing.T, path, text string, mode os.FileMode) {
+	t.Helper()
+	if err := errors.Join(os.WriteFile(path, []byte(text), mode), os.Chmod(path, mode)); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // files takes a pattern, as the names of backups carry the time.
@@ -351,9 +368,7 @@ func TestRun(t *testing.T) {
 	path, at := writeConfig(t, address), testSockets(t)
 	// The installer creates the included file before anything else.
 	zoneConf := filepath.Join(filepath.Dir(path), "zones.conf")
-	if err := os.WriteFile(zoneConf, nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	writeAs(t, zoneConf, "", 0o644)
 	startWorker(t, path, at)
 	// Closed before the API answers.
 	named := filepath.Join(filepath.Dir(path), "named.conf")

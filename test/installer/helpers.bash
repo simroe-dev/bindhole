@@ -119,22 +119,25 @@ login() {
             "$(with_scripts web_url)/api/auth"
 }
 
-# in_worker SCRIPT: runs it as root with all the limits of bindholed-worker.service, and prints
+# in_unit UNIT SCRIPT: runs it as a start of the unit does, with all its limits, and prints
 # its output.
-in_worker() {
-    local dropin=/etc/systemd/system/bindholed-worker.service.d/probe.conf
+in_unit() {
+    local dropin="/etc/systemd/system/$1.service.d/probe.conf" out=/run/bindhole/probe
     mkdir -p "${dropin%/*}"
-    printf '%s\n' "$1" >/usr/local/bin/probe
+    printf '%s\n' "$2" >/usr/local/bin/probe
     printf '[Service]\nExecStartPre=/bin/bash -c "bash /usr/local/bin/probe >%s 2>&1"\n' \
-        /var/lib/bindhole/probe >"${dropin}"
+        "${out}" >"${dropin}"
     systemctl daemon-reload
     systemctl restart bindholed
-    cat /var/lib/bindhole/probe
-    rm -r "${dropin%/*}" /usr/local/bin/probe /var/lib/bindhole/probe
+    cat "${out}"
+    rm -r "${dropin%/*}" /usr/local/bin/probe "${out}"
     systemctl daemon-reload
     systemctl restart bindholed
     forget_starts
 }
+
+# in_worker SCRIPT: as in_unit, in bindholed-worker.service.
+in_worker() { in_unit bindholed-worker "$1"; }
 
 # make_stranger: a client of BIND that is in no network of this server, as it is behind a
 # router. See stranger.

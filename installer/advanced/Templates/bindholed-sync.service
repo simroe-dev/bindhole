@@ -22,6 +22,9 @@ ExecCondition=/bin/sh -c 'exec /usr/local/bin/bindholed --sync --version >/dev/n
 ExecStart=/usr/local/bin/bindholed --sync
 Restart=on-failure
 RestartSec=5
+# Far more than it uses, so that a fault cannot take what BIND needs.
+MemoryMax=512M
+TasksMax=512
 # It connects to other servers, and to the socket of the worker.
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
 CapabilityBoundingSet=

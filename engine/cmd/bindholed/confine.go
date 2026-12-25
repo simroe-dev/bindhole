@@ -11,23 +11,26 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// confinedMark is set for the second run of a worker that limits its signals.
-const confinedMark = "BINDHOLE_SIGNALS_CONFINED"
+// confinedMark is set for the second run of a worker that limits itself.
+const confinedMark = "BINDHOLE_CONFINED"
 
-// signalScopeABI is the first version of Landlock that limits signals, in Linux 6.12.
-const signalScopeABI = 6
+// scopeABI is the first version of Landlock that limits signals and abstract unix sockets, in
+// Linux 6.12.
+const scopeABI = 6
 
-// confineSignals keeps the process from signalling any but its own threads and programs. As
-// root, the worker could else stop any other, or power off the server with a signal to PID 1.
-// Landlock limits one thread, so this runs the program again from that thread. It returns nil
-// in that second run, or if the kernel cannot do it.
-func confineSignals() error {
+// confine keeps the process from signalling any but its own threads and programs, and from
+// the abstract unix sockets of others. As root, the worker could else stop any other process,
+// power off the server with a signal to PID 1, and give orders to a service that listens on
+// such a socket, which no folder of its unit hides. Landlock limits one thread, so this runs
+// the program again from that thread. It returns nil in that second run, or if the kernel
+// cannot do it.
+func confine() error {
 	if os.Getenv(confinedMark) != "" {
-		slog.Info("signals of the worker reach only itself and its programs")
+		slog.Info("signals and abstract sockets of the worker reach only its own programs")
 		return os.Unsetenv(confinedMark)
 	}
-	if !canScopeSignals() {
-		slog.Warn("the worker may signal any process, as this kernel cannot limit that")
+	if !canConfine() {
+		slog.Warn("the worker may signal any process and use any abstract socket, as this kernel cannot limit that")
 		return nil
 	}
 	path, err := os.Executable()
@@ -36,22 +39,25 @@ func confineSignals() error {
 	}
 	// So that the exec runs on the limited thread. An error ends the program.
 	runtime.LockOSThread()
-	if err := scopeSignals(); err != nil {
-		return fmt.Errorf("limit the signals of the worker: %w", err)
+	if err := confineThread(); err != nil {
+		return fmt.Errorf("limit the signals and sockets of the worker: %w", err)
 	}
 	return syscall.Exec(path, os.Args, append(os.Environ(), confinedMark+"=1"))
 }
 
-// canScopeSignals reports whether the kernel has Landlock with limits for signals.
-func canScopeSignals() bool {
+// canConfine reports whether the kernel has Landlock with these limits.
+func canConfine() bool {
 	abi, _, errno := unix.Syscall(unix.SYS_LANDLOCK_CREATE_RULESET, 0, 0,
 		unix.LANDLOCK_CREATE_RULESET_VERSION)
-	return errno == 0 && abi >= signalScopeABI
+	return errno == 0 && abi >= scopeABI
 }
 
-// scopeSignals puts the current thread into a Landlock domain that no signal leaves.
-func scopeSignals() error {
-	attr := unix.LandlockRulesetAttr{Scoped: unix.LANDLOCK_SCOPE_SIGNAL}
+// confineThread puts the current thread into a Landlock domain that no signal leaves, and no
+// connection to an abstract socket.
+func confineThread() error {
+	attr := unix.LandlockRulesetAttr{
+		Scoped: unix.LANDLOCK_SCOPE_SIGNAL | unix.LANDLOCK_SCOPE_ABSTRACT_UNIX_SOCKET,
+	}
 	ruleset, _, errno := unix.Syscall(unix.SYS_LANDLOCK_CREATE_RULESET,
 		uintptr(unsafe.Pointer(&attr)), unsafe.Sizeof(attr), 0)
 	if errno != 0 {

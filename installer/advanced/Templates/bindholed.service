@@ -18,6 +18,9 @@ ExecStart=/usr/local/bin/bindholed
 # Also for an address in bindhole.conf that is not up yet at boot.
 Restart=on-failure
 RestartSec=5
+# Far more than it uses, so that a fault cannot take what BIND needs.
+MemoryMax=512M
+TasksMax=512
 # A stop lets running requests finish, which the worker may work on for a while.
 TimeoutStopSec=90
 # It gets its ports from bindholed-helper.service. So it can only talk to sockets of this

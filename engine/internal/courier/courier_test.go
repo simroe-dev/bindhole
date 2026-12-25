@@ -83,3 +83,40 @@ func TestRedirectIsNotFollowed(t *testing.T) {
 		t.Errorf("err is %v", err)
 	}
 }
+
+// unread fails the test if it is read.
+type unread struct{ t *testing.T }
+
+func (u unread) Read([]byte) (int, error) {
+	u.t.Error("a result for no job is read")
+	return 0, io.EOF
+}
+
+// A result can be large, so the worker reads none that no job waits for.
+func TestOneResultIsReadForAJob(t *testing.T) {
+	q := NewQueue()
+	post := func(id string, body io.Reader) int {
+		w := httptest.NewRecorder()
+		q.Handler().ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/job/"+id, body))
+		return w.Code
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, err := q.Do(t.Context(), Request{URL: "https://server.test"})
+		done <- err
+	}()
+	id := (<-q.jobs).ID
+
+	if code := post("another", unread{t}); code != http.StatusNotFound {
+		t.Errorf("a result for no job: %d", code)
+	}
+	if code := post(id, strings.NewReader("not JSON")); code != http.StatusBadRequest {
+		t.Errorf("a result that cannot be read: %d", code)
+	}
+	if err := <-done; err == nil || !strings.Contains(err.Error(), "cannot be read") {
+		t.Errorf("the job ends with %v", err)
+	}
+	if code := post(id, unread{t}); code != http.StatusNotFound {
+		t.Errorf("a second result: %d", code)
+	}
+}

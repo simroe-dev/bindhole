@@ -188,8 +188,10 @@ func TestDirOfOthers(t *testing.T) {
 			_, updated := s.add(t, "example.test", "www A 192.0.2.1")
 			_, deleted := s.Delete(t.Context(), "example.test")
 			checked := s.CheckDelete(t.Context(), "example.test")
+			_, got := s.Get("example.test")
 			for what, err := range map[string]error{
 				"create": created, "update": updated, "delete": deleted, "check": checked,
+				"read": got,
 			} {
 				if err == nil || !strings.Contains(err.Error(), "changes no zones in "+s.Dir) {
 					t.Errorf("%s: got %v", what, err)
@@ -198,6 +200,55 @@ func TestDirOfOthers(t *testing.T) {
 			wantLines(t, "files", files(t, s.Dir), []string{"example.test.zone"})
 			if got := read(t, s.File("example.test")); got != before {
 				t.Errorf("the zone is\n%s", got)
+			}
+		})
+	}
+}
+
+// A zone file may be a link, but only through directories that only root can change. Here
+// it links to one in "via", which links to the file in "end".
+func TestLinkedZoneFile(t *testing.T) {
+	for name, open := range map[string]string{
+		"only root changes them":                  "",
+		"others change a directory on the way":    "via",
+		"others change the directory of the file": "end",
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := testZones(t)
+			if _, err := s.Create(t.Context(), "example.test", testSOA, 3600, testRecords); err != nil {
+				t.Fatal(err)
+			}
+			base := filepath.Dir(s.Dir)
+			via, file := filepath.Join(base, "via"), filepath.Join(base, "end", "db.example")
+			err := errors.Join(os.Mkdir(via, 0o755), os.Mkdir(filepath.Dir(file), 0o755),
+				os.Rename(s.File("example.test"), file),
+				os.Symlink("../via/db.example", s.File("example.test")),
+				os.Symlink(file, filepath.Join(via, "db.example")))
+			if open != "" {
+				err = errors.Join(err, os.Chmod(filepath.Join(base, open), 0o775))
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			before := read(t, file)
+
+			_, got := s.Get("example.test")
+			_, updated := s.add(t, "example.test", "new A 192.0.2.99")
+
+			if open == "" {
+				if got != nil || updated != nil || read(t, file) == before {
+					t.Errorf("read: %v, update: %v, changed: %v", got, updated, read(t, file) != before)
+				}
+				return
+			}
+			refused := "reads and changes no zones in " + filepath.Join(base, open)
+			for what, err := range map[string]error{"read": got, "update": updated} {
+				if err == nil || !strings.Contains(err.Error(), refused) {
+					t.Errorf("%s: got %v", what, err)
+				}
+			}
+			if now := read(t, file); now != before {
+				t.Errorf("the file is\n%s", now)
 			}
 		})
 	}

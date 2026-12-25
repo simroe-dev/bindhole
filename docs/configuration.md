@@ -60,8 +60,9 @@ include it. The installer adds this line, on Debian and Ubuntu to
 `/etc/bind/named.conf.local`. If you change `zone_conf`, change the line as well.
 
 The installer makes `zone_dir`. It has to belong to root, and only root may write in it, or
-bindhole changes no zones there: it writes them as root, so nobody else may be able to swap
-a file under its hands.
+bindhole reads and changes no zones there: it does both as root, so nobody else may be able
+to swap a file under its hands. A zone file that is a link has to lead only through such
+directories.
 
 After a change of `zone_dir`, `state_dir`, or the directory of `named_conf` or `zone_conf`,
 run the installer again: `bindholed-worker` can only write to the directories that the
@@ -103,9 +104,14 @@ bindhole runs as four services, so that each has only the rights that it needs:
 | `bindholed-helper` | `root`         | takes a few orders from the worker                          |
 | `bindholed-sync`   | `bindhole-sync` | sends the worker's messages to the other servers of a cluster |
 
+Each service has a limit on its memory and tasks, so that a fault cannot starve BIND. The
+worker may use half of the server's memory, as large zones need much of it, and each other
+service 512 MB. To change a limit, use `systemctl edit`.
+
 The helper opens the ports for `bindholed`, saves the hash of a new password, restarts BIND,
 and replaces the files of BIND that are right in `/etc`, as on Fedora and openSUSE. When it
-starts, it creates the API token and the certificate if they are missing. The worker runs
+starts, it creates the API token and the certificate if they are missing. It can write in
+`/etc`, and in the directory of a token that is elsewhere. The worker runs
 `named-checkzone`, `named-checkconf`, `rndc`, `dig` and `journalctl` as the user of BIND. It
 has no network, so `bindholed-sync` sends its messages, which it seals so that the sync
 service cannot read or change them.

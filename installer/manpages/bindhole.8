@@ -233,7 +233,8 @@ has to include it.
 .BR zone_dir " = \(dq/etc/bind/zones\(dq"
 The directory with the zone files that bindhole manages. Their names are like
 .IR example.com.zone .
-It has to belong to root, and only root may write in it, or bindhole changes no zones there.
+It has to belong to root, and only root may write in it, or bindhole reads and changes no
+zones there. A zone file that is a link has to lead only through such directories.
 After a change of a directory here or of
 .BR state_dir ,
 run the installer again: it allows the worker to write there. Run it again, too, after
@@ -280,13 +281,14 @@ empty, that is
 .B named
 or
 .BR bind ,
-whichever exists.
+whichever exists. It cannot be root.
 .SH SECURITY
 The web interface runs without the rights of root. The worker listens only on sockets of
 this server, and checks every login, session and token. It can write only to the directories
 of BIND's zones and configuration and of the backups, and cannot reach systemd or other
 services through /run. For the rest
-it asks the helper, which takes four orders and no others. Someone who takes over
+it asks the helper, which takes four orders and no others, and writes only in /etc and where
+the API token is. Someone who takes over
 the web interface gets nothing from the worker without a login, but sees the passwords of
 those who log in from then on, and has the key of the TLS certificate.
 The sync service only carries messages that the worker seals, which it cannot read.

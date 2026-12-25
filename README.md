@@ -198,6 +198,10 @@ An update from 1.4.0 or older changes this:
 - `bindholed-worker` sees only what it needs of `/var`, `/srv`, `/opt` and a few other folders,
   and on Debian and Ubuntu of `/etc`. If `named.conf` or the web certificate starts to use a
   file in another place later, [run the installer again](docs/configuration.md).
+- `bindholed` does not start if `bind.user` is root.
+- A zone file that is a link has to lead through directories that only root can change, or
+  bindhole neither shows nor changes the zone.
+- Each service has a limit on its memory. `bindholed-worker` may use half of the server's.
 
 An update trusts GitHub. The checksum finds damaged downloads, not a changed release, and
 whoever can publish a release of this repository can run code as root on the servers that
@@ -292,8 +296,9 @@ the last 24 hours. The list of zones and each zone's page then show their counts
 `bindholed-worker` listens only on sockets of the server. It checks every login, session and
 token, and changes BIND. It can only write where BIND's files and the backups are, runs the
 programs of BIND as BIND's user, and cannot reach systemd or other services through `/run`.
-It can signal no other processes and read no SSH keys. For the rest there is
-`bindholed-helper`, which takes [a few orders](docs/configuration.md#services) and no others.
+It can signal no other processes, reaches no abstract sockets of others, and reads no SSH
+keys. For the rest there is `bindholed-helper`, which takes
+[a few orders](docs/configuration.md#services) and no others.
 So someone who takes over `bindholed` gets
 nothing from the worker without a login. But whoever logs in after that does so through
 `bindholed`, which could then keep and use the password, and it also has the key of the TLS

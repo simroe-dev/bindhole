@@ -24,6 +24,10 @@ ExecCondition=/bin/sh -c 'exec /usr/local/bin/bindholed --worker --version >/dev
 ExecStart=/usr/local/bin/bindholed --worker
 Restart=on-failure
 RestartSec=5
+# Large zones take much memory: a change of one with 500,000 records took 1.7 GB in a test.
+# So the limit is half of the server's memory, which leaves the rest to BIND.
+MemoryMax=50%
+TasksMax=1024
 # A stop lets running changes finish: their programs get no SIGTERM, and they have longer
 # than the 45s of Fedora.
 KillMode=mixed
@@ -32,7 +36,6 @@ TimeoutStopSec=90
 # only write here, where nothing is run as root. The installer adds the directories of
 # bindhole.conf. For files right in /etc and a restart of BIND, it asks the helper.
 ProtectSystem=strict
-ReadWritePaths=-/etc/named -/etc/named.d
 @WRITE_PATHS@
 # It sees only what it needs of /var, of the other folders where others keep their data and
 # keys, and on Debian and Ubuntu of /etc. The installer writes this from named.conf and
@@ -57,8 +60,8 @@ RestrictNetworkInterfaces=lo
 # For files of other users, such as zone files that named owns, and to run the programs of
 # BIND as its user.
 CapabilityBoundingSet=CAP_CHOWN CAP_DAC_OVERRIDE CAP_FOWNER CAP_KILL CAP_SETGID CAP_SETUID
-# CAP_KILL stops a program of BIND that hangs. bindholed keeps its signals to itself with
-# Landlock: with PrivatePIDs=, systemd 257 kills running changes at a stop.
+# CAP_KILL stops a program of BIND that hangs. bindholed keeps its signals and abstract sockets
+# to itself with Landlock: with PrivatePIDs=, systemd 257 kills running changes at a stop.
 NoNewPrivileges=yes
 ProtectHome=yes
 ProtectProc=invisible

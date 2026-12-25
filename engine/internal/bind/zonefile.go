@@ -90,9 +90,44 @@ func (s *Zones) lock(ctx context.Context, name string) (unlock func(), err error
 	return unlock, nil
 }
 
+// readZone reads the file of a zone, if only root can have put it there.
+func (s *Zones) readZone(zone string) (file, error) {
+	if err := checkLinks(s.File(zone)); err != nil {
+		return file{}, err
+	}
+	return readFile(s.File(zone))
+}
+
+// maxLinks is as many links to one another as Linux follows.
+const maxLinks = 40
+
+// checkLinks checks the directory of a file, and of each link that leads on from there:
+// whoever can change one of them could swap the file for any that root can read.
+func checkLinks(path string) error {
+	for range maxLinks {
+		if err := checkDir(filepath.Dir(path)); err != nil {
+			return err
+		}
+		target, err := os.Readlink(path)
+		if err != nil {
+			return nil // not a link, or nothing: reading it says which
+		}
+		if !filepath.IsAbs(target) {
+			// The kernel goes up from the directory itself, not from a link to it.
+			dir, err := filepath.EvalSymlinks(filepath.Dir(path))
+			if err != nil {
+				return err
+			}
+			target = filepath.Join(dir, target)
+		}
+		path = target
+	}
+	return fmt.Errorf("%s leads through more than %d links", path, maxLinks)
+}
+
 // checkDir refuses a directory that others than root can change, or that they
-// made. bindholed writes there as root, and on Fedora and openSUSE named may
-// create files next to it. A directory that is missing is fine.
+// made. bindholed reads and writes there as root, and on Fedora and openSUSE
+// named may create files next to it. A directory that is missing is fine.
 func checkDir(dir string) error {
 	link, err := os.Lstat(dir)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -106,7 +141,7 @@ func checkDir(dir string) error {
 		return err
 	}
 	if !safefile.OwnedByRoot(link) || !safefile.OnlyRootChanges(info) {
-		return fmt.Errorf("bindhole changes no zones in %s, as others than root can change it: it has to belong to root, with no write access for group or others (see ls -ld %s)", dir, dir)
+		return fmt.Errorf("bindhole reads and changes no zones in %s, as others than root can change it: it has to belong to root, with no write access for group or others (see ls -ld %s)", dir, dir)
 	}
 	return nil
 }
@@ -134,7 +169,7 @@ func (s *Zones) load(name string) (file, *Zone, error) {
 	if err != nil {
 		return file{}, nil, notFound
 	}
-	f, err := readFile(s.File(zone))
+	f, err := s.readZone(zone)
 	if errors.Is(err, fs.ErrNotExist) {
 		return file{}, nil, notFound
 	}

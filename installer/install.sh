@@ -181,7 +181,8 @@ is_trusted_dir() {
     return 1
 }
 
-# write_paths: the directories of the config file that the worker has to write in. Those files
+# write_paths: the directories that the worker has to write in: those of the
+# config file, and where named.conf keeps parts on this distribution. Those files
 # that are right in /etc, the helper writes.
 write_paths() {
     local key dir
@@ -197,6 +198,22 @@ write_paths() {
         fi
         printf 'ReadWritePaths="-%s"\n' "${dir//%/%%}"
     done
+    case "${family:-}" in
+        Fedora) printf 'ReadWritePaths=-/etc/named\n' ;;
+        openSUSE) printf 'ReadWritePaths=-/etc/named.d\n' ;;
+    esac
+}
+
+# token_path: the helper writes in /etc, and makes a missing API token, which
+# can be elsewhere.
+token_path() {
+    local file dir
+    file="$(setting auth.token_file)" || return
+    dir="${file%/*}"
+    case "$(realpath -m -- "${dir:-/}")/" in
+        /etc/*) ;;
+        *) printf 'ReadWritePaths="-%s"\n' "${dir//%/%%}" ;;
+    esac
 }
 
 # key_paths: hides the directories for the TLS keys of other services, unless the certificate
@@ -220,19 +237,21 @@ worker_view() {
 }
 
 install_units() {
-    local paths view text
+    local paths token view text
     # systemd leaves out what does not exist at the start.
     mkdir -p "$(setting state_dir)"
     paths="$(write_paths)" || die "Correct ${config}, and then start this again."
     view="$(worker_view)"
+    token="$(token_path)" || die "Correct ${config}, and then start this again."
     text="$(<"${here}/advanced/Templates/bindholed-worker.service")"
     text="${text/@WRITE_PATHS@/"${paths}"}"
     text="${text/@VIEW@/"${view}"}"
     printf '%s\n' "${text/@KEY_PATHS@/"$(key_paths)"}" >/etc/systemd/system/bindholed-worker.service
+    text="$(<"${here}/advanced/Templates/bindholed-helper.service")"
+    printf '%s\n' "${text/@TOKEN_PATH@/"${token}"}" >/etc/systemd/system/bindholed-helper.service
     install -m 644 "${here}/advanced/Templates/bindholed.service" \
-        "${here}/advanced/Templates/bindholed-helper.service" \
         "${here}/advanced/Templates/bindholed-sync.service" /etc/systemd/system/
-    chmod 644 /etc/systemd/system/bindholed-worker.service
+    chmod 644 /etc/systemd/system/bindholed-{worker,helper}.service
     systemctl daemon-reload
 }
 

@@ -289,6 +289,34 @@ detect() {
     check 0 install --yes
 }
 
+@test "Only where the system keeps parts of named.conf may the worker write in /etc" {
+    local want
+    want="$(
+        # shellcheck source=/dev/null
+        . /etc/os-release
+        case "${ID}" in
+            fedora) echo "ReadWritePaths=-/etc/named" ;;
+            opensuse*) echo "ReadWritePaths=-/etc/named.d" ;;
+        esac
+    )"
+    [[ "$(grep '^ReadWritePaths=-/etc' /etc/systemd/system/bindholed-worker.service)" == "${want}" ]]
+}
+
+@test "The helper makes an API token that is not in /etc" {
+    local config=/etc/bindhole/bindhole.conf
+    mkdir -m 700 /var/lib/token-elsewhere
+    save "${config}"
+    sed -i 's|^\[auth\]$|&\ntoken_file = "/var/lib/token-elsewhere/token"|' "${config}"
+    forget_starts
+    check 0 install --yes
+    [[ -s /var/lib/token-elsewhere/token ]]
+    restore "${config}"
+    forget_starts
+    check 0 install --yes
+    rm -r /var/lib/token-elsewhere
+    forget_starts
+}
+
 @test "It does not touch a named.conf with mistakes" {
     local config=/etc/bindhole/bindhole.conf named_conf
     named_conf="$(bindholed --get bind.named_conf)"

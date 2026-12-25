@@ -148,11 +148,34 @@ setup_file() { reinstall; }
     has_no "It writes to" "It reaches" "It reads keys" "It gives orders"
     [[ "${lines[-1]}" == 0 ]]
 
-    # The worker limits its signals itself, which programs of the unit do not show.
+    # The worker limits its signals and sockets itself, which programs of the unit do not show.
     journalctl --sync
     check 0 journalctl --unit bindholed-worker --output cat --since "-1 min"
-    has "signals of the worker reach only itself"
+    has "signals and abstract sockets of the worker reach only its own programs"
     has_no "may signal any process"
+}
+
+# So that a fault in bindhole cannot starve BIND.
+@test "No service can take all of the memory" {
+    local unit
+    for unit in bindholed bindholed-helper bindholed-sync; do
+        [[ "$(systemctl show --property MemoryMax --value "${unit}")" == 536870912 ]]
+        [[ "$(systemctl show --property TasksMax --value "${unit}")" == 512 ]]
+    done
+    [[ "$(systemctl show --property MemoryMax --value bindholed-worker)" != infinity ]]
+    [[ "$(systemctl show --property TasksMax --value bindholed-worker)" == 1024 ]]
+}
+
+@test "The helper writes only in /etc" {
+    # shellcheck disable=SC2016
+    check 0 in_unit bindholed-helper '
+        for place in /etc /usr/local/bin /var/lib/bindhole /var/spool /boot /srv; do
+            touch "${place}/from-helper" 2>/dev/null && echo "It writes to ${place}." &&
+                rm "${place}/from-helper"
+        done
+        echo "The probe is done."'
+    has "It writes to /etc." "The probe is done."
+    has_no "It writes to /usr" "It writes to /var" "It writes to /boot" "It writes to /srv"
 }
 
 @test "The worker does not see the secrets of others" {
