@@ -4,6 +4,8 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
+	"fmt"
+	"io/fs"
 	"log/slog"
 	"net/http"
 	"os"
@@ -38,6 +40,7 @@ func runWorker(ctx context.Context, configPath string, at sockets) error {
 	toHelper := helper.NewClient(at.helper)
 	conf := used.namedConf(cfg)
 	conf.Etc = toHelper
+	conf.Checkconf.Missing = "If the file is there, run the installer again: the worker sees only what named.conf named when the installer last ran."
 	options, err := apiOptions(cfg, used, conf, toHelper)
 	if err != nil {
 		return err
@@ -205,7 +208,11 @@ func loadCertificate(cfg config.Config, configPath string) (*tlscert.Loader, err
 	if !cfg.TLS {
 		return nil, nil
 	}
-	return tlscert.Load(certFiles(configPath))
+	certificate, err := tlscert.Load(certFiles(configPath))
+	if errors.Is(err, fs.ErrNotExist) {
+		err = fmt.Errorf("%w (if it is a link to a folder that the worker cannot see, run the installer again)", err)
+	}
+	return certificate, err
 }
 
 // newWorker returns what the web process gets from the worker.

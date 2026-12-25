@@ -88,6 +88,10 @@ func parseFlags(args []string, messages io.Writer) (*command, error) {
 		"send what the worker has for other servers, as bindholed-sync.service does", runSync)
 	c.jobWith(flags, "get",
 		"print the setting with this `key`, like bind.zone_dir, and exit", getSetting)
+	c.jobWith(flags, "view",
+		"print what bindholed-worker.service hides and shows of a system of this `family`,\n"+
+			"like Debian, and exit",
+		func(family string) job { return unitView(c.config, family) })
 	c.jobWith(flags, "add-include",
 		"add the include line for the zones of bindhole to this `file`,\n"+
 			"which is named.conf or a part of it, and exit", addInclude)

@@ -193,6 +193,12 @@ An update from 1.3.1 or older changes this:
 - A new service, `bindholed-sync`, runs as the new user `bindhole-sync`. It only waits unless
   the server joins a [cluster](docs/features.md#clusters).
 
+An update from 1.4.0 or older changes this:
+
+- `bindholed-worker` sees only what it needs of `/var`, `/srv`, `/opt` and a few other folders,
+  and on Debian and Ubuntu of `/etc`. If `named.conf` or the web certificate starts to use a
+  file in another place later, [run the installer again](docs/configuration.md).
+
 An update trusts GitHub. The checksum finds damaged downloads, not a changed release, and
 whoever can publish a release of this repository can run code as root on the servers that
 update.

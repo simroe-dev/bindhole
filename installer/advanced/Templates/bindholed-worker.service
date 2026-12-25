@@ -34,6 +34,10 @@ TimeoutStopSec=90
 ProtectSystem=strict
 ReadWritePaths=-/etc/named -/etc/named.d
 @WRITE_PATHS@
+# It sees only what it needs of /var, of the other folders where others keep their data and
+# keys, and on Debian and Ubuntu of /etc. The installer writes this from named.conf and
+# bindhole.conf: run it again after naming files elsewhere in them.
+@VIEW@
 # Services of root take orders on sockets, and a read-only mount does not keep anyone from
 # connecting. So /run is empty, but for the sockets of bindhole, the one to tell systemd of
 # the start, the journal, and what resolv.conf and named.conf may link to.

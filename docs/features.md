@@ -245,9 +245,9 @@ With acme.sh, give `--install-cert` these two paths as `--fullchain-file` and `-
 
 - `bindholed` reads changed files within ten seconds, without a restart. While only one
   of them fits, it keeps the old pair.
-- `bindholed-worker` may not read `/etc/ssl/private` and `/etc/pki/tls/private`. If the
-  certificate or key links into one of them, run the installer again after you make the
-  link.
+- `bindholed-worker` sees only [some folders](configuration.md), certbot's
+  `/etc/letsencrypt` among them. If the certificate or key links to another place, such as
+  `/etc/ssl/private`, run the installer again after you make the link.
 - Browsers can only log in under names that `bindholed` knows. So add the name of the
   certificate to `bindhole.conf`, before `[auth]`, like
   `allowed_hosts = ["ns1.example.com"]`, and restart `bindholed`.

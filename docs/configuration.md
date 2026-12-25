@@ -68,6 +68,14 @@ run the installer again: `bindholed-worker` can only write to the directories th
 installer has put into its unit. It refuses a directory that root runs or trusts, such as
 `/usr` or `/var/lib`, and in `/etc` takes only those of BIND, `/etc/bind` and `/etc/named`.
 
+Of `/var`, `/boot`, `/srv`, `/opt`, `/mnt`, `/media` and the `/.snapshots` of openSUSE,
+`bindholed-worker` sees only what BIND and bindhole need, and on Debian and Ubuntu the same
+goes for `/etc`. On Fedora and
+openSUSE `named.conf` is right in `/etc`, so `/etc` stays visible there, `/etc/shadow`
+included, but for folders with keys of other services. The installer reads `named.conf` and
+`bindhole.conf` to find what to show. So run it again after you name a file in another place
+there, or add its folder with `BindReadOnlyPaths=` in `systemctl edit bindholed-worker`.
+
 `bindholed` runs the programs in this file, so it does not start if others than root can
 change it.
 
@@ -91,7 +99,7 @@ bindhole runs as four services, so that each has only the rights that it needs:
 | Service            | User           | What it does                                                |
 |--------------------|----------------|-------------------------------------------------------------|
 | `bindholed`        | `bindhole-web` | serves the web UI, and passes requests to the API on        |
-| `bindholed-worker` | `root`, but can write only to the directories of BIND and the backups | checks logins and changes BIND |
+| `bindholed-worker` | `root`, but sees only what it needs, and writes only to the directories of BIND and the backups | checks logins and changes BIND |
 | `bindholed-helper` | `root`         | takes a few orders from the worker                          |
 | `bindholed-sync`   | `bindhole-sync` | sends the worker's messages to the other servers of a cluster |
 

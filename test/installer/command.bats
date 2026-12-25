@@ -155,6 +155,70 @@ setup_file() { reinstall; }
     has_no "may signal any process"
 }
 
+@test "The worker does not see the secrets of others" {
+    local secrets=(/var/lib/stand-in/key /var/backups/stand-in /srv/stand-in/key
+        /opt/stand-in/key /boot/stand-in /etc/wireguard/stand-in
+        /.snapshots/stand-in)
+    local secret
+    for secret in "${secrets[@]}"; do
+        mkdir -p "${secret%/*}"
+        echo "the secret of ${secret}" >"${secret}"
+    done
+    # shellcheck disable=SC2016
+    check 0 in_worker '
+        cat '"${secrets[*]}"' 2>/dev/null
+        cat /etc/shadow >/dev/null 2>&1 && echo "It reads the password hashes."
+        echo "The probe is done."'
+    rm "${secrets[@]}"
+    rmdir /var/lib/stand-in /srv/stand-in /opt/stand-in /etc/wireguard \
+        /.snapshots
+    has "The probe is done."
+    has_no "the secret of"
+    # On Fedora and openSUSE, named.conf is right in /etc, which stays visible there.
+    [[ ! -e /etc/debian_version ]] || has_no "It reads the password hashes."
+}
+
+@test "The worker sees what named.conf refers to, also elsewhere" {
+    local include_in
+    include_in="$(bindholed --get bind.named_conf)"
+    [[ ! -e /etc/debian_version ]] || include_in=/etc/bind/named.conf.local
+    mkdir -p /srv/dns
+    printf '$TTL 300\n@ SOA ns hostmaster 1 3600 600 604800 300\n@ NS ns\nns A 192.0.2.1\n' \
+        >/srv/dns/hand.test.zone
+    chmod -R a+rX /srv/dns
+    # Where SELinux is, named reads only what is labelled as its zones.
+    if selinuxenabled 2>/dev/null; then
+        chcon -R -t named_zone_t /srv/dns
+    fi
+    echo 'zone "hand.test" { type primary; file "/srv/dns/hand.test.zone"; };' >>"${include_in}"
+    check 0 bash "${release}/installer/install.sh" --yes
+    check 0 bindhole restart
+    sed -i '/^zone "hand.test"/d' "${include_in}"
+    rm -r /srv/dns
+    check 0 bindhole restart
+    forget_starts
+}
+
+@test "A certificate of certbot can be linked without the installer" {
+    local tls=/etc/bindhole/tls live=/etc/letsencrypt/live/ns.example.com
+    local archive=/etc/letsencrypt/archive/ns.example.com
+    mkdir -p "${live}" "${archive}"
+    openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 1 \
+        -subj /CN=certbot.example.com -keyout "${archive}/privkey1.pem" \
+        -out "${archive}/fullchain1.pem" 2>/dev/null
+    ln -s ../../archive/ns.example.com/fullchain1.pem "${live}/fullchain.pem"
+    ln -s ../../archive/ns.example.com/privkey1.pem "${live}/privkey.pem"
+    mv "${tls}/fullchain.pem" "${tls}/privkey.pem" /tmp/
+    ln -s "${live}/fullchain.pem" "${live}/privkey.pem" "${tls}/"
+    check 0 systemctl restart bindholed
+    check 0 curl --silent --insecure --verbose --output /dev/null https://127.0.0.1:8443/
+    has "CN=certbot.example.com"
+    mv /tmp/fullchain.pem /tmp/privkey.pem "${tls}/"
+    rm -r /etc/letsencrypt/live /etc/letsencrypt/archive
+    check 0 systemctl restart bindholed
+    forget_starts
+}
+
 @test "The programs of BIND run as its user" {
     local config=/etc/bindhole/bindhole.conf user
     if id -u bind &>/dev/null; then user=bind; else user=named; fi

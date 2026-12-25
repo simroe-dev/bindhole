@@ -32,8 +32,8 @@ For example:
 - a way around the login or CSRF protection,
 - a way for the web process to get anything from the worker without a login, other than
   the TLS certificate with its key,
-- a way for the worker to write outside of the directories of BIND and the backups, or to have
-  something run as root,
+- a way for the worker to read what its unit hides from it, to write outside of the
+  directories of BIND and the backups, or to have something run as root,
 - input that runs commands, or writes files that bindhole should not write,
 - a way around the `named-checkzone` or `named-checkconf` validation,
 - secrets that other users of the server can read,
@@ -55,6 +55,9 @@ These are not vulnerabilities:
   TLS.
 - The worker can change the configuration of BIND, and with it what BIND does as its own user.
   That includes plugins that `named.conf` tells BIND, or a check at its start, to load.
+- The installer reads `named.conf` to decide what the worker sees of the system, and the worker
+  can change that file. So someone who takes over the worker can name folders there, which the
+  unit opens to it from the next update on.
 - Anyone who has the API token can do everything that the web UI can. From another computer
   it only works with `auth.remote_token`, or through a reverse proxy on the server that adds
   none of the usual headers.

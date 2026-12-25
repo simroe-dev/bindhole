@@ -15,7 +15,14 @@ checks the logins, edits the zone files and the configuration of BIND, and lets
 .BR named\-checkzone (1)
 and
 .BR named\-checkconf (1)
-check every change before BIND can see it. The service
+check every change before BIND can see it. It sees only what it needs of
+.IR /var ,
+.I /srv
+and
+.IR /opt ,
+and on Debian and Ubuntu of
+.IR /etc .
+The service
 .B bindholed\-helper
 does the few things that need all rights of root: it opens the ports, saves passwords,
 restarts BIND, and writes the files of BIND that are right in /etc. The service
@@ -229,7 +236,8 @@ The directory with the zone files that bindhole manages. Their names are like
 It has to belong to root, and only root may write in it, or bindhole changes no zones there.
 After a change of a directory here or of
 .BR state_dir ,
-run the installer again: it allows the worker to write there.
+run the installer again: it allows the worker to write there. Run it again, too, after
+named.conf names a file in another place, as the worker sees only what it needs.
 .TP
 .BR statistics_port " = \(dq58053\(dq"
 The port on this server where BIND serves statistics to bindholed, once they are turned on

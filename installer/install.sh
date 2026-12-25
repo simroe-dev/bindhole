@@ -211,13 +211,23 @@ key_paths() {
     done
 }
 
+# worker_view: what the worker sees of the system, as named.conf and the config
+# file need it.
+worker_view() {
+    "${BINDHOLED}" --view "${family}" ||
+        info "So bindholed-worker sees the whole system." \
+            "Correct ${config} or named.conf, and start this again." >&2
+}
+
 install_units() {
-    local paths text
+    local paths view text
     # systemd leaves out what does not exist at the start.
     mkdir -p "$(setting state_dir)"
     paths="$(write_paths)" || die "Correct ${config}, and then start this again."
+    view="$(worker_view)"
     text="$(<"${here}/advanced/Templates/bindholed-worker.service")"
     text="${text/@WRITE_PATHS@/"${paths}"}"
+    text="${text/@VIEW@/"${view}"}"
     printf '%s\n' "${text/@KEY_PATHS@/"$(key_paths)"}" >/etc/systemd/system/bindholed-worker.service
     install -m 644 "${here}/advanced/Templates/bindholed.service" \
         "${here}/advanced/Templates/bindholed-helper.service" \

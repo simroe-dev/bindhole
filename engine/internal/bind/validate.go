@@ -38,6 +38,7 @@ func (c Checkzone) Check(ctx context.Context, zone, file string) (notes []string
 type Checkconf struct {
 	Path    string // the named-checkconf binary
 	Account *Account
+	Missing string // what to tell where a file is missing that this process may not see
 }
 
 // Check returns an *Error if named would not accept the configuration. The
@@ -56,7 +57,15 @@ func (c Checkconf) Check(ctx context.Context, names *strings.Replacer, args ...s
 	if err != nil || ok {
 		return lines, err
 	}
-	return lines, refuse(ConfigRejected, "named would not accept this configuration: %s.", strings.Join(lines, "; "))
+	return lines, c.rejected(strings.Join(lines, "; "))
+}
+
+func (c Checkconf) rejected(output string) error {
+	advice := ""
+	if c.Missing != "" && strings.Contains(output, "file not found") {
+		advice = " " + c.Missing
+	}
+	return refuse(ConfigRejected, "named would not accept this configuration: %s.%s", output, advice)
 }
 
 func runCheck(
