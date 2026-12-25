@@ -206,7 +206,7 @@ test-race:
 # What it finds goes to testdata/fuzz.
 fuzz:
 	$(CONTAINER) run --rm $(ENGINE_MOUNTS) $(ENGINE_ENV) -w /src/engine "$(GO_IMAGE)" sh -c '\
-		for test in FuzzParseZone FuzzEditZone; do \
+		for test in FuzzParseZone FuzzEditZone FuzzReplaceSets; do \
 			go test ./internal/bind -run "^$$test$$" -fuzz "^$$test$$" -fuzztime "$(FUZZ_TIME)" || exit 1; \
 		done && \
 		go test ./internal/namedconf -run "^FuzzParseConf$$" -fuzz "^FuzzParseConf$$" -fuzztime "$(FUZZ_TIME)" && \

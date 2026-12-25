@@ -404,7 +404,9 @@ from. Where that does not work, give the address with `--url https://ns2.example
 A change is shared when it is applied, with "Apply changes" or `bindhole reload`, so that
 half-done edits stay where they are. Locks, defaults and passwords are shared at once. The
 other servers apply what arrives by themselves, but a zone with changes that are not applied
-there waits for them, and the web UI says so. All servers give a zone the same serial.
+there waits for them, and the web UI says so. All servers give a zone the same serial. Where
+very many records of a large zone change at once, the other servers move their lines to the
+end of the zone file, without the comments beside them.
 
 A zone too large for one message, with tens of thousands of records, goes in pieces, and the
 other server takes it once it has all of them. A server on 1.4.0 or older cannot take such a

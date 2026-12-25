@@ -41,3 +41,24 @@ func FuzzEditZone(f *testing.F) {
 		}
 	})
 }
+
+// Replacing all records of a zone at once must give exactly the new ones, or be refused.
+func FuzzReplaceSets(f *testing.F) {
+	for _, text := range []string{head, odd, noTTL, switching} {
+		f.Add(text, "www", "192.0.2.9")
+	}
+	f.Fuzz(func(t *testing.T, text, name, address string) {
+		z, err := parseZone("example.test.", text)
+		if err != nil {
+			return
+		}
+		have := groupRecords(z.Records("", ""))
+		want := groupRecords([]Record{{Name: name, Type: "A", Data: []string{address}}})
+		if z.replaceSets(differingSets(have, want), want) != nil {
+			return
+		}
+		if got := z.Records("", ""); len(got) != 1 {
+			t.Fatalf("%q gives %v", text, got)
+		}
+	})
+}

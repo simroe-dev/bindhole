@@ -24,8 +24,12 @@ const { busy, error, run } = useTask(async () => {
   if (!command.value) return;
   const arriving = waiting.value.length > 0;
   await bind.run(command.value);
-  if (arriving) bind.arrived++;
-  notices.add("BIND uses all changes now.");
+  if (arriving) {
+    await bind.awaitArrival();
+    bind.arrived++;
+  }
+  // What still waits stays in the banner.
+  if (waiting.value.length === 0) notices.add("BIND uses all changes now.");
 });
 </script>
 

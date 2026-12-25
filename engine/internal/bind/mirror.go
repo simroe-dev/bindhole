@@ -118,9 +118,43 @@ func (z *Zone) become(want Content) error {
 }
 
 // SetRecords makes the zone have exactly records, but for the SOA record. It leaves the
-// names and types that have them already, with their comments.
+// names and types that have them already, with their comments. Where very many change in a
+// large zone, their lines go to the end of the file.
 func (z *Zone) SetRecords(records []Record) error {
 	have, want := groupRecords(z.Records("", "")), groupRecords(records)
+	changed := differingSets(have, want)
+	if len(changed) == 0 {
+		return nil
+	}
+	// The sizes before and after, as a small zone can become large.
+	if len(changed)*(len(z.records)+len(records)) > bulkWork {
+		if err := z.replaceSets(changed, want); !errors.Is(err, errUnsure) {
+			return err
+		}
+	}
+	_, err := z.apply(changesTo(have, want, changed))
+	return err
+}
+
+// differingSets returns the names and types whose records in have are not those in want.
+func differingSets(have, want map[nameType][]Record) map[nameType]bool {
+	changed := map[nameType]bool{}
+	for key := range have {
+		if !sameRecords(have[key], want[key]) {
+			changed[key] = true
+		}
+	}
+	for key := range want {
+		if have[key] == nil {
+			changed[key] = true
+		}
+	}
+	return changed
+}
+
+// changesTo returns the changes that make the sets in changed, which have has now, like
+// those of want.
+func changesTo(have, want map[nameType][]Record, changed map[nameType]bool) []Change {
 	var changes []Change
 	for _, key := range sortedKeys(have) {
 		if _, ok := want[key]; !ok {
@@ -130,22 +164,22 @@ func (z *Zone) SetRecords(records []Record) error {
 		}
 	}
 	for _, key := range sortedKeys(want) {
-		if !sameRecords(have[key], want[key]) {
+		if changed[key] {
 			changes = append(changes, Change{Action: "upsert", Records: want[key]})
 		}
 	}
-	if len(changes) == 0 {
-		return nil
-	}
-	_, err := z.apply(changes)
-	return err
+	return changes
+}
+
+// setKey is the name, relative to the zone and in lower case, and the type of a record.
+func setKey(r Record) nameType {
+	return nameType{name: strings.ToLower(r.Name), rrtype: r.Type}
 }
 
 func groupRecords(records []Record) map[nameType][]Record {
 	groups := map[nameType][]Record{}
 	for _, r := range records {
-		key := nameType{name: strings.ToLower(r.Name), rrtype: r.Type}
-		groups[key] = append(groups[key], r)
+		groups[setKey(r)] = append(groups[setKey(r)], r)
 	}
 	return groups
 }

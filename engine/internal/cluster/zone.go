@@ -251,17 +251,23 @@ func sameSet(a, b RRSet) bool {
 // keepCNAMEAlone removes the other side where a name has a CNAME and other records, as named
 // loads no such zone, and returns what it removed.
 func keepCNAMEAlone(sets map[Name]served) []Loser {
-	var lost []Loser
-	for _, cname := range slices.SortedFunc(maps.Keys(sets), func(a, b Name) int {
-		return cmp.Compare(a.Owner, b.Owner)
-	}) {
-		if cname.Type != "CNAME" {
-			continue
+	var cnames []Name
+	beside := map[string][]Name{} // the other names of each owner, as a CNAME stands alone
+	for n := range sets {
+		if n.Type == "CNAME" {
+			cnames = append(cnames, n)
+		} else {
+			beside[n.Owner] = append(beside[n.Owner], n)
 		}
-		others := otherTypes(sets, cname.Owner)
+	}
+	slices.SortFunc(cnames, func(a, b Name) int { return cmp.Compare(a.Owner, b.Owner) })
+	var lost []Loser
+	for _, cname := range cnames {
+		others := beside[cname.Owner]
 		if len(others) == 0 {
 			continue
 		}
+		slices.SortFunc(others, func(a, b Name) int { return cmp.Compare(a.Type, b.Type) })
 		best := slices.MaxFunc(others, func(a, b Name) int { return rank(sets[a], sets[b]) })
 		if rank(sets[cname], sets[best]) < 0 {
 			others = []Name{cname} // the others are better
@@ -272,18 +278,6 @@ func keepCNAMEAlone(sets map[Name]served) []Loser {
 		}
 	}
 	return lost
-}
-
-// otherTypes are the names of owner that serve something besides a CNAME, sorted.
-func otherTypes(sets map[Name]served, owner string) []Name {
-	var others []Name
-	for n := range sets {
-		if n.Owner == owner && n.Type != "CNAME" {
-			others = append(others, n)
-		}
-	}
-	slices.SortFunc(others, func(a, b Name) int { return cmp.Compare(a.Type, b.Type) })
-	return others
 }
 
 // rank prefers locked records, then the later write. The records of one write tie, and the

@@ -1,4 +1,4 @@
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import type { Cluster } from "../src/api/types";
 import {
   button,
@@ -178,4 +178,41 @@ test("changes that wait for this server are applied by a reload", async () => {
   await click("Apply changes");
   expect(changes).toEqual([{ request: "POST /bind/reload" }]);
   expect(text()).toContain("arrived.test"); // the page loaded anew
+});
+
+test("a reload waits until the changes of other servers are in", async () => {
+  let applied = false;
+  const { answers } = serve({
+    "GET /info": () => (applied ? info : { ...info, waiting: ["example.com"] }),
+    "GET /zones": { zones: [] },
+    "POST /bind/reload": undefined,
+  });
+  await open("/zones");
+  const zone = { name: "arrived.test", records: 1, serial: 2, file: "f" };
+  answers["GET /zones"] = { zones: [zone] };
+  await click("Apply changes");
+  // The server has answered, but not applied them yet.
+  expect(text()).not.toContain("arrived.test");
+  expect(text()).not.toContain("BIND uses all changes now.");
+  applied = true;
+  await vi.waitFor(() => expect(text()).toContain("arrived.test"), {
+    timeout: 3000,
+  });
+  expect(text()).toContain("BIND uses all changes now.");
+});
+
+test("changes that stay waiting keep their banner", async () => {
+  serve({
+    "GET /info": { ...info, waiting: ["example.com"] },
+    "GET /zones": { zones: [] },
+    "POST /bind/reload": undefined,
+  });
+  await open("/zones");
+  vi.useFakeTimers();
+  button("Apply changes").click();
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(text()).toContain("wait until this one applies its own");
+  expect(text()).not.toContain("BIND uses all changes now.");
+  const apply = button("Apply changes");
+  expect(apply.getAttribute("aria-disabled")).toBe("false");
 });

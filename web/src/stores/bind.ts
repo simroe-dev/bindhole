@@ -4,6 +4,11 @@ import { api } from "../api";
 import type { BindCommand } from "../api/types";
 import { useLoad } from "../lib/task";
 
+// A cluster applies the changes of other servers after it has answered a
+// reload, so it takes a few looks until none wait any more.
+const arrivalLooks = 60;
+const arrivalPauseMs = 500;
+
 /** The state of named and its commands. To be loaded after each change. */
 export const useBindStore = defineStore("bind", () => {
   const { data: info, error, load } = useLoad(api.getInfo);
@@ -20,5 +25,13 @@ export const useBindStore = defineStore("bind", () => {
     await load();
   }
 
-  return { info, error, load, pending, arrived, run };
+  /** Waits until no changes of other servers wait, or gives up. */
+  async function awaitArrival(): Promise<void> {
+    for (let i = 0; i < arrivalLooks && info.value?.waiting?.length; i++) {
+      await new Promise((resolve) => setTimeout(resolve, arrivalPauseMs));
+      await load();
+    }
+  }
+
+  return { info, error, load, pending, arrived, run, awaitArrival };
 });
