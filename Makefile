@@ -24,7 +24,7 @@ TEST_OPTIONS ?= --systemd=always --cap-add=DAC_READ_SEARCH --cap-add=SYS_ADMIN -
 	--security-opt=apparmor=unconfined
 
 # The release that `make test-upgrade` starts with.
-UPGRADE_FROM ?= v1.3.1
+UPGRADE_FROM ?= v1.4.0
 FUZZ_TIME ?= 30s
 GOVULNCHECK ?= v1.11.0
 
