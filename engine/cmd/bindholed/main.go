@@ -23,6 +23,10 @@ import (
 
 	"bindhole/engine/internal/bind"
 	"bindhole/engine/internal/config"
+	"bindhole/engine/internal/namedconf"
+	"bindhole/engine/internal/program"
+	"bindhole/engine/internal/statedir"
+	"bindhole/engine/internal/statschannel"
 )
 
 // version is a var, as the build sets it with -ldflags "-X main.version=...".
@@ -80,7 +84,7 @@ func serve(ctx context.Context, servers []webServer) error {
 
 // applyDefaults has BIND closed, or opened again, as bindhole.conf says. A
 // failure does not stop bindholed, as its UI helps to correct named.conf.
-func applyDefaults(ctx context.Context, conf *bind.NamedConf, rndc bind.Rndc) {
+func applyDefaults(ctx context.Context, conf *namedconf.Conf, rndc program.Rndc) {
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
 	changes, skipped, err := conf.ApplyDefaults(ctx)
@@ -117,13 +121,15 @@ type restarter interface{ Restart(context.Context) error }
 
 // named is all that the API needs to control BIND.
 type named struct {
-	bind.Rndc
+	program.Rndc
 	restarter
 }
 
 // startSampler keeps the history of the statistics until the returned function
 // is called.
-func startSampler(ctx context.Context, traffic *bind.Traffic, conf *bind.NamedConf) (stop func()) {
+func startSampler(
+	ctx context.Context, traffic *statschannel.Traffic, conf *namedconf.Conf,
+) (stop func()) {
 	ctx, cancel := context.WithCancel(ctx)
 	var sampling sync.WaitGroup
 	sampling.Go(func() { traffic.Run(ctx, readStatistics(conf)) })
@@ -134,49 +140,50 @@ func startSampler(ctx context.Context, traffic *bind.Traffic, conf *bind.NamedCo
 }
 
 // readStatistics gives the sampler the counts, while statistics are on.
-func readStatistics(conf *bind.NamedConf) func(context.Context) (bind.Statistics, error) {
-	return func(ctx context.Context) (bind.Statistics, error) {
+func readStatistics(conf *namedconf.Conf) func(context.Context) (statschannel.Snapshot, error) {
+	return func(ctx context.Context) (statschannel.Snapshot, error) {
 		port, _, err := conf.StatisticsChannel()
 		if err != nil || port == 0 {
-			return bind.Statistics{}, cmp.Or(err, errors.New("statistics are off"))
+			return statschannel.Snapshot{}, cmp.Or(err, errors.New("statistics are off"))
 		}
-		return bind.ReadStatistics(ctx, port)
+		return statschannel.Read(ctx, port)
 	}
 }
 
 // programs are what bindholed runs as the user of named.
 type programs struct {
-	account *bind.Account
-	rndc    bind.Rndc
+	account *program.Account
+	rndc    program.Rndc
 }
 
 func findPrograms(cfg config.Config) (programs, error) {
-	account, err := bind.FindAccount(cfg.Bind.User)
+	account, err := program.FindAccount(cfg.Bind.User)
 	if err != nil {
 		return programs{}, err
 	}
-	rndc := bind.Rndc{Path: cfg.Bind.Rndc, Key: cfg.Bind.RndcKey, Account: account}
+	rndc := program.Rndc{Path: cfg.Bind.Rndc, Key: cfg.Bind.RndcKey, Account: account}
 	return programs{account: account, rndc: rndc}, nil
 }
 
-func (p programs) namedConf(cfg config.Config) *bind.NamedConf {
-	return &bind.NamedConf{
+func (p programs) namedConf(cfg config.Config) *namedconf.Conf {
+	return &namedconf.Conf{
 		Path:      cfg.Bind.NamedConf,
 		ZoneConf:  cfg.Bind.ZoneConf,
-		StateDir:  bind.StateDir{Dir: cfg.StateDir, Keep: cfg.KeepVersions},
-		Checkconf: bind.Checkconf{Path: cfg.Bind.Checkconf, Account: p.account},
+		StateDir:  statedir.Dir{Path: cfg.StateDir, Keep: cfg.KeepVersions},
+		Checkconf: program.Checkconf{Path: cfg.Bind.Checkconf, Account: p.account},
 		Account:   p.account,
 		Insecure:  cfg.Bind.InsecureDefaults,
 	}
 }
 
-func (p programs) zones(cfg config.Config, conf *bind.NamedConf) *bind.Zones {
+func (p programs) zones(cfg config.Config, conf *namedconf.Conf) *bind.Zones {
 	return &bind.Zones{
 		Dir:       cfg.Bind.ZoneDir,
 		StateDir:  conf.StateDir,
-		Checkzone: bind.Checkzone{Path: cfg.Bind.Checkzone, Account: p.account},
+		Checkzone: program.Checkzone{Path: cfg.Bind.Checkzone, Account: p.account},
 		Conf:      conf,
 		Serial:    cfg.Bind.Serial,
+		Cache:     &bind.Cache{},
 	}
 }
 

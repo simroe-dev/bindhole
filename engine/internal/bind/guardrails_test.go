@@ -12,6 +12,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"bindhole/engine/internal/querylog"
+	"bindhole/engine/internal/refusal"
 )
 
 // guardedZone is lockedZone with more records, added past the guardrails.
@@ -63,7 +66,7 @@ func TestGuardrailHiddenRecords(t *testing.T) {
 			}
 			continue
 		}
-		wantError(t, tc.line, err, Guardrail, "would hide these records from clients: "+tc.hidden+".")
+		wantError(t, tc.line, err, refusal.Guardrail, "would hide these records from clients: "+tc.hidden+".")
 		if _, err := s.Confirmed().add(t, "example.test", tc.line); err != nil {
 			t.Errorf("confirmed %s: %v", tc.line, err)
 		}
@@ -95,7 +98,7 @@ func TestGuardrailDanglingCNAME(t *testing.T) {
 			}
 			continue
 		}
-		wantError(t, strings.Join(tc.sets, ", "), err, Guardrail, "point at nothing: "+tc.dangles)
+		wantError(t, strings.Join(tc.sets, ", "), err, refusal.Guardrail, "point at nothing: "+tc.dangles)
 	}
 }
 
@@ -172,7 +175,7 @@ func TestGuardrailStillQueried(t *testing.T) {
 			}
 			continue
 		}
-		wantError(t, name, err, Guardrail, "Clients still ask for what would go: "+tc.refused)
+		wantError(t, name, err, refusal.Guardrail, "Clients still ask for what would go: "+tc.refused)
 	}
 }
 
@@ -180,7 +183,7 @@ func TestGuardrailQueriedZone(t *testing.T) {
 	s := testZones(t)
 	askedZone(t, s, map[string]string{}, logged{"192.0.2.7", "www.example.test", "A", time.Minute})
 	_, err := s.Delete(t.Context(), "example.test")
-	wantError(t, "delete", err, Guardrail, "www A (192.0.2.7, 1 minute ago)")
+	wantError(t, "delete", err, refusal.Guardrail, "www A (192.0.2.7, 1 minute ago)")
 	if _, err := s.Confirmed().Delete(t.Context(), "example.test"); err != nil {
 		t.Errorf("confirmed delete: %v", err)
 	}
@@ -190,7 +193,7 @@ func TestGuardrailQueriedZone(t *testing.T) {
 func TestGuardrailUnreadableLog(t *testing.T) {
 	s := testZones(t)
 	askedZone(t, s, map[string]string{"EXIT": "2"})
-	wantError(t, "without the log", drop(t, s, "www A"), Guardrail, "cannot read the query log")
+	wantError(t, "without the log", drop(t, s, "www A"), refusal.Guardrail, "cannot read the query log")
 	if err := drop(t, s.Confirmed(), "www A"); err != nil {
 		t.Errorf("confirmed: %v", err)
 	}
@@ -202,7 +205,7 @@ func TestGuardrailFullQueryLog(t *testing.T) {
 	s := testZones(t)
 	own := logged{"127.0.0.1", "www.example.test", "A", time.Second}
 	askedZone(t, s, map[string]string{}, slices.Repeat([]logged{own}, maxLogMatches)...)
-	wantError(t, "a full log", drop(t, s, "www A"), Guardrail, "more lines than bindhole reads")
+	wantError(t, "a full log", drop(t, s, "www A"), refusal.Guardrail, "more lines than bindhole reads")
 }
 
 // journalctl takes each search as one argument, and its regular expressions have limits, so
@@ -259,7 +262,7 @@ func TestQueryCheckCutsAndWildcards(t *testing.T) {
 		{set("*.w", "A"), "x.w.example.test", "A", false}, // it has records of its own
 		{set("alias", "CNAME"), "Alias.example.test", "TXT", true},
 	} {
-		q := Query{Name: tc.name, Type: tc.rrtype}
+		q := querylog.Query{Name: tc.name, Type: tc.rrtype}
 		if got := check.concerns(tc.set, q); got != tc.concerns {
 			t.Errorf("%v concerns %v: %v", q, tc.set, got)
 		}
@@ -309,14 +312,14 @@ func TestGuardrailNewZones(t *testing.T) {
 	}
 	hidden := records("new.test", rr("a.sub A 192.0.2.2"))
 	_, err := s.Create(t.Context(), "new.test", testSOA, 3600, hidden)
-	wantError(t, "create", err, Guardrail, "would hide these records from clients: a.sub A.")
+	wantError(t, "create", err, refusal.Guardrail, "would hide these records from clients: a.sub A.")
 	if _, err := s.Create(t.Context(), "glue.test", testSOA, 3600, records("glue.test")); err != nil {
 		t.Errorf("with glue only: %v", err)
 	}
 	file := "$TTL 1h\n@ SOA ns.example.net. admin 1 1h 1h 1w 1h\n@ NS ns.example.net.\n" +
 		"sub NS ns.example.net.\nsub TXT hidden\n"
 	_, err = s.Import(t.Context(), "import.test", file)
-	wantError(t, "import", err, Guardrail, "sub TXT")
+	wantError(t, "import", err, refusal.Guardrail, "sub TXT")
 	if _, err := s.Confirmed().Import(t.Context(), "import.test", file); err != nil {
 		t.Errorf("confirmed import: %v", err)
 	}

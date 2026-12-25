@@ -50,6 +50,7 @@ func LoadNode(id NodeID, state State, now func() time.Time) *Node {
 		n.State.Zones[zone] = s
 		n.observe(s)
 	}
+	n.compactConflicts()
 	return n
 }
 
@@ -148,6 +149,7 @@ func (n *Node) Merge(remote State) {
 		n.observe(remote.Global)
 		n.note("", n.State.Global.Merge(remote.Global))
 	}
+	n.compactConflicts()
 }
 
 // observe makes later writes of this server follow those of another.
@@ -188,7 +190,8 @@ func (n *Node) note(zone string, losers []Loser) {
 		}
 		dot := l.Register.Dot()
 		id := fmt.Sprintf("%s%s %s %s %d", conflictPrefix, zone, l.Key, dot.Node, dot.Seq)
-		if _, ok := n.State.Global.Registers[id]; !ok {
+		_, known := n.State.Global.Registers[id]
+		if _, dismissed := n.State.Global.Registers[dismissedPrefix+id]; !known && !dismissed {
 			values[id] = encode(Conflict{Zone: zone, Key: l.Key, Value: l.Register.Value,
 				Node: dot.Node, Time: l.Register.Stamp.Time})
 		}
@@ -215,9 +218,10 @@ func (n *Node) Conflicts() []Conflict {
 	return list
 }
 
-// Dismiss hides a conflict on all servers.
+// Dismiss hides a conflict on all servers, and drops the value that it lost.
 func (n *Node) Dismiss(id string) {
 	n.SetGlobal(dismissedPrefix+id, true)
+	n.compactConflicts()
 }
 
 // Seen is what a server has of a space.

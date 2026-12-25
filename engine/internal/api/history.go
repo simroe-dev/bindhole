@@ -4,7 +4,7 @@ import (
 	"context"
 	"net/http"
 
-	"bindhole/engine/internal/bind"
+	"bindhole/engine/internal/statedir"
 )
 
 func (s *handlers) listDeletedZones(w http.ResponseWriter, r *http.Request) {
@@ -32,7 +32,9 @@ func (s *handlers) restoreVersion(w http.ResponseWriter, r *http.Request) {
 		bindError(w, r, err)
 		return
 	}
-	s.changed(bind.NeedsReload) // also for a deleted zone, as named reads named.conf again
+	if !z.Unchanged() {
+		s.changed(statedir.NeedsReload) // also for a deleted zone, as named reads named.conf again
+	}
 	logChange(r, "zone restored", z, "version", version)
-	s.writeZone(w, r, http.StatusOK, z)
+	s.writeZone(w, r, http.StatusOK, z.Summary())
 }

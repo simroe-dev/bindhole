@@ -1,5 +1,5 @@
-// What bindholed sends and accepts, see the structs in engine/internal/api and
-// engine/internal/bind.
+// What bindholed sends and accepts, see the structs in engine/internal. web/tests/api-answers.ts
+// checks them against its answers.
 
 /** A zone in the list of all zones, or why bindhole cannot read it. */
 export type ZoneItem =
@@ -137,6 +137,7 @@ export interface Conflict {
 /** The servers that share their zones with this one. */
 export interface Cluster {
   cluster: boolean;
+  id?: string; // of this server
   removed?: boolean; // this server, from the cluster
   members: Member[];
   waiting: string[]; // zones and options that wait for an apply here
@@ -201,7 +202,8 @@ export interface Answer {
 
 export interface NamedConfig {
   file: string;
-  options: Partial<NamedOptions>;
+  // querylog is not for the settings: the Query log page turns it on and off.
+  options: Partial<NamedOptions> & { querylog?: boolean | null };
   read_only: Partial<Record<keyof NamedOptions, string>>; // the others, as text
   warnings: string[];
   closed_by_default: (keyof NamedOptions)[]; // saving null closes these

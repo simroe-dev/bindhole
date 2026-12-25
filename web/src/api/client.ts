@@ -62,6 +62,7 @@ export interface Session {
   valid: boolean;
   role?: "admin" | "viewer"; // a viewer can only look
   csrf?: string;
+  validity?: number; // seconds left without any request
 }
 
 export async function getSession(): Promise<Session> {

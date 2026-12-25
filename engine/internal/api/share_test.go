@@ -9,6 +9,7 @@ import (
 
 	"bindhole/engine/internal/auth"
 	"bindhole/engine/internal/bind"
+	"bindhole/engine/internal/statedir"
 )
 
 // fakeShare notes what the API publishes.
@@ -17,7 +18,7 @@ type fakeShare struct {
 	password func() // runs while a password is published, if set
 }
 
-func (f *fakeShare) Applied(_ context.Context, done bind.Need, _ time.Time) error {
+func (f *fakeShare) Applied(_ context.Context, done statedir.Need, _ time.Time) error {
 	f.calls = append(f.calls, "applied "+string(done))
 	return nil
 }

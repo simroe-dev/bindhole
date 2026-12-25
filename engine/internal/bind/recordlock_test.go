@@ -6,6 +6,8 @@ import (
 	"os"
 	"strings"
 	"testing"
+
+	"bindhole/engine/internal/refusal"
 )
 
 // lockedZone makes a zone of testRecords and locks what it is given.
@@ -54,7 +56,7 @@ func TestLockRecords(t *testing.T) {
 		t.Errorf("got %+v", got)
 	}
 	_, err = s.LockRecords(t.Context(), "example.test", RecordLock{Name: "www", Type: "A"})
-	wantError(t, "the same lock again", err, LockExists, "The A records of www are locked already.")
+	wantError(t, "the same lock again", err, refusal.LockExists, "The A records of www are locked already.")
 
 	lock(t, s, RecordLock{Name: "www", Type: "TXT"})
 	lock(t, s, RecordLock{Name: "mail", Type: "A"})
@@ -67,7 +69,7 @@ func TestLockRecords(t *testing.T) {
 	}
 	wantLines(t, "left", lockList(t, s, z), []string{"@ NS", "mail A", "www TXT"})
 	err = s.UnlockRecords(t.Context(), "example.test", www)
-	wantError(t, "unlock it again", err, LockNotFound, "The A records of www are not locked.")
+	wantError(t, "unlock it again", err, refusal.LockNotFound, "The A records of www are not locked.")
 
 	locks, err := s.RecordLocks(z)
 	if err != nil {
@@ -78,7 +80,7 @@ func TestLockRecords(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, err := os.Lstat(s.StateDir.locksPath("example.test")); !errors.Is(err, fs.ErrNotExist) {
+	if _, err := os.Lstat(s.locksPath("example.test")); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("the file of the locks is still there: %v", err)
 	}
 }
@@ -100,14 +102,14 @@ func TestLockRecordsRefuses(t *testing.T) {
 		{"too long", comment, RecordLock{Name: "www", Type: "A", Comment: long}},
 	} {
 		_, err := s.LockRecords(t.Context(), "example.test", tc.lock)
-		wantError(t, tc.what, err, InvalidRecord, tc.message)
+		wantError(t, tc.what, err, refusal.InvalidRecord, tc.message)
 	}
 	wantLines(t, "locks", lockList(t, s, z), nil)
 
 	_, err := s.LockRecords(t.Context(), "other.test", RecordLock{Name: "www", Type: "A"})
-	wantError(t, "an unknown zone", err, ZoneNotFound, "There is no zone")
+	wantError(t, "an unknown zone", err, refusal.ZoneNotFound, "There is no zone")
 	err = s.UnlockRecords(t.Context(), "other.test", RecordLock{Name: "www", Type: "A"})
-	wantError(t, "unlock in an unknown zone", err, ZoneNotFound, "There is no zone")
+	wantError(t, "unlock in an unknown zone", err, refusal.ZoneNotFound, "There is no zone")
 }
 
 func TestLockStopsChanges(t *testing.T) {
@@ -140,7 +142,7 @@ func TestLockStopsChanges(t *testing.T) {
 		}},
 	} {
 		_, err := s.Update(t.Context(), "example.test", tc.change)
-		wantError(t, tc.what, err, RecordLocked, "www A (web)")
+		wantError(t, tc.what, err, refusal.RecordLocked, "www A (web)")
 		if got := read(t, s.File("example.test")); got != before {
 			t.Errorf("%s: the zone is\n%s", tc.what, got)
 		}
@@ -178,7 +180,7 @@ func TestLockKeepsTTL(t *testing.T) {
 	_, err := s.Update(t.Context(), "example.test", func(z *Zone) error {
 		return z.SetSOA(z.SOA(), 60)
 	})
-	wantError(t, "another default TTL", err, RecordLocked, "mail A")
+	wantError(t, "another default TTL", err, refusal.RecordLocked, "mail A")
 
 	_, err = s.Update(t.Context(), "example.test", func(z *Zone) error {
 		soa := z.SOA()
@@ -194,7 +196,7 @@ func TestLockReservesName(t *testing.T) {
 	s := testZones(t)
 	lockedZone(t, s, RecordLock{Name: "new", Type: "CNAME"})
 	_, err := s.add(t, "example.test", "new CNAME www")
-	wantError(t, "a record for a reserved name", err, RecordLocked, "new CNAME")
+	wantError(t, "a record for a reserved name", err, refusal.RecordLocked, "new CNAME")
 	if got := read(t, s.File("example.test")); strings.Contains(got, "new") {
 		t.Errorf("the zone is\n%s", got)
 	}
@@ -215,8 +217,8 @@ func TestLockStopsDelegation(t *testing.T) {
 		{"free NS ns.example.net.", "free TXT"},
 	} {
 		_, err := s.add(t, "example.test", tc.line)
-		wantError(t, tc.line, err, RecordLocked, "delegate locked names")
-		wantError(t, tc.line, err, RecordLocked, tc.lock)
+		wantError(t, tc.line, err, refusal.RecordLocked, "delegate locked names")
+		wantError(t, tc.line, err, refusal.RecordLocked, tc.lock)
 	}
 	if got := read(t, s.File("example.test")); got != before {
 		t.Errorf("the zone is\n%s", got)
@@ -267,7 +269,7 @@ func TestLockStopsRestoreOfDelegation(t *testing.T) {
 	lock(t, s, RecordLock{Name: "www", Type: "A"})
 
 	_, err = s.Restore(t.Context(), "example.test", history(t, s, "example.test", 2)[0].ID)
-	wantError(t, "restore", err, RecordLocked, "delegate locked names")
+	wantError(t, "restore", err, refusal.RecordLocked, "delegate locked names")
 }
 
 func TestLockStopsDeleteAndRestore(t *testing.T) {
@@ -281,11 +283,11 @@ func TestLockStopsDeleteAndRestore(t *testing.T) {
 	lock(t, s, mail)
 
 	_, err := s.Delete(t.Context(), "example.test")
-	wantError(t, "delete", err, RecordLocked, "mail A")
+	wantError(t, "delete", err, refusal.RecordLocked, "mail A")
 	err = s.CheckDelete(t.Context(), "example.test")
-	wantError(t, "check", err, RecordLocked, "mail A")
+	wantError(t, "check", err, refusal.RecordLocked, "mail A")
 	_, err = s.Restore(t.Context(), "example.test", id)
-	wantError(t, "restore", err, RecordLocked, "mail A")
+	wantError(t, "restore", err, refusal.RecordLocked, "mail A")
 
 	if err := s.UnlockRecords(t.Context(), "example.test", mail); err != nil {
 		t.Fatal(err)
@@ -346,7 +348,7 @@ func setLocks(t *testing.T, s *Zones, locks ...RecordLock) {
 func oldLock(t *testing.T, s *Zones) {
 	t.Helper()
 	lock(t, s, RecordLock{Name: "www", Type: "A"})
-	writeFile(t, s.StateDir.locksPath("example.test"), `[{"name": "www", "type": "A"}]`)
+	writeFile(t, s.locksPath("example.test"), `[{"name": "www", "type": "A"}]`)
 }
 
 // A lock can be newer than every version, and a file that bindhole cannot read says nothing
@@ -373,7 +375,7 @@ func TestLockStopsRestoreOverABrokenFile(t *testing.T) {
 			breakZone(t, s)
 
 			_, err := s.Restore(t.Context(), "example.test", id)
-			wantError(t, "restore", err, RecordLocked, "www A. They cannot be unlocked")
+			wantError(t, "restore", err, refusal.RecordLocked, "www A. They cannot be unlocked")
 		})
 	}
 }
@@ -410,7 +412,7 @@ func TestLockWithoutRecordsStopsRestore(t *testing.T) {
 		t.Fatalf("notes of a broken file: %v", err)
 	}
 	_, err := s.Restore(t.Context(), "example.test", id)
-	wantError(t, "restore", err, RecordLocked, "www A")
+	wantError(t, "restore", err, refusal.RecordLocked, "www A")
 }
 
 // A damaged lock file does not keep the records of other locks from being noted.
@@ -418,13 +420,13 @@ func TestNoteLockedRecordsPastADamagedFile(t *testing.T) {
 	s := testZones(t)
 	lockedZone(t, s)
 	oldLock(t, s)
-	writeFile(t, s.StateDir.locksPath("damaged.test"), "not JSON")
+	writeFile(t, s.locksPath("damaged.test"), "not JSON")
 
 	err := s.NoteLockedRecords(t.Context())
 	if err == nil || !strings.Contains(err.Error(), "damaged.test.json") {
 		t.Errorf("got %v", err)
 	}
-	stored, err := s.StateDir.storedLocks("example.test")
+	stored, err := s.storedLocks("example.test")
 	if err != nil || len(stored) != 1 || stored[0].Kept == nil {
 		t.Errorf("the lock is %+v, %v", stored, err)
 	}

@@ -18,13 +18,14 @@ import (
 	"sync"
 	"time"
 
-	"bindhole/engine/internal/bind"
 	"bindhole/engine/internal/cluster"
 	"bindhole/engine/internal/courier"
+	"bindhole/engine/internal/refusal"
 	"bindhole/engine/internal/seal"
+	"bindhole/engine/internal/statedir"
 )
 
-// The keys of what a Share refuses, see bind.Error.
+// The keys of what a Share refuses, see refusal.Error.
 const (
 	NeedsTLS       = "cluster_needs_tls"
 	NotInCluster   = "cluster_none"
@@ -203,7 +204,7 @@ func (s *Share) openJoin(env envelope) (joinRequest, error) {
 	if err := json.Unmarshal(plain, &req); err != nil {
 		return joinRequest{}, refused
 	}
-	if err := checkProtocol(req.Version); err != nil {
+	if err := checkProtocol(req.Version, protocol); err != nil {
 		return joinRequest{}, refuse(Refused, "%v", err)
 	}
 	if err := checkClock(req.Sent); err != nil {
@@ -318,7 +319,7 @@ func (s *Share) requireApplied(ctx context.Context) error {
 	if status, err := s.Named.Status(ctx); err == nil {
 		boot = status.BootTime
 	}
-	if s.Pending.Get(boot) != bind.NeedsNothing {
+	if s.Pending.Get(boot) != statedir.NeedsNothing {
 		return refuse(Unapplied, "Apply the changes of this server first.")
 	}
 	return nil
@@ -371,7 +372,7 @@ func readJoinAnswer(keys seal.Keys, from, body []byte) (joinAnswer, error) {
 	}
 	err = json.Unmarshal(plain, &answer)
 	if err == nil {
-		err = checkProtocol(answer.Version)
+		err = checkProtocol(answer.Version, protocol)
 	}
 	if err == nil && answer.State.Global == nil {
 		err = errors.New("it sends no state")
@@ -422,7 +423,7 @@ func (s *Share) changesBy(ctx context.Context, state cluster.State) (Preview, er
 func (s *Share) replaceable(name string) (published, error) {
 	z, err := s.Zones.Get(name)
 	var reason string
-	if refused, ok := errors.AsType[*bind.Error](err); ok {
+	if refused, ok := errors.AsType[*refusal.Error](err); ok {
 		reason = refused.Message
 	} else if err != nil {
 		return published{}, err
@@ -490,7 +491,7 @@ func (s *Share) takeOver(
 				failed = append(failed, err)
 			}
 		} else {
-			failed = append(failed, s.publishZone(name, bind.NeedsReload, time.Now()))
+			failed = append(failed, s.publishZone(name, statedir.NeedsReload, time.Now()))
 		}
 	}
 	return errors.Join(failed...)

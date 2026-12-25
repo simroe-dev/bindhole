@@ -10,6 +10,7 @@ import (
 
 	"bindhole/engine/internal/auth"
 	"bindhole/engine/internal/bind"
+	"bindhole/engine/internal/statedir"
 )
 
 // conflictOf returns the one conflict of n of a kind.
@@ -35,7 +36,7 @@ func (net *network) useIt(t *testing.T, n *node, c Conflict) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if need != bind.NeedsNothing {
+	if need != statedir.NeedsNothing {
 		apply(t, n.share, need)
 	}
 	net.sync(t)
@@ -144,7 +145,7 @@ func TestLostOptionCanBeUsedInstead(t *testing.T) {
 		if _, err := n.conf.SetOptions(t.Context(), values); err != nil {
 			t.Fatal(err)
 		}
-		apply(t, n.share, bind.NeedsReconfig)
+		apply(t, n.share, statedir.NeedsReconfig)
 	})
 	got := conflictOf(t, b, "option")
 	if got.Option != "allow-query" || !strings.Contains(string(got.Lost), "192.0.2.1") {
@@ -199,7 +200,7 @@ func TestWaitingZonesAreListed(t *testing.T) {
 	case <-b.share.kick: // drop what an earlier exchange has left
 	default:
 	}
-	if err := b.share.Applied(t.Context(), bind.NeedsReload, time.Now()); err != nil {
+	if err := b.share.Applied(t.Context(), statedir.NeedsReload, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	select {

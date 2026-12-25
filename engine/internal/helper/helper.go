@@ -17,7 +17,7 @@ import (
 	"time"
 
 	"bindhole/engine/internal/auth"
-	"bindhole/engine/internal/bind"
+	"bindhole/engine/internal/namedconf"
 	"bindhole/engine/internal/socket"
 )
 
@@ -87,7 +87,7 @@ func (s *Server) replaceFile(order fileOrder) error {
 	if !slices.Contains(s.Files, order.Path) {
 		return fmt.Errorf("%s is not a file that bindhole changes", order.Path)
 	}
-	return bind.ReplaceFile(order.Path, order.Old, order.Text)
+	return namedconf.ReplaceFile(order.Path, order.Old, order.Text)
 }
 
 func read(r *http.Request, order any) error {

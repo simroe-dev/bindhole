@@ -2,9 +2,15 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"slices"
@@ -12,6 +18,9 @@ import (
 	"testing"
 
 	"bindhole/engine/internal/bind"
+	"bindhole/engine/internal/namedconf"
+	"bindhole/engine/internal/program"
+	"bindhole/engine/internal/statedir"
 )
 
 const testZone = `$TTL 1h
@@ -38,19 +47,20 @@ func testZones(t *testing.T) *bind.Zones {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
-	state := bind.StateDir{Dir: filepath.Join(dir, "state")}
-	conf := &bind.NamedConf{
+	state := statedir.Dir{Path: filepath.Join(dir, "state")}
+	conf := &namedconf.Conf{
 		Path:      filepath.Join(dir, "named.conf"),
 		ZoneConf:  filepath.Join(dir, "named.conf.bindhole"),
 		StateDir:  state,
-		Checkconf: bind.Checkconf{Path: filepath.Join(testdata, "fake-checkconf.sh")},
+		Checkconf: program.Checkconf{Path: filepath.Join(testdata, "fake-checkconf.sh")},
 	}
 	zones := &bind.Zones{
 		Dir:       t.TempDir(),
 		StateDir:  state,
-		Checkzone: bind.Checkzone{Path: filepath.Join(testdata, "fake-checkzone.sh")},
+		Checkzone: program.Checkzone{Path: filepath.Join(testdata, "fake-checkzone.sh")},
 		Conf:      conf,
 		Serial:    bind.SerialIncrement,
+		Cache:     &bind.Cache{},
 	}
 	write(t, conf.Path, "options {\n\trecursion no;\n};\ninclude \""+conf.ZoneConf+"\";\n")
 	write(t, conf.ZoneConf, "zone \"example.test\" { type primary; file \""+zones.File("example.test")+"\"; };\n")
@@ -419,5 +429,62 @@ ERROR request failed method=PUT path=/api/zones/example.test client=127.0.0.1 er
 `
 	if got := out.String(); got != want {
 		t.Errorf("got\n%s\nwant\n%s", got, want)
+	}
+}
+
+// Saving what is there already leaves the zone as it was, and named has nothing to read.
+func TestEmptySaveChangesNothing(t *testing.T) {
+	c := newClient(t, serve(t, options(t)))
+	c.mustLogin(testPassword)
+	c.expect(201, "", "POST", "/api/zones",
+		`{"name": "new.test", "records": [{"name": "@", "type": "NS", "data": ["ns.example.net."]}]}`)
+	c.expect(204, "", "POST", "/api/bind/reload", "")
+
+	c.expect(200, "", "PUT", "/api/zones/new.test", `{}`)
+
+	if res := c.expect(200, "", "GET", "/api/info", ""); !strings.Contains(res.body, `"pending":""`) {
+		t.Errorf("info is %s", res.body)
+	}
+}
+
+// during calls f before the first part of a body arrives, as from a slow client.
+type during struct {
+	f    func()
+	body io.Reader
+}
+
+func (d *during) Read(p []byte) (int, error) {
+	if f := d.f; f != nil {
+		d.f = nil
+		f()
+	}
+	return d.body.Read(p)
+}
+
+// Two changes of some of the defaults at once must both stay.
+func TestDefaultsChangedAtOnce(t *testing.T) {
+	handler := New(options(t))
+	put := func(body io.Reader) response {
+		local := net.TCPAddrFromAddrPort(netip.MustParseAddrPort("127.0.0.1:8080"))
+		ctx := context.WithValue(t.Context(), http.LocalAddrContextKey, local)
+		r := httptest.NewRequestWithContext(ctx, "PUT", "/api/zone-defaults", body)
+		r.RemoteAddr = "127.0.0.1:40000"
+		r.Header.Set("Authorization", "Bearer "+testToken)
+		r.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, r)
+		return response{w.Code, w.Header(), w.Body.String()}
+	}
+	other := func() {
+		if res := put(strings.NewReader(`{"retry": 300}`)); res.status != 200 {
+			t.Errorf("the other change: got %d %s", res.status, res.body)
+		}
+	}
+
+	res := put(&during{other, strings.NewReader(`{"refresh": 900}`)})
+
+	both := strings.Contains(res.body, `"retry":300`) && strings.Contains(res.body, `"refresh":900`)
+	if res.status != 200 || !both {
+		t.Errorf("got %d %s", res.status, res.body)
 	}
 }

@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"slices"
 	"testing"
+
+	"bindhole/engine/internal/refusal"
 )
 
 // changeFunc makes a change from the zone, so that the tables can name records
@@ -128,46 +130,46 @@ func TestApplyRefuses(t *testing.T) {
 		changes      []changeFunc
 		key, message string
 	}{
-		{"no changes", nil, InvalidBatch, "The batch has no changes."},
+		{"no changes", nil, refusal.InvalidBatch, "The batch has no changes."},
 		{"an unknown action", changes(is(Change{Action: "rename"})),
-			InvalidBatch, `Change 1: Unknown action "rename".`},
+			refusal.InvalidBatch, `Change 1: Unknown action "rename".`},
 		{"a delete with a record", changes(is(Change{Action: "delete", ID: "x", Record: www})),
-			InvalidBatch, `The action "delete" needs an id, and no other field.`},
+			refusal.InvalidBatch, `The action "delete" needs an id, and no other field.`},
 		{"a create with an ID", changes(is(Change{Action: "create", ID: "x", Record: www})),
-			InvalidBatch, `The action "create" needs a record, and no other field.`},
+			refusal.InvalidBatch, `The action "create" needs a record, and no other field.`},
 		{"an upsert without records", changes(is(Change{Action: "upsert", Records: []Record{}})),
-			InvalidBatch, `The action "upsert" needs records, and no other field.`},
+			refusal.InvalidBatch, `The action "upsert" needs records, and no other field.`},
 		{"no such record", changes(is(Change{Action: "replace", ID: "0-0", Record: www})),
-			RecordNotFound, "Change 1: There is no such record."},
+			refusal.RecordNotFound, "Change 1: There is no such record."},
 		{"a record deleted twice",
 			changes(deleteOf("www A 192.0.2.1"), deleteOf("www A 192.0.2.1")),
-			InvalidBatch, "Change 2: This record is in change 1 already."},
+			refusal.InvalidBatch, "Change 2: This record is in change 1 already."},
 		{"a wrong address", changes(createOf("a A 192.0.2.7"), createOf("b A 300.0.0.1")),
-			InvalidRecord, "Change 2: Wrong address"},
+			refusal.InvalidRecord, "Change 2: Wrong address"},
 		{"a record that is there", changes(createOf("mail A 192.0.2.2")),
-			RecordExists, "Change 1: The zone has this record already."},
+			refusal.RecordExists, "Change 1: The zone has this record already."},
 		{"a record created twice", changes(createOf("a A 192.0.2.7"), createOf("a A 192.0.2.7")),
-			RecordExists, "Change 2: The zone has this record already."},
+			refusal.RecordExists, "Change 2: The zone has this record already."},
 		{"an upsert of two names", changes(upsertOf("a A 192.0.2.7", "b A 192.0.2.8")),
-			InvalidBatch, "same name and type"},
+			refusal.InvalidBatch, "same name and type"},
 		{"an upsert of two TTLs", changes(upsertOf("a 60 A 192.0.2.7", "a 90 A 192.0.2.8")),
-			InvalidRecord, "need the same TTL"},
+			refusal.InvalidRecord, "need the same TTL"},
 		{"an upsert with a record twice", changes(upsertOf("a A 192.0.2.7", "a A 192.0.2.7")),
-			InvalidBatch, "same record twice"},
+			refusal.InvalidBatch, "same record twice"},
 		{"two upserts of one set", changes(upsertOf("a A 192.0.2.7"), upsertOf("A A 192.0.2.8")),
-			InvalidBatch, "states all A records of a"},
+			refusal.InvalidBatch, "states all A records of a"},
 		{"a delete and an upsert of one set",
 			changes(deleteOf("www A 192.0.2.1"), upsertOf("www A 192.0.2.7")),
-			InvalidBatch, "Change 1: Change 2 states all A records of www"},
+			refusal.InvalidBatch, "Change 1: Change 2 states all A records of www"},
 		{"a create and an upsert of one set",
 			changes(upsertOf("www A 192.0.2.7"), createOf("www A 192.0.2.8")),
-			InvalidBatch, "Change 2: Change 1 states all A records of www"},
+			refusal.InvalidBatch, "Change 2: Change 1 states all A records of www"},
 		{"a replace that moves into an upserted set",
 			changes(replaceOf("mail A 192.0.2.2", "www A 192.0.2.8"), upsertOf("www A 192.0.2.7")),
-			InvalidBatch, "states all A records of www"},
+			refusal.InvalidBatch, "states all A records of www"},
 		{"a read-only record", changes(upsertOf("old A 192.0.2.7")),
-			RecordReadOnly, "Change 1: bindhole cannot edit this A record."},
-		{"too many changes", tooMany, InvalidBatch, "at most 1000 records"},
+			refusal.RecordReadOnly, "Change 1: bindhole cannot edit this A record."},
+		{"too many changes", tooMany, refusal.InvalidBatch, "at most 1000 records"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			z := mustParse(t, text)
@@ -229,7 +231,7 @@ func TestApplyKeepsTheZone(t *testing.T) {
 	batch := build(t, z, changes(replaceOf("www A 192.0.2.1", "www 60 A 192.0.2.5"),
 		createOf("mail A 192.0.2.2"), createOf("mail A 192.0.2.2")))
 	_, err := z.Apply(batch)
-	wantError(t, "a duplicate at the end", err, RecordExists, "Change 3:")
+	wantError(t, "a duplicate at the end", err, refusal.RecordExists, "Change 3:")
 	wantLines(t, "after it", lines(z.Records("", "")), before)
 	if _, err := z.Remove(idOf(t, z, "www A 192.0.2.1")); err != nil {
 		t.Error(err)

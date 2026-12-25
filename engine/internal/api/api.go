@@ -12,27 +12,34 @@ import (
 	"mime"
 	"net/http"
 	"net/netip"
+	"sync"
 	"time"
 
 	"bindhole/engine/internal/auth"
 	"bindhole/engine/internal/bind"
+	"bindhole/engine/internal/namedconf"
+	"bindhole/engine/internal/program"
+	"bindhole/engine/internal/querylog"
+	"bindhole/engine/internal/refusal"
 	"bindhole/engine/internal/share"
+	"bindhole/engine/internal/statedir"
+	"bindhole/engine/internal/statschannel"
 )
 
-// Named controls the BIND server. bind.Rndc and bind.Service implement it
+// Named controls the BIND server. program.Rndc and program.Service implement it
 // together.
 type Named interface {
-	Status(context.Context) (bind.Status, error)
+	Status(context.Context) (program.Status, error)
 	Reload(context.Context) error
 	Reconfig(context.Context) error
 	Restart(context.Context) error
-	SetQueryLog(context.Context, bind.QueryLog) error
+	SetQueryLog(context.Context, program.QueryLog) error
 }
 
 // Sharer publishes what this server changes to the other servers of its cluster. share.Share
 // implements it.
 type Sharer interface {
-	Applied(ctx context.Context, done bind.Need, start time.Time) error
+	Applied(ctx context.Context, done statedir.Need, start time.Time) error
 	Locks(zone string) error
 	Defaults(bind.ZoneDefaults) error
 	Password(auth.Role) error // as this server has it now
@@ -41,10 +48,10 @@ type Sharer interface {
 // alone is the Sharer of a server without a cluster.
 type alone struct{}
 
-func (alone) Applied(context.Context, bind.Need, time.Time) error { return nil }
-func (alone) Locks(string) error                                  { return nil }
-func (alone) Defaults(bind.ZoneDefaults) error                    { return nil }
-func (alone) Password(auth.Role) error                            { return nil }
+func (alone) Applied(context.Context, statedir.Need, time.Time) error { return nil }
+func (alone) Locks(string) error                                      { return nil }
+func (alone) Defaults(bind.ZoneDefaults) error                        { return nil }
+func (alone) Password(auth.Role) error                                { return nil }
 
 // published warns if a change has not reached the cluster.
 func published(what string, err error) {
@@ -57,15 +64,15 @@ func published(what string, err error) {
 type Options struct {
 	Version        string
 	Named          Named
-	Conf           *bind.NamedConf
+	Conf           *namedconf.Conf
 	Zones          *bind.Zones
-	Journal        bind.Journal  // has the query log
-	Traffic        *bind.Traffic // the query counts of the last day
-	Pending        *bind.Pending // changes that named does not use yet
-	StatisticsPort uint16        // for the statistics channel that bindhole adds
-	Dig            bind.Dig      // asks named what it answers
-	Share          Sharer        // nil without a cluster
-	Cluster        Cluster       // for the routes of a cluster; nil without any
+	Journal        querylog.Journal      // has the query log
+	Traffic        *statschannel.Traffic // the query counts of the last day
+	Pending        *statedir.Pending     // changes that named does not use yet
+	StatisticsPort uint16                // for the statistics channel that bindhole adds
+	Dig            program.Dig           // asks named what it answers
+	Share          Sharer                // nil without a cluster
+	Cluster        Cluster               // for the routes of a cluster; nil without any
 
 	Token          string    // the API token of the CLI
 	RemoteToken    bool      // the token also works from other hosts
@@ -82,15 +89,17 @@ type Options struct {
 type handlers struct {
 	version        string
 	named          Named
-	conf           *bind.NamedConf
+	conf           *namedconf.Conf
 	zones          *bind.Zones
-	journal        bind.Journal
-	traffic        *bind.Traffic
-	pending        *bind.Pending
-	dig            bind.Dig
+	journal        querylog.Journal
+	traffic        *statschannel.Traffic
+	pending        *statedir.Pending
+	dig            program.Dig
 	statisticsPort uint16
 	share          Sharer
 	cluster        Cluster
+	// defaultsMu is held for a change of the defaults for new zones.
+	defaultsMu sync.Mutex
 }
 
 func newHandlers(o Options) *handlers {
@@ -110,14 +119,14 @@ func newHandlers(o Options) *handlers {
 }
 
 // changed notes what named has to do before it uses a change.
-func (s *handlers) changed(need bind.Need) {
+func (s *handlers) changed(need statedir.Need) {
 	if err := s.pending.Add(need); err != nil {
 		slog.Warn("cannot remind of a change", "error", err)
 	}
 }
 
 // did notes that named has done something, which began at start.
-func (s *handlers) did(need bind.Need, start time.Time) {
+func (s *handlers) did(need statedir.Need, start time.Time) {
 	if err := s.pending.Done(need, start); err != nil {
 		slog.Warn("cannot forget a change that named uses now", "error", err)
 	}
@@ -309,40 +318,40 @@ func writeError(w http.ResponseWriter, status int, key, message string) {
 }
 
 var errorStatus = map[string]int{
-	bind.InvalidZone:       http.StatusBadRequest,
-	bind.InvalidRecord:     http.StatusBadRequest,
-	bind.InvalidBatch:      http.StatusBadRequest,
-	bind.InvalidOption:     http.StatusBadRequest,
-	bind.ZoneNotFound:      http.StatusNotFound,
-	bind.VersionNotFound:   http.StatusNotFound,
-	bind.RecordNotFound:    http.StatusNotFound,
-	bind.ZoneExists:        http.StatusConflict,
-	bind.ZoneUnsupported:   http.StatusConflict,
-	bind.RecordExists:      http.StatusConflict,
-	bind.RecordReadOnly:    http.StatusConflict,
-	bind.RecordLocked:      http.StatusConflict,
-	bind.Guardrail:         http.StatusConflict,
-	bind.LockExists:        http.StatusConflict,
-	bind.LockNotFound:      http.StatusNotFound,
-	bind.OptionReadOnly:    http.StatusConflict,
-	bind.ConfigUnsupported: http.StatusConflict,
-	bind.Busy:              http.StatusConflict,
-	bind.ZoneRejected:      http.StatusUnprocessableEntity,
-	bind.ConfigRejected:    http.StatusUnprocessableEntity,
-	bind.NoAnswer:          http.StatusBadGateway,
-	share.NeedsTLS:         http.StatusConflict,
-	share.NotInCluster:     http.StatusConflict,
-	share.InCluster:        http.StatusConflict,
-	share.BadJoin:          http.StatusBadRequest,
-	share.Refused:          http.StatusForbidden,
-	share.Unreachable:      http.StatusBadGateway,
-	share.NoSuchServer:     http.StatusNotFound,
-	share.Unapplied:        http.StatusConflict,
-	share.NoSuchConflict:   http.StatusNotFound,
+	refusal.InvalidZone:       http.StatusBadRequest,
+	refusal.InvalidRecord:     http.StatusBadRequest,
+	refusal.InvalidBatch:      http.StatusBadRequest,
+	refusal.InvalidOption:     http.StatusBadRequest,
+	refusal.ZoneNotFound:      http.StatusNotFound,
+	refusal.VersionNotFound:   http.StatusNotFound,
+	refusal.RecordNotFound:    http.StatusNotFound,
+	refusal.ZoneExists:        http.StatusConflict,
+	refusal.ZoneUnsupported:   http.StatusConflict,
+	refusal.RecordExists:      http.StatusConflict,
+	refusal.RecordReadOnly:    http.StatusConflict,
+	refusal.RecordLocked:      http.StatusConflict,
+	refusal.Guardrail:         http.StatusConflict,
+	refusal.LockExists:        http.StatusConflict,
+	refusal.LockNotFound:      http.StatusNotFound,
+	refusal.OptionReadOnly:    http.StatusConflict,
+	refusal.ConfigUnsupported: http.StatusConflict,
+	refusal.Busy:              http.StatusConflict,
+	refusal.ZoneRejected:      http.StatusUnprocessableEntity,
+	refusal.ConfigRejected:    http.StatusUnprocessableEntity,
+	refusal.NoAnswer:          http.StatusBadGateway,
+	share.NeedsTLS:            http.StatusConflict,
+	share.NotInCluster:        http.StatusConflict,
+	share.InCluster:           http.StatusConflict,
+	share.BadJoin:             http.StatusBadRequest,
+	share.Refused:             http.StatusForbidden,
+	share.Unreachable:         http.StatusBadGateway,
+	share.NoSuchServer:        http.StatusNotFound,
+	share.Unapplied:           http.StatusConflict,
+	share.NoSuchConflict:      http.StatusNotFound,
 }
 
 func bindError(w http.ResponseWriter, r *http.Request, err error) {
-	if refused, ok := errors.AsType[*bind.Error](err); ok {
+	if refused, ok := errors.AsType[*refusal.Error](err); ok {
 		writeError(w, errorStatus[refused.Key], refused.Key, refused.Message)
 		return
 	}

@@ -23,7 +23,13 @@ it safely edits zone files and `named.conf`, validates and applies changes via
 - `engine/internal/config/` — TOML config loading + validation
 - `engine/internal/api/` — REST handlers, one file per area; `gate.go` decides who may do what
 - `engine/internal/auth/` — argon2id password hash, sessions + CSRF, bearer API token
-- `engine/internal/bind/` — the core: zone tokenizer/editor, named.conf parser/editor, validation gate, history of zones, locks and guardrails, rndc control, query counts and query log
+- `engine/internal/bind/` — the core: the tokenizer/editor of zone files, their validation gate, history, record locks and change guardrails
+- `engine/internal/namedconf/` — the parser/editor of `named.conf` and its parts
+- `engine/internal/program/` — runs the programs of BIND (`named-check*`, `rndc`, `dig`, `systemctl`) as BIND's user
+- `engine/internal/statschannel/`, `engine/internal/querylog/` — query counts from BIND's statistics channel, and the query log from the journal
+- `engine/internal/statedir/` — the locks, the backups and what named has still to do, in `state_dir`
+- `engine/internal/refusal/` — why a request is refused, with a key for the UI
+- `engine/internal/golden/` — files that tests write, and check for the web UI
 - `engine/internal/webui/` — `go:embed` of the built UI
 - `web/src/` — Vue 3 app: typed API client, Pinia stores, router, views, components
 - `web/tests/` — vitest; `helpers.ts` runs the whole UI against a fake `bindholed`
@@ -45,8 +51,9 @@ it safely edits zone files and `named.conf`, validates and applies changes via
 
 ## Testing instructions
 
-- Engine: `make test-engine` (gofmt check + go vet + go test). Zone-editor and named.conf tests use fixture files in `engine/internal/bind/testdata/` and a **fake `named-checkzone`** and **`named-checkconf`** wired through the configurable validator paths — no BIND installation needed for unit tests.
+- Engine: `make test-engine` (gofmt check + go vet + go test). Zone-editor and named.conf tests use fixture files in `engine/internal/bind/testdata/`, which the other packages share, and a **fake `named-checkzone`** and **`named-checkconf`** wired through the configurable validator paths — no BIND installation needed for unit tests.
 - Web: `make test-web` (eslint + prettier + vue-tsc + vitest). Tests of pages find buttons and fields by the text that a user sees, and check what was sent to the API.
+- A change of what the API answers, of pending changes or of record types: `make web-answers` writes `web/tests/api-answers.ts` and `record-types.ts`, then change `web/src` and `web/tests/helpers.ts` until `make test-web` passes. A new route that the UI calls goes into `answers_test.go`.
 - Installer: `make lint-shell` (shellcheck is enforced, CI runs it) and `make test-installer` (BATS in a Debian container with systemd). These tests install, upgrade and remove BIND and bindhole for real; only what cannot be real there has stand-ins. `make test-installer TEST_IMAGE=fedora:latest` runs them on another distribution: do that for each one that a change concerns.
 - End-to-end: `make e2e` — installs the binary of `make build` like on a server, in a container with systemd, and uses it over a podman network from another container. There, `test/e2e/client.bats` changes zones and options like the web UI does, and asks the real BIND with `dig` whether it serves the result. It also takes a `TEST_IMAGE`. Then `web/tests/real/` runs the UI itself against that server: `web/tests/helpers.ts` only says what the API should answer.
 - Upgrades: `make test-upgrade` goes from the last release (`UPGRADE_FROM`) to this source, back and forward again. Run it after changes to units, users, settings or the installer.

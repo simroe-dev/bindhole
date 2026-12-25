@@ -14,6 +14,7 @@ import (
 	"bindhole/engine/internal/cluster"
 	"bindhole/engine/internal/courier"
 	"bindhole/engine/internal/share"
+	"bindhole/engine/internal/statedir"
 )
 
 // Cluster is this server's part in a cluster. share.Share implements it.
@@ -21,7 +22,7 @@ type Cluster interface {
 	Attach(share.Logins)
 	Status() share.Status
 	Waiting() []string
-	UseConflict(context.Context, string, *bind.Zones) (bind.Need, error)
+	UseConflict(context.Context, string, *bind.Zones) (statedir.Need, error)
 	DismissConflict(string) error
 	Invite(ctx context.Context, url string) (string, time.Time, error)
 	Join(context.Context, share.JoinRequest) (share.Preview, error)
@@ -130,7 +131,7 @@ func (s *server) useConflict(w http.ResponseWriter, r *http.Request) {
 		bindError(w, r, err)
 		return
 	}
-	if need != bind.NeedsNothing {
+	if need != statedir.NeedsNothing {
 		s.changed(need)
 	}
 	slog.Info("lost change used instead", "client", clientAddr(r), "id", r.PathValue("id"))

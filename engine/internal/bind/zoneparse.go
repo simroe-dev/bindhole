@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"bindhole/engine/internal/refusal"
 )
 
 // Zone keeps the whole text of a zone file, so an edit changes only what it is
@@ -21,6 +23,7 @@ type Zone struct {
 	hasTTL     bool // there is a $TTL
 	lineEnd    string
 	draft      bool // edits do not read the text again, see settle
+	unchanged  bool // Update left the file as it was
 }
 
 // entry is what BIND takes for one line: a record or a directive, which
@@ -60,7 +63,7 @@ type record struct {
 }
 
 func unsupported(line int, format string, args ...any) error {
-	return refuse(ZoneUnsupported, "line %d: %s", line, fmt.Sprintf(format, args...))
+	return refusal.New(refusal.ZoneUnsupported, "line %d: %s", line, fmt.Sprintf(format, args...))
 }
 
 // scanner cuts a zone file into words and gaps.
@@ -232,7 +235,7 @@ func parseZone(name, text string) (*Zone, error) {
 		z.records = append(z.records, rec)
 	}
 	if soa == nil {
-		return nil, refuse(ZoneUnsupported, "there is no SOA record")
+		return nil, refusal.New(refusal.ZoneUnsupported, "there is no SOA record")
 	}
 	z.defaultTTL = soa.ttl
 	if p.firstTTL >= 0 {
@@ -477,6 +480,19 @@ func (rec *record) content() string {
 
 // Name returns the name of the zone without the dot at the end.
 func (z *Zone) Name() string { return strings.TrimSuffix(z.name, ".") }
+
+// Summary is what a list of zones, or the page of one, shows of a zone without its records.
+type Summary struct {
+	Name       string // without the dot at the end
+	SOA        SOA
+	DefaultTTL uint32
+	Records    int // all but the SOA record
+}
+
+// Summary returns what a list shows of the zone.
+func (z *Zone) Summary() Summary {
+	return Summary{z.Name(), z.SOA(), z.DefaultTTL(), len(z.records) - 1}
+}
 
 // DefaultTTL returns the TTL of records that have none of their own.
 func (z *Zone) DefaultTTL() uint32 { return z.defaultTTL }

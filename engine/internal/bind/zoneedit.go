@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"bindhole/engine/internal/refusal"
 )
 
 // Add puts a new record into the zone. BIND serves records with the same name
@@ -109,7 +111,7 @@ func (z *Zone) removeAt(i int) error {
 // SetSOA changes the SOA record and the default TTL.
 func (z *Zone) SetSOA(soa SOA, defaultTTL uint32) error {
 	if defaultTTL > maxTTL {
-		return refuse(InvalidZone, "The default TTL must not be more than %d.", maxTTL)
+		return refusal.New(refusal.InvalidZone, "The default TTL must not be more than %d.", maxTTL)
 	}
 	i := z.soa()
 	old := z.records[i]
@@ -119,7 +121,7 @@ func (z *Zone) SetSOA(soa SOA, defaultTTL uint32) error {
 	}
 	rec, err := z.check(Record{Name: old.Name, TTL: old.TTL, Type: old.Type, Data: data}, old)
 	if err != nil {
-		return refuse(InvalidZone, "%v", err)
+		return refusal.New(refusal.InvalidZone, "%v", err)
 	}
 	ed := z.begin()
 	ed.entries[old.entry].words = z.rewrite(old, rec)
@@ -174,7 +176,7 @@ func (z *Zone) finish(ed *edit) error {
 		return a.content() == b.content() && (a.ttl == b.ttl || a.Type == "SOA")
 	}
 	if err != nil || next.defaultTTL != ed.defaultTTL || !slices.EqualFunc(next.records, ed.records, same) {
-		return refuse(ZoneUnsupported, "The way this zone file is written, the change would affect other records, too. "+
+		return refusal.New(refusal.ZoneUnsupported, "The way this zone file is written, the change would affect other records, too. "+
 			"Make it by hand.")
 	}
 	for i := range next.records {
@@ -211,8 +213,8 @@ func (z *Zone) settle(ed *edit) {
 	z.entries, z.records, z.defaultTTL = ed.entries, ed.records, ed.defaultTTL
 }
 
-func errRecordExists() *Error {
-	return refuse(RecordExists, "The zone has this record already.")
+func errRecordExists() *refusal.Error {
+	return refusal.New(refusal.RecordExists, "The zone has this record already.")
 }
 
 // check turns user input into a record. What old already has is accepted, as
@@ -223,20 +225,20 @@ func (z *Zone) check(r Record, old record) (record, error) {
 	if old.Name == "" || r.Name != old.Name {
 		name, err := checkOwner(r.Name, z.name)
 		if err != nil {
-			return record{}, refuse(InvalidRecord, "Wrong name: %v.", err)
+			return record{}, refusal.New(refusal.InvalidRecord, "Wrong name: %v.", err)
 		}
 		rec.name = name
 	}
 	if r.TTL != nil {
 		if *r.TTL > maxTTL {
-			return record{}, refuse(InvalidRecord, "The TTL must not be more than %d.", maxTTL)
+			return record{}, refusal.New(refusal.InvalidRecord, "The TTL must not be more than %d.", maxTTL)
 		}
 		rec.ttl = *r.TTL
 	}
 
 	if fields[rec.Type] == nil || rec.Type == "SOA" && old.Type != "SOA" {
 		known := slices.DeleteFunc(slices.Sorted(maps.Keys(fields)), func(t string) bool { return t == "SOA" })
-		return record{}, refuse(InvalidRecord, "bindhole cannot write records of the type %q, only %s.",
+		return record{}, refusal.New(refusal.InvalidRecord, "bindhole cannot write records of the type %q, only %s.",
 			r.Type, strings.Join(known, ", "))
 	}
 	if rec.Type == "TXT" {
@@ -251,7 +253,7 @@ func (z *Zone) check(r Record, old record) (record, error) {
 		for _, f := range fields[rec.Type] {
 			labels = append(labels, f.label)
 		}
-		return record{}, refuse(InvalidRecord, "The data of %s records are: %s.", rec.Type, strings.Join(labels, ", "))
+		return record{}, refusal.New(refusal.InvalidRecord, "The data of %s records are: %s.", rec.Type, strings.Join(labels, ", "))
 	}
 	sameShape := rec.Type == old.Type && len(rec.Data) == len(old.Data)
 	for i, f := range list {
@@ -260,7 +262,7 @@ func (z *Zone) check(r Record, old record) (record, error) {
 		}
 		value, err := f.kind.check(rec.Data[i], z.name)
 		if err != nil {
-			return record{}, refuse(InvalidRecord, "Wrong %s: %v.", f.label, err)
+			return record{}, refusal.New(refusal.InvalidRecord, "Wrong %s: %v.", f.label, err)
 		}
 		rec.Data[i] = value
 	}
@@ -280,7 +282,7 @@ func (z *Zone) has(rec record) bool {
 func (z *Zone) find(id string) (int, error) {
 	i := slices.IndexFunc(z.records, func(rec record) bool { return rec.ID == id && rec.Type != "SOA" })
 	if i < 0 {
-		return 0, refuse(RecordNotFound, "There is no such record. If there was one, it has changed in the meantime.")
+		return 0, refusal.New(refusal.RecordNotFound, "There is no such record. If there was one, it has changed in the meantime.")
 	}
 	if z.records[i].ReadOnly {
 		return 0, errRecordReadOnly(z.records[i].Type)
@@ -288,8 +290,8 @@ func (z *Zone) find(id string) (int, error) {
 	return i, nil
 }
 
-func errRecordReadOnly(rrtype string) *Error {
-	return refuse(RecordReadOnly, "bindhole cannot edit this %s record. Change it by hand.", rrtype)
+func errRecordReadOnly(rrtype string) *refusal.Error {
+	return refusal.New(refusal.RecordReadOnly, "bindhole cannot edit this %s record. Change it by hand.", rrtype)
 }
 
 // shareTTL tells whether BIND serves both records with the same TTL.

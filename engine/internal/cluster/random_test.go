@@ -17,15 +17,17 @@ const simZone = "example.test"
 var simActions = []string{
 	"sync", "sync", "sync", "sync", "sync", "sync", "sync", "sync",
 	"sets", "settings", "lock", "unlock", "delete", "create", "global", "dismiss",
-	"look", "stale sets", "stale delete",
+	"look", "stale sets", "stale delete", "stale lock", "forget",
 }
 
 // sim is a cluster of three servers whose clocks disagree.
 type sim struct {
-	t      *testing.T
-	nodes  []*Node
-	served []servedZone // the last zone that each server had
-	looked []VV         // what the files of each server showed last
+	t       *testing.T
+	nodes   []*Node
+	served  []servedZone // the last zone that each server had
+	looked  []VV         // what the files of each server showed last
+	forgets bool         // whether servers drop the records of deleted zones
+	step    int          // which the clocks follow, so that two runs stamp alike
 }
 
 type servedZone struct {
@@ -36,33 +38,69 @@ type servedZone struct {
 func newSim(t *testing.T) *sim {
 	s := &sim{t: t, served: make([]servedZone, 3), looked: make([]VV, 3)}
 	for i, skew := range []time.Duration{0, 3 * time.Second, -2 * time.Second} {
-		at := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC).Add(skew)
-		now := func() time.Time {
-			at = at.Add(time.Millisecond)
-			return at
-		}
+		start := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC).Add(skew)
+		now := func() time.Time { return start.Add(time.Duration(s.step) * time.Millisecond) }
 		s.nodes = append(s.nodes, NewNode(NodeID("abc"[i:i+1]), now))
 	}
 	return s
 }
 
 // simulate makes random changes on the servers, with syncs in between, and requires that they
-// all end up with the same.
+// all end up with the same. It does so twice, and the servers that drop the records of
+// deleted zones must serve just what the others do.
 func simulate(t *testing.T, next func(n int) int) {
+	// What each step draws is replayed step by step, as a step can draw more or less the
+	// second time, such as with fewer conflicts to dismiss.
+	var drawn [200][]int
+	kept := run(t, false, func(step, n int) int {
+		drawn[step] = append(drawn[step], next(n))
+		return drawn[step][len(drawn[step])-1]
+	})
+	var used [200]int
+	forgot := run(t, true, func(step, n int) int {
+		used[step]++
+		if used[step] > len(drawn[step]) {
+			return 0
+		}
+		return drawn[step][used[step]-1] % n
+	})
+	for i := range kept.nodes {
+		got, want := servedBy(forgot.nodes[i]), servedBy(kept.nodes[i])
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("node %d serves %+v after forgetting, and %+v without", i, got, want)
+		}
+	}
+}
+
+// run makes the changes that next chooses on three servers, and syncs them in the end.
+func run(t *testing.T, forgets bool, next func(step, n int) int) *sim {
 	s := newSim(t)
+	s.forgets = forgets
 	s.nodes[0].CreateZone(simZone, 1000, "settings", map[Name]RRSet{
 		{Owner: "@", Type: "NS"}:  {Data: [][]string{{"ns."}}},
 		{Owner: "www", Type: "A"}: {Data: [][]string{{"192.0.2.1"}}},
 	})
 	pull(t, s.nodes[1], s.nodes[0])
 	pull(t, s.nodes[2], s.nodes[0])
-	for range 200 {
-		i := next(len(s.nodes))
-		s.act(next, i)
+	for step := range 200 {
+		s.step = step
+		pick := func(n int) int { return next(step, n) }
+		i := pick(len(s.nodes))
+		s.act(pick, i)
 		s.checkSerial(i)
 	}
 	s.gossip()
 	s.checkConverged()
+	return s
+}
+
+// servedBy is what a server serves of the zone. What a deletion keeps out is not served.
+func servedBy(n *Node) Zone {
+	z := zoneOf(n, simZone)
+	if !z.Exists {
+		z.Shadowed = nil
+	}
+	return z
 }
 
 func (s *sim) act(next func(int) int, i int) {
@@ -77,10 +115,14 @@ func (s *sim) act(next func(int) int, i int) {
 		n.SetSets(simZone, randomSets(next))
 	case "settings":
 		n.SetSettings(simZone, next(1000))
-	case "lock":
-		n.Lock(simZone, randomName(next), "held")
+	case "lock": // as of an up-to-date server, which has no zone to lock once it is deleted
+		if zoneOf(n, simZone).Exists {
+			n.Lock(simZone, randomName(next), "held")
+		}
 	case "unlock":
-		n.Unlock(simZone, randomName(next))
+		if zoneOf(n, simZone).Exists {
+			n.Unlock(simZone, randomName(next))
+		}
 	case "delete":
 		n.DeleteZone(simZone)
 	case "create":
@@ -104,9 +146,24 @@ func (s *sim) actBehind(action string, next func(int) int, i int) {
 		s.looked[i] = n.State.Zones[simZone].VV.Join(nil)
 	case "stale delete":
 		n.At(simZone, s.looked[i]).Delete()
+	case "stale lock": // of files that still show the zone
+		if !s.gone(i) {
+			n.At(simZone, s.looked[i]).Lock(randomName(next), "held", nil)
+		}
+	case "forget":
+		if s.forgets && s.gone(i) {
+			n.Forget(simZone)
+		}
 	default:
 		n.At(simZone, s.looked[i]).SetSets(randomSets(next))
 	}
+}
+
+// gone reports whether the files of server i show that the zone is deleted.
+func (s *sim) gone(i int) bool {
+	space := s.nodes[i].State.Zones[simZone]
+	life := space.Registers[lifeKey]
+	return !zoneOf(s.nodes[i], simZone).Exists && s.looked[i].Has(life.Dot())
 }
 
 // checkSerial requires a higher serial whenever a server serves something else, or secondaries
@@ -171,13 +228,11 @@ func (s *sim) states() []string {
 func (s *sim) checkConverged() {
 	states := s.states()
 	for i, n := range s.nodes[1:] {
-		if states[i+1] != states[0] {
+		if !s.forgets && states[i+1] != states[0] {
 			s.t.Errorf("node %d has another state than node 0:\n%s\n%s", i+1, states[i+1], states[0])
 		}
-		for zone := range s.nodes[0].State.Zones {
-			if got, want := zoneOf(n, zone), zoneOf(s.nodes[0], zone); !reflect.DeepEqual(got, want) {
-				s.t.Errorf("node %d serves %+v, node 0 %+v", i+1, got, want)
-			}
+		if got, want := servedBy(n), servedBy(s.nodes[0]); !reflect.DeepEqual(got, want) {
+			s.t.Errorf("node %d serves %+v, node 0 %+v", i+1, got, want)
 		}
 	}
 	checkCNAMEs(s.t, zoneOf(s.nodes[0], simZone))
@@ -223,7 +278,7 @@ func randomSets(next func(int) int) map[Name]RRSet {
 }
 
 func TestRandomEditsConverge(t *testing.T) {
-	for seed := range uint64(500) {
+	for seed := range uint64(250) { // each runs twice
 		rng := rand.New(rand.NewPCG(seed, 1))
 		t.Run(fmt.Sprint(seed), func(t *testing.T) { simulate(t, rng.IntN) })
 	}

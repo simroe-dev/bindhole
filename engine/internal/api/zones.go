@@ -1,12 +1,16 @@
 package api
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"io"
 	"log/slog"
 	"net/http"
 
 	"bindhole/engine/internal/bind"
+	"bindhole/engine/internal/refusal"
+	"bindhole/engine/internal/statedir"
 )
 
 // zoneItem is a zone in the list of all zones. If bindhole cannot read the zone
@@ -22,8 +26,8 @@ type zoneSummary struct {
 	Records int    `json:"records"` // without the SOA record
 }
 
-func summarize(z *bind.Zone) *zoneSummary {
-	return &zoneSummary{z.SOA().Serial, len(z.Records("", ""))}
+func summarize(z bind.Summary) *zoneSummary {
+	return &zoneSummary{z.SOA.Serial, z.Records}
 }
 
 func (s *handlers) listZones(w http.ResponseWriter, r *http.Request) {
@@ -35,7 +39,7 @@ func (s *handlers) listZones(w http.ResponseWriter, r *http.Request) {
 	list := []zoneItem{}
 	for _, name := range names {
 		item := zoneItem{Name: name}
-		if z, err := s.zones.Get(name); err != nil {
+		if z, err := s.zones.Summary(name); err != nil {
 			item.Error = err.Error()
 		} else {
 			item.zoneSummary = summarize(z)
@@ -46,7 +50,7 @@ func (s *handlers) listZones(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *handlers) getZone(w http.ResponseWriter, r *http.Request) {
-	z, err := s.zones.Get(r.PathValue("zone"))
+	z, err := s.zones.Summary(r.PathValue("zone"))
 	if err != nil {
 		bindError(w, r, err)
 		return
@@ -54,8 +58,8 @@ func (s *handlers) getZone(w http.ResponseWriter, r *http.Request) {
 	s.writeZone(w, r, http.StatusOK, z)
 }
 
-func (s *handlers) writeZone(w http.ResponseWriter, r *http.Request, status int, z *bind.Zone) {
-	warnings := s.zones.Notes(r.Context(), z)
+func (s *handlers) writeZone(w http.ResponseWriter, r *http.Request, status int, z bind.Summary) {
+	warnings := s.zones.Notes(r.Context(), z.Name)
 	if warnings == nil {
 		warnings = []string{}
 	}
@@ -66,7 +70,7 @@ func (s *handlers) writeZone(w http.ResponseWriter, r *http.Request, status int,
 		SOA        bind.SOA `json:"soa"`
 		Records    int      `json:"records"`
 		Warnings   []string `json:"warnings"`
-	}{z.Name(), s.zones.File(z.Name()), z.DefaultTTL(), z.SOA(), len(z.Records("", "")), warnings})
+	}{z.Name, s.zones.File(z.Name), z.DefaultTTL, z.SOA, z.Records, warnings})
 }
 
 func (s *handlers) getZoneDefaults(w http.ResponseWriter, r *http.Request) {
@@ -80,6 +84,15 @@ func (s *handlers) getZoneDefaults(w http.ResponseWriter, r *http.Request) {
 
 // setZoneDefaults changes the defaults in the request and leaves the others alone.
 func (s *handlers) setZoneDefaults(w http.ResponseWriter, r *http.Request) {
+	// Read whole before the lock, so that a slow client holds nobody up.
+	var sent json.RawMessage
+	if !readJSON(w, r, &sent) {
+		return
+	}
+	r.Body = io.NopCloser(bytes.NewReader(sent))
+	// One change at a time, so that each keeps what the others have set.
+	s.defaultsMu.Lock()
+	defer s.defaultsMu.Unlock()
 	defaults, err := s.zones.Defaults()
 	if err != nil {
 		bindError(w, r, err)
@@ -166,14 +179,14 @@ func (s *handlers) createZone(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// named may still have a deleted zone of this name, which a reconfig keeps.
-	s.changed(bind.NeedsReload)
+	s.changed(statedir.NeedsReload)
 	logChange(r, "zone created", z)
-	s.writeZone(w, r, http.StatusCreated, z)
+	s.writeZone(w, r, http.StatusCreated, z.Summary())
 }
 
 func (s *handlers) importZone(w http.ResponseWriter, r *http.Request, body newZoneInput) {
 	if body.DefaultTTL != nil || body.SOA != (soaInput{}) || body.Records != nil {
-		writeError(w, http.StatusBadRequest, bind.InvalidZone,
+		writeError(w, http.StatusBadRequest, refusal.InvalidZone,
 			"With a file, a new zone has only a name besides it.")
 		return
 	}
@@ -187,9 +200,9 @@ func (s *handlers) importZone(w http.ResponseWriter, r *http.Request, body newZo
 		bindError(w, r, err)
 		return
 	}
-	s.changed(bind.NeedsReload)
+	s.changed(statedir.NeedsReload)
 	logChange(r, "zone imported", z)
-	s.writeZone(w, r, http.StatusCreated, z)
+	s.writeZone(w, r, http.StatusCreated, z.Summary())
 }
 
 // exportZone answers with the zone file as it is on the server.
@@ -221,7 +234,7 @@ func (s *handlers) updateZone(w http.ResponseWriter, r *http.Request) {
 	})
 	if ok {
 		logChange(r, "zone settings changed", z)
-		s.writeZone(w, r, http.StatusOK, z)
+		s.writeZone(w, r, http.StatusOK, z.Summary())
 	}
 }
 
@@ -231,7 +244,7 @@ func (s *handlers) deleteZone(w http.ResponseWriter, r *http.Request) {
 		bindError(w, r, err)
 		return
 	}
-	s.changed(bind.NeedsReconfig)
+	s.changed(statedir.NeedsReconfig)
 	logChange(r, "zone deleted", z)
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -253,7 +266,9 @@ func (s *handlers) changeZone(w http.ResponseWriter, r *http.Request, change fun
 		bindError(w, r, err)
 		return nil, false
 	}
-	s.changed(bind.NeedsReload)
+	if !z.Unchanged() {
+		s.changed(statedir.NeedsReload)
+	}
 	return z, true
 }
 

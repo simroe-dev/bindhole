@@ -7,7 +7,7 @@ import (
 	"net/http"
 	"strings"
 
-	"bindhole/engine/internal/bind"
+	"bindhole/engine/internal/statedir"
 )
 
 func (s *handlers) getOptions(w http.ResponseWriter, r *http.Request) {
@@ -33,7 +33,7 @@ func (s *handlers) setOptions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if changes != nil {
-		s.changed(bind.NeedsReconfig)
+		s.changed(statedir.NeedsReconfig)
 		slog.Info("options of named changed", "client", clientAddr(r), "options", strings.Join(changes, "; "))
 	}
 	s.getOptions(w, r)

@@ -119,7 +119,7 @@ func TestAdoptAndDiscard(t *testing.T) {
 	if err := s.Discard(t.Context(), "new.test", unedited); err != nil {
 		t.Fatal(err)
 	}
-	if locks, err := s.StateDir.recordLocks("new.test"); err != nil || len(locks) > 0 {
+	if locks, err := s.recordLocks("new.test"); err != nil || len(locks) > 0 {
 		t.Errorf("locks stay: %v, %v", locks, err)
 	}
 	// The backup has serial 40: a new zone of the name has to start after it.

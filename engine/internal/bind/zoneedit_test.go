@@ -5,6 +5,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"bindhole/engine/internal/refusal"
 )
 
 // rr makes a record from one line like "www 300 A 192.0.2.1". An underscore
@@ -302,13 +304,13 @@ func TestSetSOA(t *testing.T) {
 	}
 
 	z := mustParse(t, head)
-	wantError(t, "a long TTL", z.SetSOA(z.SOA(), 1<<31), InvalidZone, "The default TTL must not be more than 2147483647.")
+	wantError(t, "a long TTL", z.SetSOA(z.SOA(), 1<<31), refusal.InvalidZone, "The default TTL must not be more than 2147483647.")
 	for change, message := range map[*SOA]string{
 		{MName: "192.0.2.1", RName: "hostmaster"}:   "Wrong mname: 192.0.2.1 is an address, but this must be a name.",
 		{MName: "ns", RName: "joe.doe@example.net"}: `Wrong rname: write joe\.doe.example.net. for joe.doe@example.net.`,
 		{MName: "ns"}: "Wrong rname: the name is missing.",
 	} {
-		wantError(t, "a bad SOA", z.SetSOA(*change, 3600), InvalidZone, message)
+		wantError(t, "a bad SOA", z.SetSOA(*change, 3600), refusal.InvalidZone, message)
 	}
 	if got := join(z.entries); got != head {
 		t.Errorf("a failed change has an effect:\n%s", got)
@@ -326,7 +328,7 @@ func TestEditRefusesSideEffects(t *testing.T) {
 		"a default TTL would change b, too": setSOA(70, nil),
 	} {
 		z := mustParse(t, text)
-		wantError(t, name, edit(t, z), ZoneUnsupported, "the change would affect other records, too")
+		wantError(t, name, edit(t, z), refusal.ZoneUnsupported, "the change would affect other records, too")
 		if got := join(z.entries); got != text {
 			t.Errorf("%s: the failed edit has an effect:\n%s", name, got)
 		}
@@ -369,7 +371,7 @@ func TestEditWithoutDefaultTTL(t *testing.T) {
 
 	// The parser does not accept what would come out here.
 	z = mustParse(t, "@ 50 SOA . . 1 2 3 4 5\n NS ns.example.net.\na 9 A 192.0.2.1\na 8 A 192.0.2.2\nb 50 A 192.0.2.3\n")
-	wantError(t, "mixed TTLs", add("c A 192.0.2.4")(t, z), ZoneUnsupported, "Make it by hand.")
+	wantError(t, "mixed TTLs", add("c A 192.0.2.4")(t, z), refusal.ZoneUnsupported, "Make it by hand.")
 }
 
 func TestEditReturnsTheRecord(t *testing.T) {
@@ -408,7 +410,7 @@ func TestEditRefusesDuplicates(t *testing.T) {
 		"add in upper case":    add("B mx 1 MAIL.example.test."),
 		"replace":              replace("a A 192.0.2.1", "a A 192.0.2.2"),
 	} {
-		wantError(t, name, edit(t, mustParse(t, text)), RecordExists, "The zone has this record already.")
+		wantError(t, name, edit(t, mustParse(t, text)), refusal.RecordExists, "The zone has this record already.")
 	}
 	// The same record with another TTL or spelling is no duplicate of itself.
 	for _, line := range []string{"a 60 A 192.0.2.1", "A A 192.0.2.1"} {
@@ -422,9 +424,9 @@ func TestEditUnknownRecord(t *testing.T) {
 	z := mustParse(t, head)
 	for _, id := range []string{"", "0", "0123456789abcdef-0", z.records[0].ID} { // the last one is the SOA record
 		_, err := z.Remove(id)
-		wantError(t, id, err, RecordNotFound, "There is no such record.")
+		wantError(t, id, err, refusal.RecordNotFound, "There is no such record.")
 		_, err = z.Replace(id, rr("a A 192.0.2.1"))
-		wantError(t, id, err, RecordNotFound, "There is no such record.")
+		wantError(t, id, err, refusal.RecordNotFound, "There is no such record.")
 	}
 }
 
@@ -439,7 +441,7 @@ func TestReplaceAcceptsAShortDigest(t *testing.T) {
 	}
 	changed.Data = []string{"2", "1", "1", "ABCD"}
 	_, err = z.Replace(changed.ID, changed)
-	wantError(t, "other data", err, InvalidRecord, "it has 64 hex digits")
+	wantError(t, "other data", err, refusal.InvalidRecord, "it has 64 hex digits")
 }
 
 // A record that bindhole would not write itself can keep its odd parts.
@@ -461,7 +463,7 @@ func TestReplaceAcceptsWhatIsThere(t *testing.T) {
 // Exemption: compares message text, as the point is that Error gives the text for the user.
 func TestErrorIsForTheUser(t *testing.T) {
 	_, err := mustParse(t, head).Add(Record{Name: "www"})
-	if refused, ok := errors.AsType[*Error](err); !ok || err.Error() != refused.Message {
+	if refused, ok := errors.AsType[*refusal.Error](err); !ok || err.Error() != refused.Message {
 		t.Errorf("got %v", err)
 	}
 }

@@ -202,6 +202,10 @@ An update from 1.4.0 or older changes this:
 - A zone file that is a link has to lead through directories that only root can change, or
   bindhole neither shows nor changes the zone.
 - Each service has a limit on its memory. `bindholed-worker` may use half of the server's.
+- Backups of `named.conf` and its parts are named after their whole path, with `@` for `/`,
+  like `@etc@bind@named.conf.local-20261222T142501.123456Z`.
+- Update all servers of a cluster together. A zone with tens of thousands of records now goes to
+  the others in pieces, which a server on 1.4.0 cannot take.
 
 An update trusts GitHub. The checksum finds damaged downloads, not a changed release, and
 whoever can publish a release of this repository can run code as root on the servers that

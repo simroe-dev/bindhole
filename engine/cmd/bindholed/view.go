@@ -9,8 +9,8 @@ import (
 	"slices"
 	"strings"
 
-	"bindhole/engine/internal/bind"
 	"bindhole/engine/internal/config"
+	"bindhole/engine/internal/namedconf"
 )
 
 // The folders of the system that bindholed-worker.service hides from the worker, as they hold
@@ -38,7 +38,7 @@ var (
 // worker still sees, on a system of the family, like Debian.
 func unitView(configPath, family string) job {
 	return func(_ context.Context, cfg config.Config, out io.Writer) error {
-		mentioned, err := (&bind.NamedConf{Path: cfg.Bind.NamedConf}).Mentioned()
+		mentioned, err := (&namedconf.Conf{Path: cfg.Bind.NamedConf}).Mentioned()
 		if err != nil {
 			return err
 		}

@@ -13,6 +13,9 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
+
+	"bindhole/engine/internal/refusal"
+	"bindhole/engine/internal/statedir"
 )
 
 // RecordLock keeps the records of one name and type as they are, for those that
@@ -47,15 +50,15 @@ func (l RecordLock) sameRecords(other RecordLock) bool {
 func (z *Zone) checkRecordLock(l RecordLock) (RecordLock, error) {
 	full, err := checkOwner(l.Name, z.name)
 	if err != nil {
-		return RecordLock{}, refuse(InvalidRecord, "Wrong name: %v.", err)
+		return RecordLock{}, refusal.New(refusal.InvalidRecord, "Wrong name: %v.", err)
 	}
 	l.Name = strings.ToLower(relative(full, z.name))
 	l.Type = strings.ToUpper(l.Type)
 	if fields[l.Type] == nil || l.Type == "SOA" {
-		return RecordLock{}, refuse(InvalidRecord, "bindhole cannot lock records of the type %q.", l.Type)
+		return RecordLock{}, refusal.New(refusal.InvalidRecord, "bindhole cannot lock records of the type %q.", l.Type)
 	}
 	if len(l.Comment) > maxLockComment || strings.ContainsFunc(l.Comment, unicode.IsControl) {
-		return RecordLock{}, refuse(InvalidRecord,
+		return RecordLock{}, refusal.New(refusal.InvalidRecord,
 			"A comment is one line of up to %d bytes.", maxLockComment)
 	}
 	return l, nil
@@ -63,7 +66,7 @@ func (z *Zone) checkRecordLock(l RecordLock) (RecordLock, error) {
 
 // RecordLocks returns the locks of a zone, sorted by name and type.
 func (s *Zones) RecordLocks(z *Zone) ([]RecordLock, error) {
-	return s.StateDir.recordLocks(z.Name())
+	return s.recordLocks(z.Name())
 }
 
 // LockRecords locks the records of a name and type, which need not have any yet:
@@ -82,17 +85,17 @@ func (s *Zones) LockRecords(ctx context.Context, zone string, want RecordLock) (
 	if err != nil {
 		return RecordLock{}, err
 	}
-	locks, err := s.StateDir.recordLocks(z.Name())
+	locks, err := s.recordLocks(z.Name())
 	if err != nil {
 		return RecordLock{}, err
 	}
 	if slices.ContainsFunc(locks, l.sameRecords) {
-		return RecordLock{}, refuse(LockExists,
+		return RecordLock{}, refusal.New(refusal.LockExists,
 			"The %s records of %s are locked already.", l.Type, l.Name)
 	}
 	locks = append(locks, l)
 	slices.SortFunc(locks, compareLocks)
-	return l, s.StateDir.saveRecordLocks(z.Name(), z.noted(locks))
+	return l, s.saveRecordLocks(z.Name(), z.noted(locks))
 }
 
 // UnlockRecords allows changes of the records of a name and type again.
@@ -110,15 +113,15 @@ func (s *Zones) UnlockRecords(ctx context.Context, zone string, which RecordLock
 	if err != nil {
 		return err
 	}
-	locks, err := s.StateDir.recordLocks(z.Name())
+	locks, err := s.recordLocks(z.Name())
 	if err != nil {
 		return err
 	}
 	i := slices.IndexFunc(locks, l.sameRecords)
 	if i < 0 {
-		return refuse(LockNotFound, "The %s records of %s are not locked.", l.Type, l.Name)
+		return refusal.New(refusal.LockNotFound, "The %s records of %s are not locked.", l.Type, l.Name)
 	}
-	return s.StateDir.saveRecordLocks(z.Name(), z.noted(slices.Delete(locks, i, i+1)))
+	return s.saveRecordLocks(z.Name(), z.noted(slices.Delete(locks, i, i+1)))
 }
 
 // SetRecordLocks replaces the locks of a zone by those that the servers of a cluster keep.
@@ -139,13 +142,13 @@ func (s *Zones) SetRecordLocks(ctx context.Context, name string, locks []RecordL
 		}
 	}
 	slices.SortFunc(checked, compareLocks)
-	return s.StateDir.saveRecordLocks(z.Name(), z.noted(checked))
+	return s.saveRecordLocks(z.Name(), z.noted(checked))
 }
 
 // NoteLockedRecords notes the records of locks that have none noted. Those of a zone file that
 // bindhole cannot read wait for a later start.
 func (s *Zones) NoteLockedRecords(ctx context.Context) error {
-	files, err := os.ReadDir(filepath.Join(s.StateDir.Dir, "locks"))
+	files, err := os.ReadDir(filepath.Join(s.StateDir.Path, "locks"))
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("look for locks: %w", err)
 	}
@@ -164,19 +167,19 @@ func (s *Zones) noteLocked(ctx context.Context, zone string) error {
 		return err
 	}
 	defer unlock()
-	stored, err := s.StateDir.storedLocks(zone)
+	stored, err := s.storedLocks(zone)
 	unnoted := func(l storedLock) bool { return l.Kept == nil }
 	if err != nil || !slices.ContainsFunc(stored, unnoted) {
 		return err
 	}
 	_, z, err := s.load(zone)
-	if _, refused := errors.AsType[*Error](err); refused {
+	if _, refused := errors.AsType[*refusal.Error](err); refused {
 		return nil // the zone is gone, or bindhole cannot read it
 	}
 	if err != nil {
 		return err
 	}
-	return s.StateDir.saveRecordLocks(z.Name(), z.noted(locksOf(stored)))
+	return s.saveRecordLocks(z.Name(), z.noted(locksOf(stored)))
 }
 
 // compareLocks orders locks as they are kept, by name and type.
@@ -264,11 +267,11 @@ func (z *Zone) checkLocked(locks []RecordLock, before []lockedSet, remedy string
 		}
 	}
 	if len(changed) > 0 {
-		return refuse(RecordLocked, "This would change locked records: %s. %s",
+		return refusal.New(refusal.RecordLocked, "This would change locked records: %s. %s",
 			lockNames(changed), remedy)
 	}
 	if len(delegated) > 0 {
-		return refuse(RecordLocked,
+		return refusal.New(refusal.RecordLocked,
 			"This would delegate locked names to other name servers: %s. %s",
 			lockNames(delegated), remedy)
 	}
@@ -289,30 +292,30 @@ func lockNames(locks []RecordLock) string {
 
 // refuseIfLocked keeps a zone with locks from being deleted as a whole.
 func (s *Zones) refuseIfLocked(zone string) error {
-	locks, err := s.StateDir.recordLocks(zone)
+	locks, err := s.recordLocks(zone)
 	if err != nil || len(locks) == 0 {
 		return err
 	}
-	return refuse(RecordLocked, "The zone %s has locks: %s. Unlock them first.",
+	return refusal.New(refusal.RecordLocked, "The zone %s has locks: %s. Unlock them first.",
 		zone, lockNames(locks))
 }
 
 // locksPath is apart from the zone file, so that a restore of an old version
 // cannot bring back or remove a lock.
-func (d StateDir) locksPath(zone string) string {
-	return filepath.Join(d.Dir, "locks", zone+".json")
+func (s *Zones) locksPath(zone string) string {
+	return filepath.Join(s.StateDir.Path, "locks", zone+".json")
 }
 
-func (d StateDir) recordLocks(zone string) ([]RecordLock, error) {
-	stored, err := d.storedLocks(zone)
+func (s *Zones) recordLocks(zone string) ([]RecordLock, error) {
+	stored, err := s.storedLocks(zone)
 	if len(stored) == 0 {
 		return nil, err
 	}
 	return locksOf(stored), nil
 }
 
-func (d StateDir) storedLocks(zone string) ([]storedLock, error) {
-	path := d.locksPath(zone)
+func (s *Zones) storedLocks(zone string) ([]storedLock, error) {
+	path := s.locksPath(zone)
 	data, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
@@ -328,8 +331,8 @@ func (d StateDir) storedLocks(zone string) ([]storedLock, error) {
 }
 
 // saveRecordLocks leaves no file behind for a zone without locks.
-func (d StateDir) saveRecordLocks(zone string, locks []storedLock) error {
-	path := d.locksPath(zone)
+func (s *Zones) saveRecordLocks(zone string, locks []storedLock) error {
+	path := s.locksPath(zone)
 	if len(locks) == 0 {
 		err := os.Remove(path)
 		if errors.Is(err, fs.ErrNotExist) {
@@ -337,5 +340,5 @@ func (d StateDir) saveRecordLocks(zone string, locks []storedLock) error {
 		}
 		return err
 	}
-	return writeState(path, locks)
+	return statedir.WriteJSON(path, locks)
 }

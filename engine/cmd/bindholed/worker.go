@@ -16,12 +16,16 @@ import (
 
 	"bindhole/engine/internal/api"
 	"bindhole/engine/internal/auth"
-	"bindhole/engine/internal/bind"
 	"bindhole/engine/internal/config"
 	"bindhole/engine/internal/courier"
 	"bindhole/engine/internal/helper"
+	"bindhole/engine/internal/namedconf"
+	"bindhole/engine/internal/program"
+	"bindhole/engine/internal/querylog"
 	"bindhole/engine/internal/share"
 	"bindhole/engine/internal/socket"
+	"bindhole/engine/internal/statedir"
+	"bindhole/engine/internal/statschannel"
 	"bindhole/engine/internal/tlscert"
 	"bindhole/engine/internal/worker"
 )
@@ -102,7 +106,7 @@ func loadConfig(path string) (config.Config, error) {
 }
 
 func apiOptions(
-	cfg config.Config, used programs, conf *bind.NamedConf, toHelper *helper.Client,
+	cfg config.Config, used programs, conf *namedconf.Conf, toHelper *helper.Client,
 ) (api.Options, error) {
 	token, err := auth.LoadToken(cfg.Auth.TokenFile)
 	if err != nil {
@@ -116,7 +120,7 @@ func apiOptions(
 	if err != nil {
 		return api.Options{}, err
 	}
-	journal := bind.Journal{
+	journal := querylog.Journal{
 		Path:    "/usr/bin/journalctl",
 		Unit:    cfg.Bind.Service,
 		Account: journalReader,
@@ -129,10 +133,10 @@ func apiOptions(
 		Conf:           conf,
 		Zones:          zones,
 		Journal:        journal,
-		Traffic:        &bind.Traffic{},
-		Pending:        bind.NewPending(filepath.Join(cfg.StateDir, "pending.json")),
+		Traffic:        &statschannel.Traffic{},
+		Pending:        statedir.NewPending(filepath.Join(cfg.StateDir, "pending.json")),
 		StatisticsPort: cfg.Bind.StatisticsPort,
-		Dig:            bind.Dig{Path: cfg.Bind.Dig, Account: used.account},
+		Dig:            program.Dig{Path: cfg.Bind.Dig, Account: used.account},
 		Token:          token,
 		RemoteToken:    cfg.Auth.RemoteToken,
 		Password:       cfg.Auth.PasswordHash,

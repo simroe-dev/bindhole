@@ -9,6 +9,7 @@ $ make build            # web/dist embedded into bin/bindholed
 $ make dist             # build, then the files of a release into bin/release
 $ make test-engine      # gofmt + go vet + go test in a golang container
 $ make test-web         # eslint + prettier + vue-tsc + vitest in a node container
+$ make web-answers      # writes the API's answers for the type check of the web UI
 $ make lint-shell       # shellcheck over the installer and its tests
 $ make test-installer   # installs, upgrades and removes bindhole in a container
 $ make e2e              # installs it in a container, and uses it from another one
@@ -26,6 +27,11 @@ Override the runtime with `make CONTAINER=docker <target>`. That works for all t
 as they start a container with systemd, or a machine. The first two and `make e2e` use Debian 13, unless you name another system, like
 `make e2e TEST_IMAGE=fedora:latest`. Cache volumes (`bindhole-gocache`, `bindhole-gomod`,
 `bindhole-nodemodules`) keep repeat runs fast; `make distclean` removes them.
+
+`web/tests/api-answers.ts` has answers of the API with the types that the UI expects of
+them, and `web/tests/record-types.ts` the engine's record types. A test of the engine fails
+when they are out of date: run `make web-answers`, and change `web/src` until `make test-web`
+passes.
 
 [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) is a workflow for GitHub Actions
 that runs all of these tests, on the newest release of each system that the installer

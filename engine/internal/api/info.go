@@ -4,7 +4,7 @@ import (
 	"net/http"
 	"time"
 
-	"bindhole/engine/internal/bind"
+	"bindhole/engine/internal/statedir"
 )
 
 func (s *handlers) info(w http.ResponseWriter, r *http.Request) {
@@ -18,9 +18,9 @@ func (s *handlers) info(w http.ResponseWriter, r *http.Request) {
 		waiting = s.cluster.Waiting()
 	}
 	writeJSON(w, http.StatusOK, struct {
-		Version string      `json:"version"`
-		Named   namedStatus `json:"named"`
-		Pending bind.Need   `json:"pending"` // before named uses all changes
+		Version string        `json:"version"`
+		Named   namedStatus   `json:"named"`
+		Pending statedir.Need `json:"pending"` // before named uses all changes
 		// Waiting are changes of other servers of a cluster that wait for an apply here.
 		Waiting []string `json:"waiting,omitempty"`
 	}{s.version, st, s.pending.Get(boot), waiting})

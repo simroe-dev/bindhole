@@ -11,20 +11,23 @@ import (
 	"strings"
 	"time"
 
-	"bindhole/engine/internal/bind"
+	"bindhole/engine/internal/program"
+	"bindhole/engine/internal/querylog"
+	"bindhole/engine/internal/statedir"
+	"bindhole/engine/internal/statschannel"
 )
 
 type statisticsAnswer struct {
-	Enabled          bool         `json:"enabled"`
-	Error            string       `json:"error,omitempty"` // why there are no counts
-	*bind.Statistics              // left out if named has none to give
-	History          []bind.Point `json:"history"`
+	Enabled                bool                 `json:"enabled"`
+	Error                  string               `json:"error,omitempty"` // why there are no counts
+	*statschannel.Snapshot                      // left out if named has none to give
+	History                []statschannel.Point `json:"history"`
 }
 
 type queryLogAnswer struct {
-	Enabled bool         `json:"enabled"`
-	Error   string       `json:"error,omitempty"`
-	Queries []bind.Query `json:"queries"`
+	Enabled bool             `json:"enabled"`
+	Error   string           `json:"error,omitempty"`
+	Queries []querylog.Query `json:"queries"`
 }
 
 // getStatistics answers with status 200 even if named gives no counts, as the
@@ -40,12 +43,12 @@ func (s *handlers) getStatistics(w http.ResponseWriter, r *http.Request) {
 		History: s.traffic.Points(zoneParam(r)),
 	}
 	if answer.Enabled {
-		stats, err := bind.ReadStatistics(r.Context(), port)
+		stats, err := statschannel.Read(r.Context(), port)
 		if err != nil {
 			answer.Error = err.Error()
 		} else {
 			addQuietZones(stats, zones)
-			answer.Statistics = &stats
+			answer.Snapshot = &stats
 		}
 	}
 	writeJSON(w, http.StatusOK, answer)
@@ -53,10 +56,10 @@ func (s *handlers) getStatistics(w http.ResponseWriter, r *http.Request) {
 
 // addQuietZones gives the counted zones without any query a count of zero, as
 // named does not mention them.
-func addQuietZones(stats bind.Statistics, zones []string) {
+func addQuietZones(stats statschannel.Snapshot, zones []string) {
 	for _, zone := range zones {
 		if _, ok := stats.Zones[zone]; !ok {
-			stats.Zones[zone] = bind.ZoneCounts{Types: map[string]uint64{}}
+			stats.Zones[zone] = statschannel.ZoneCounts{Types: map[string]uint64{}}
 		}
 	}
 }
@@ -93,13 +96,13 @@ func (s *handlers) setStatistics(w http.ResponseWriter, r *http.Request) {
 		bindError(w, r, err)
 		return
 	}
-	s.changed(bind.NeedsReconfig)
+	s.changed(statedir.NeedsReconfig)
 	start := time.Now()
 	if err := s.named.Reconfig(ctx); err != nil {
 		writeError(w, http.StatusBadGateway, "command_failed", err.Error())
 		return
 	}
-	s.applied(ctx, bind.NeedsReconfig, start)
+	s.applied(ctx, statedir.NeedsReconfig, start)
 	// reconfig succeeds even if named cannot open the port.
 	if on {
 		stats, err := waitStatistics(ctx, s.statisticsPort)
@@ -117,10 +120,10 @@ func (s *handlers) setStatistics(w http.ResponseWriter, r *http.Request) {
 }
 
 // waitStatistics gives named a moment to open the statistics port.
-func waitStatistics(ctx context.Context, port uint16) (stats bind.Statistics, err error) {
+func waitStatistics(ctx context.Context, port uint16) (stats statschannel.Snapshot, err error) {
 	for attempt := range 5 {
 		time.Sleep(time.Duration(attempt) * 100 * time.Millisecond)
-		if stats, err = bind.ReadStatistics(ctx, port); err == nil {
+		if stats, err = statschannel.Read(ctx, port); err == nil {
 			break
 		}
 	}
@@ -133,7 +136,7 @@ func (s *handlers) getQueryLog(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid_limit", err.Error())
 		return
 	}
-	answer := queryLogAnswer{Queries: []bind.Query{}}
+	answer := queryLogAnswer{Queries: []querylog.Query{}}
 	if status, err := s.named.Status(r.Context()); err != nil {
 		answer.Error = err.Error()
 	} else {
@@ -165,7 +168,7 @@ func (s *handlers) setQueryLog(w http.ResponseWriter, r *http.Request) {
 		bindError(w, r, err)
 		return
 	}
-	if err := s.named.SetQueryLog(ctx, bind.QueryLog{Enabled: on}); err != nil {
+	if err := s.named.SetQueryLog(ctx, program.QueryLog{Enabled: on}); err != nil {
 		// Else named.conf would switch the log at the next start, although this failed.
 		if undo := s.writeQueryLog(ctx, before.Values["querylog"]); undo != nil {
 			slog.Error("cannot put querylog back in named.conf", "error", undo)

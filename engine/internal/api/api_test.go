@@ -17,7 +17,9 @@ import (
 	"time"
 
 	"bindhole/engine/internal/auth"
-	"bindhole/engine/internal/bind"
+	"bindhole/engine/internal/program"
+	"bindhole/engine/internal/statedir"
+	"bindhole/engine/internal/statschannel"
 )
 
 const (
@@ -33,11 +35,11 @@ type fakeNamed struct {
 	queryLogging bool
 }
 
-func (f *fakeNamed) Status(context.Context) (bind.Status, error) {
+func (f *fakeNamed) Status(context.Context) (program.Status, error) {
 	if f.err != nil {
-		return bind.Status{}, f.err
+		return program.Status{}, f.err
 	}
-	return bind.Status{Version: "BIND 9.18.49", Zones: 103, AutomaticZones: 98, LastReload: "done",
+	return program.Status{Version: "BIND 9.18.49", Zones: 103, AutomaticZones: 98, LastReload: "done",
 		QueryLogging: f.queryLogging}, nil
 }
 
@@ -56,7 +58,7 @@ func (f *fakeNamed) Restart(context.Context) error {
 	return f.err
 }
 
-func (f *fakeNamed) SetQueryLog(_ context.Context, want bind.QueryLog) error {
+func (f *fakeNamed) SetQueryLog(_ context.Context, want program.QueryLog) error {
 	f.calls = append(f.calls, fmt.Sprint("querylog ", want.Enabled))
 	f.queryLogging = want.Enabled
 	return f.err
@@ -75,8 +77,8 @@ func options(t *testing.T) Options {
 		Named:          &fakeNamed{},
 		Conf:           zones.Conf,
 		Zones:          zones,
-		Traffic:        &bind.Traffic{},
-		Pending:        &bind.Pending{},
+		Traffic:        &statschannel.Traffic{},
+		Pending:        &statedir.Pending{},
 		Token:          testToken,
 		Password:       hash,
 		SavePassword:   func(context.Context, auth.Role, auth.Hash) error { return nil },

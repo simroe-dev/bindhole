@@ -12,6 +12,8 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"bindhole/engine/internal/refusal"
 )
 
 // Record is a resource record of a zone.
@@ -478,6 +480,20 @@ func checkDigest(rec record) error {
 	if size == 0 || len(rec.Data[n-1]) == 2*size {
 		return nil
 	}
-	return refuse(InvalidRecord, "Wrong %s: with %s %s, it has %d hex digits, not %d.",
+	return refusal.New(refusal.InvalidRecord, "Wrong %s: with %s %s, it has %d hex digits, not %d.",
 		list[n-1].label, list[n-2].label, rec.Data[n-2], 2*size, len(rec.Data[n-1]))
+}
+
+// Question checks a name of a zone and a record type for a query, and returns the full name
+// and the type as dig takes them.
+func Question(zone, name, rtype string) (owner, asked string, err error) {
+	asked = strings.ToUpper(rtype)
+	if _, ok := fields[asked]; !ok {
+		return "", "", refusal.New(refusal.InvalidRecord, "bindhole cannot ask for the type %q.", asked)
+	}
+	owner, err = checkOwner(name, zone+".")
+	if err != nil {
+		return "", "", refusal.New(refusal.InvalidRecord, "Wrong name: %v.", err)
+	}
+	return owner, asked, nil
 }

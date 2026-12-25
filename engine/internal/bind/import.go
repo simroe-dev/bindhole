@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"strings"
+
+	"bindhole/engine/internal/refusal"
 )
 
 // Import makes a new zone from the text of a zone file, such as one of another
@@ -38,14 +40,14 @@ func (s *Zones) Export(name string) (zone, text string, err error) {
 	if err != nil {
 		return "", "", err
 	}
-	return z.Name(), f.text, nil
+	return z.Name(), f.Text, nil
 }
 
 // importError blames what stops an import on the upload, not on a zone here.
 func importError(err error) error {
-	if refused, ok := errors.AsType[*Error](err); ok {
+	if refused, ok := errors.AsType[*refusal.Error](err); ok {
 		reason := strings.TrimSuffix(refused.Message, ".")
-		return refuse(InvalidZone, "Cannot import the file: %s.", reason)
+		return refusal.New(refusal.InvalidZone, "Cannot import the file: %s.", reason)
 	}
 	return err
 }
@@ -68,7 +70,7 @@ func rebuild(source *Zone) (*Zone, error) {
 		return nil, err
 	}
 	if len(z.Records("@", "NS")) == 0 {
-		return nil, refuse(InvalidZone, "The zone needs an NS record for its own name, which is @.")
+		return nil, refusal.New(refusal.InvalidZone, "The zone needs an NS record for its own name, which is @.")
 	}
 	return z, nil
 }
@@ -85,15 +87,15 @@ func (z *Zone) accept(source *Zone) ([]record, error) {
 		}
 		line := source.entries[rec.entry].line
 		if rec.ReadOnly {
-			return nil, refuse(InvalidZone, "line %d: bindhole cannot write this %s record", line, rec.Type)
+			return nil, refusal.New(refusal.InvalidZone, "line %d: bindhole cannot write this %s record", line, rec.Type)
 		}
 		next, err := z.check(rec.Record, record{})
 		if err != nil {
-			return nil, refuse(InvalidZone, "line %d: %v", line, err)
+			return nil, refusal.New(refusal.InvalidZone, "line %d: %v", line, err)
 		}
 		set := strings.ToLower(next.name) + " " + next.Type
 		if ttl, ok := ttls[set]; ok && ttl != next.ttl {
-			return nil, refuse(InvalidZone, "line %d: %s %s has the TTLs %d and %d, but needs one",
+			return nil, refusal.New(refusal.InvalidZone, "line %d: %s %s has the TTLs %d and %d, but needs one",
 				line, rec.Name, rec.Type, ttl, next.ttl)
 		}
 		ttls[set] = next.ttl

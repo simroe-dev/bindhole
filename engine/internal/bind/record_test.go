@@ -3,6 +3,8 @@ package bind
 import (
 	"strings"
 	"testing"
+
+	"bindhole/engine/internal/refusal"
 )
 
 // What users can enter, and what the zone gets.
@@ -120,7 +122,7 @@ func TestInputRejects(t *testing.T) {
 	} {
 		z := mustParse(t, head)
 		_, err := z.Add(rr(tc.in))
-		wantError(t, tc.in, err, InvalidRecord, tc.message)
+		wantError(t, tc.in, err, refusal.InvalidRecord, tc.message)
 	}
 
 	for _, r := range []Record{
@@ -147,7 +149,7 @@ func TestInputRejects(t *testing.T) {
 	} {
 		z := mustParse(t, head)
 		_, err := z.Add(r)
-		wantError(t, r.String(), err, InvalidRecord, "")
+		wantError(t, r.String(), err, refusal.InvalidRecord, "")
 		if got := join(z.entries); got != head {
 			t.Errorf("%q has changed the zone:\n%s", r, got)
 		}

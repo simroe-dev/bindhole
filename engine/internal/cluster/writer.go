@@ -1,6 +1,8 @@
 package cluster
 
-import "encoding/json"
+import (
+	"encoding/json"
+)
 
 // Writer writes to a zone as a server whose files show only part of what the others have
 // written. What it writes over without having seen it is listed as a conflict.

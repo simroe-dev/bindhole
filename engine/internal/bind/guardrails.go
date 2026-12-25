@@ -9,6 +9,9 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"bindhole/engine/internal/querylog"
+	"bindhole/engine/internal/refusal"
 )
 
 const (
@@ -44,7 +47,7 @@ func (s *Zones) checkGuardrails(ctx context.Context, before, after *Zone) error 
 	if len(broken) == 0 {
 		return nil
 	}
-	return refuse(Guardrail, "%s Confirm the change to make it anyway.", strings.Join(broken, " "))
+	return refusal.New(refusal.Guardrail, "%s Confirm the change to make it anyway.", strings.Join(broken, " "))
 }
 
 // sentence says what breaks one guardrail, or nothing.
@@ -280,7 +283,7 @@ func quoted(name string) string {
 }
 
 // concerns reports whether a query is for what this set answers.
-func (c queryCheck) concerns(set removedSet, q Query) bool {
+func (c queryCheck) concerns(set removedSet, q querylog.Query) bool {
 	name := strings.ToLower(q.Name) + "."
 	switch {
 	case c.isCut(set):
@@ -295,7 +298,7 @@ func (c queryCheck) concerns(set removedSet, q Query) bool {
 
 // inUse reports whether a query still counts: from a client, and recent enough that a resolver
 // may ask again. The window is that of Route 53.
-func (c queryCheck) inUse(set removedSet, q Query) bool {
+func (c queryCheck) inUse(set removedSet, q querylog.Query) bool {
 	addr, err := netip.ParseAddr(q.Client)
 	if err == nil && (addr.Unmap().IsLoopback() || addr.Unmap() == c.own) {
 		return false // like Test a record
@@ -305,10 +308,10 @@ func (c queryCheck) inUse(set removedSet, q Query) bool {
 }
 
 // asked describes the sets that have a query that counts, with the newest one.
-func (c queryCheck) asked(sets []removedSet, zone string, queries []Query) []string {
+func (c queryCheck) asked(sets []removedSet, zone string, queries []querylog.Query) []string {
 	var asked []string
 	for _, set := range sets {
-		i := slices.IndexFunc(queries, func(q Query) bool { return c.inUse(set, q) })
+		i := slices.IndexFunc(queries, func(q querylog.Query) bool { return c.inUse(set, q) })
 		if i >= 0 {
 			q := queries[i]
 			asked = append(asked, fmt.Sprintf("%s %s (%s, %s)",
@@ -355,8 +358,10 @@ func (s *Zones) stillQueried(ctx context.Context, before, after *Zone) []string 
 
 // searchQueries reads the lines of the last hour that match the patterns, and reports whether
 // those are all of them.
-func (s *Zones) searchQueries(ctx context.Context, patterns []string) ([]Query, bool, error) {
-	var queries []Query
+func (s *Zones) searchQueries(
+	ctx context.Context, patterns []string,
+) ([]querylog.Query, bool, error) {
+	var queries []querylog.Query
 	complete := true
 	for _, pattern := range patterns {
 		found, err := s.Journal.Recent(ctx, pattern, maxLogMatches)

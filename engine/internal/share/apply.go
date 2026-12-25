@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"maps"
+	"os"
 	"reflect"
 	"slices"
 	"strconv"
@@ -16,6 +18,10 @@ import (
 	"bindhole/engine/internal/auth"
 	"bindhole/engine/internal/bind"
 	"bindhole/engine/internal/cluster"
+	"bindhole/engine/internal/namedconf"
+	"bindhole/engine/internal/program"
+	"bindhole/engine/internal/refusal"
+	"bindhole/engine/internal/statedir"
 )
 
 // How long named gets to load a changed zone, checked every checkEvery.
@@ -40,9 +46,28 @@ func (s *Share) apply(ctx context.Context) error {
 	}
 	passwords := s.newPasswords()
 	unread, err := s.applyFiles(ctx)
+	err = errors.Join(err, s.forgetDeleted())
 	s.mu.Unlock()
 	// Without mu, as named can take long, and publishing and the others must not wait.
 	return errors.Join(err, s.use(ctx, unread), s.setPasswords(ctx, passwords))
+}
+
+// forgetDeleted drops the records of the zones that are deleted and have no file here, so
+// that this server cannot lock a name in one of them any more. The caller holds mu.
+func (s *Share) forgetDeleted() error {
+	forgot := false
+	for zone := range s.node.State.Zones {
+		if _, published := s.kept.Published[zone]; published {
+			continue
+		}
+		if _, err := os.Lstat(s.Zones.File(zone)); errors.Is(err, fs.ErrNotExist) {
+			forgot = s.node.Forget(zone) || forgot
+		}
+	}
+	if !forgot {
+		return nil
+	}
+	return s.save()
 }
 
 // applyFiles writes the files, and returns what named has to read then. A zone with changes
@@ -90,7 +115,7 @@ func (s *Share) blocked(ctx context.Context) bool {
 	if status, err := s.Named.Status(ctx); err == nil {
 		boot = status.BootTime
 	}
-	return s.Pending.Has(bind.NeedsReconfig, boot)
+	return s.Pending.Has(statedir.NeedsReconfig, boot)
 }
 
 // applyZone brings one zone up to the state; files are the zones with a file here.
@@ -149,7 +174,7 @@ func (s *Share) adopt(
 		return err
 	}
 	z, err := s.Zones.Adopt(ctx, zone, want)
-	if refused, ok := errors.AsType[*bind.Error](err); ok && refused.Key == bind.ZoneExists {
+	if refused, ok := errors.AsType[*refusal.Error](err); ok && refused.Key == refusal.ZoneExists {
 		return bind.ErrEdited
 	}
 	if err != nil {
@@ -189,8 +214,8 @@ func (s *Share) mirrorView(
 }
 
 func isRejected(err error) bool {
-	refused, ok := errors.AsType[*bind.Error](err)
-	return ok && refused.Key == bind.ZoneRejected
+	refused, ok := errors.AsType[*refusal.Error](err)
+	return ok && refused.Key == refusal.ZoneRejected
 }
 
 // written notes that the file of a zone holds now what the cluster has, and sets its locks.
@@ -375,7 +400,7 @@ func (s *Share) setOptions(
 
 // newOptions are the values that other servers have set, but for those changed here and not
 // applied yet.
-func (s *Share) newOptions(options *bind.Options) (map[string]json.RawMessage, error) {
+func (s *Share) newOptions(options *namedconf.Options) (map[string]json.RawMessage, error) {
 	values := map[string]json.RawMessage{}
 	for _, name := range sharedOptions {
 		r, ok := s.node.State.Global.Registers[optionKey+name]
@@ -401,7 +426,7 @@ func (s *Share) newOptions(options *bind.Options) (map[string]json.RawMessage, e
 }
 
 // keptOwn notes an option that stays as it is here although the cluster has another value.
-func (s *Share) keptOwn(options *bind.Options, name string, differs bool) {
+func (s *Share) keptOwn(options *namedconf.Options, name string, differs bool) {
 	if entry, unaddable := options.Unaddable(name); unaddable && differs {
 		s.problems["option "+name] = fmt.Sprintf("This server keeps its own %s, as bindhole "+
 			"cannot set its entry %s on the others.", name, entry)
@@ -502,7 +527,7 @@ func (s *Share) serves(ctx context.Context, zone string, serial uint32) error {
 	want := strconv.FormatUint(uint64(serial), 10)
 	var asked error
 	for range checkTimes {
-		answer, err := s.Dig.Ask(ctx, s.Conf.LocalAddress(), zone, "@", "SOA")
+		answer, err := s.Dig.Ask(ctx, s.Conf.LocalAddress(), zone+".", "SOA")
 		if err == nil && hasSerial(answer, want) {
 			return nil
 		}
@@ -516,8 +541,8 @@ func (s *Share) serves(ctx context.Context, zone string, serial uint32) error {
 	return errors.Join(fmt.Errorf("named does not serve serial %s yet", want), asked)
 }
 
-func hasSerial(answer bind.Answer, serial string) bool {
-	return slices.ContainsFunc(answer.Records, func(r bind.Answered) bool {
+func hasSerial(answer program.Answer, serial string) bool {
+	return slices.ContainsFunc(answer.Records, func(r program.Answered) bool {
 		fields := strings.Fields(r.Data)
 		return r.Type == "SOA" && len(fields) > 2 && fields[2] == serial
 	})

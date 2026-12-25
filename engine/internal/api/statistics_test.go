@@ -13,7 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"bindhole/engine/internal/bind"
+	"bindhole/engine/internal/querylog"
+	"bindhole/engine/internal/statschannel"
 )
 
 // statsChannel stands in for the statistics channel of named, which has no
@@ -46,8 +47,8 @@ type statisticsBody struct {
 	Enabled bool
 	Error   string
 	Queries *uint64
-	Zones   map[string]bind.ZoneCounts
-	History []bind.Point
+	Zones   map[string]statschannel.ZoneCounts
+	History []statschannel.Point
 }
 
 func TestStatisticsSwitch(t *testing.T) {
@@ -91,9 +92,9 @@ func TestStatisticsHistory(t *testing.T) {
 	o := options(t)
 	at := time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
 	for i, n := range []uint64{5, 8} {
-		zones := map[string]bind.ZoneCounts{"example.test": {Queries: n - 4}}
-		sample := bind.Statistics{Queries: n, Zones: zones}
-		o.Traffic.Add(at.Add(time.Duration(i)*bind.SampleEvery), sample)
+		zones := map[string]statschannel.ZoneCounts{"example.test": {Queries: n - 4}}
+		sample := statschannel.Snapshot{Queries: n, Zones: zones}
+		o.Traffic.Add(at.Add(time.Duration(i)*statschannel.SampleEvery), sample)
 	}
 	c := newClient(t, serve(t, o))
 	c.mustLogin(testPassword)
@@ -142,14 +143,14 @@ func journal(t *testing.T, o *Options, stdout string) string {
 	args := filepath.Join(t.TempDir(), "args")
 	t.Setenv("FAKE_JOURNAL_ARGS", args)
 	t.Setenv("FAKE_JOURNAL_STDOUT", stdout)
-	o.Journal = bind.Journal{Path: path, Unit: "named"}
+	o.Journal = querylog.Journal{Path: path, Unit: "named"}
 	return args
 }
 
 type queryLogBody struct {
 	Enabled bool
 	Error   string
-	Queries []bind.Query
+	Queries []querylog.Query
 }
 
 func TestQueryLog(t *testing.T) {

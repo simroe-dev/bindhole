@@ -92,17 +92,19 @@ export function serve(more: Record<string, unknown> = {}) {
   return { answers, changes };
 }
 
-/** What bindholed says that BIND has to do, as in engine/internal/api. */
-function pendingAfter(
+/** What bindholed says that BIND has to do, see contract.test.ts. */
+export function pendingAfter(
   request: string,
   before: Info["pending"],
 ): Info["pending"] {
-  if (request === "POST /bind/reload") return "";
-  const keeps = /^GET|\/auth|\/locks|\/cluster\/invite|\/cluster\/members/;
-  if (keeps.test(request) || request.startsWith("DELETE /cluster"))
-    return before;
+  if (/^POST \/bind\/(reload|restart)$/.test(request)) return "";
+  // The statistics switch runs a reconfig itself, which covers no reload.
+  if (/^(POST \/bind\/reconfig|PUT \/statistics)$/.test(request))
+    return before === "reload" ? "reload" : "";
+  const keeps = /^GET|\/auth|\/locks|\/cluster\/|\/zone-defaults$|\/querylog$/;
+  if (keeps.test(request)) return before;
   const reconfig = /^(PUT \/config|DELETE \/zones\/[^/]*$)/.test(request);
-  return reconfig && before === "" ? "reconfig" : "reload";
+  return reconfig && before !== "reload" ? "reconfig" : "reload";
 }
 
 let app: App | undefined;

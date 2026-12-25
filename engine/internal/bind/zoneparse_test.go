@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"bindhole/engine/internal/refusal"
 )
 
 // head is the start of most zones in these tests. It has three lines.
@@ -38,7 +40,7 @@ func mustParse(t *testing.T, text string) *Zone {
 // Exemption: compares message text, as the web UI shows the message to the user.
 func wantError(t *testing.T, what string, err error, key, message string) {
 	t.Helper()
-	refused, ok := errors.AsType[*Error](err)
+	refused, ok := errors.AsType[*refusal.Error](err)
 	if !ok || refused.Key != key || !strings.Contains(refused.Message, message) {
 		t.Errorf("%s:\ngot  %v\nwant %s: %s", what, err, key, message)
 	}
@@ -194,7 +196,7 @@ func TestTTL(t *testing.T) {
 		"a 9 A 192.0.2.1\na 0 A 192.0.2.2\n@ SOA . . 1 2 3 4 5\n": "line 3: a record without a TTL, and no $TTL before it",
 	} {
 		_, err := parseZone("example.test.", text)
-		wantError(t, text, err, ZoneUnsupported, message)
+		wantError(t, text, err, refusal.ZoneUnsupported, message)
 	}
 }
 
@@ -235,7 +237,7 @@ func TestParseRejects(t *testing.T) {
 		{"@ SOA ns hostmaster 1 2 3 4 5", "line 4: a second SOA record"},
 	} {
 		_, err := parseZone("example.test.", head+tc.text)
-		wantError(t, tc.text, err, ZoneUnsupported, tc.message)
+		wantError(t, tc.text, err, refusal.ZoneUnsupported, tc.message)
 	}
 
 	for _, tc := range []struct{ text, message string }{
@@ -251,7 +253,7 @@ func TestParseRejects(t *testing.T) {
 		{"@ SOA ns hostmaster 1 2 3 4 2147483648", "line 1: the TTL 2147483648 is too large"},
 	} {
 		_, err := parseZone("example.test.", tc.text)
-		wantError(t, tc.text, err, ZoneUnsupported, tc.message)
+		wantError(t, tc.text, err, refusal.ZoneUnsupported, tc.message)
 	}
 }
 
@@ -285,9 +287,9 @@ func TestReadOnlyRecords(t *testing.T) {
 			t.Errorf("%s: ReadOnly is false", text)
 		}
 		_, err := z.Remove(records[0].ID)
-		wantError(t, text, err, RecordReadOnly, "bindhole cannot edit this "+records[0].Type+" record")
+		wantError(t, text, err, refusal.RecordReadOnly, "bindhole cannot edit this "+records[0].Type+" record")
 		_, err = z.Replace(records[0].ID, Record{Name: "www", Type: "A", Data: []string{"192.0.2.1"}})
-		wantError(t, text, err, RecordReadOnly, "bindhole cannot edit this "+records[0].Type+" record")
+		wantError(t, text, err, refusal.RecordReadOnly, "bindhole cannot edit this "+records[0].Type+" record")
 	}
 }
 

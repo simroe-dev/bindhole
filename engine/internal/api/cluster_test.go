@@ -13,7 +13,9 @@ import (
 	"bindhole/engine/internal/bind"
 	"bindhole/engine/internal/cluster"
 	"bindhole/engine/internal/courier"
+	"bindhole/engine/internal/refusal"
 	"bindhole/engine/internal/share"
+	"bindhole/engine/internal/statedir"
 )
 
 // fakeCluster notes what the routes of a cluster ask.
@@ -29,7 +31,7 @@ func (f *fakeCluster) ExpectSync(ticket string) error { return f.expect(ticket) 
 
 func (f *fakeCluster) expect(ticket string) error {
 	if f.ticket != "" && ticket != f.ticket {
-		return &bind.Error{Key: share.Refused, Message: "no ticket"}
+		return &refusal.Error{Key: share.Refused, Message: "no ticket"}
 	}
 	return nil
 }
@@ -39,9 +41,9 @@ func (f *fakeCluster) Waiting() []string     { return []string{"example.test"} }
 
 func (f *fakeCluster) UseConflict(
 	_ context.Context, id string, _ *bind.Zones,
-) (bind.Need, error) {
+) (statedir.Need, error) {
 	f.calls = append(f.calls, "use "+id)
-	return bind.NeedsReload, nil
+	return statedir.NeedsReload, nil
 }
 
 func (f *fakeCluster) DismissConflict(id string) error {
@@ -57,7 +59,7 @@ func (f *fakeCluster) Invite(_ context.Context, url string) (string, time.Time, 
 
 func (f *fakeCluster) Join(_ context.Context, r share.JoinRequest) (share.Preview, error) {
 	f.calls = append(f.calls, "join "+r.Join)
-	return share.Preview{}, &bind.Error{Key: share.Unreachable, Message: "no answer"}
+	return share.Preview{}, &refusal.Error{Key: share.Unreachable, Message: "no answer"}
 }
 
 func (f *fakeCluster) Leave(context.Context) error {
@@ -77,7 +79,7 @@ func (f *fakeCluster) AnswerJoin(body []byte, client netip.Addr) ([]byte, error)
 
 func (f *fakeCluster) AnswerSync(body []byte) ([]byte, error) {
 	if f.refuse {
-		return nil, &bind.Error{Key: share.Refused, Message: "no"}
+		return nil, &refusal.Error{Key: share.Refused, Message: "no"}
 	}
 	f.calls = append(f.calls, "answer sync "+string(body))
 	return []byte(`{"box":""}`), nil

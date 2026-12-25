@@ -9,9 +9,9 @@ import (
 	"path/filepath"
 
 	"bindhole/engine/internal/auth"
-	"bindhole/engine/internal/bind"
 	"bindhole/engine/internal/config"
 	"bindhole/engine/internal/helper"
+	"bindhole/engine/internal/program"
 	"bindhole/engine/internal/socket"
 )
 
@@ -37,7 +37,7 @@ func runHelper(ctx context.Context, configPath string, at sockets) error {
 		return errors.Join(err, ports.Close())
 	}
 	server := &helper.Server{
-		Restart: bind.Service{Systemctl: "/usr/bin/systemctl", Unit: cfg.Bind.Service}.Restart,
+		Restart: program.Service{Systemctl: "/usr/bin/systemctl", Unit: cfg.Bind.Service}.Restart,
 		SavePassword: func(role auth.Role, hash auth.Hash) error {
 			return config.SavePasswordHash(configPath, role, hash)
 		},

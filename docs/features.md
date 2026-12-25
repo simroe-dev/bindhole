@@ -5,8 +5,10 @@ What these do, in the web UI and in the [REST API](api.md).
 ## History and backups
 
 Before each change of a zone file or of `named.conf`, the old file goes to
-`/var/lib/bindhole/backups/`. A name has the zone, or the file of `named.conf`, and the
-time in UTC, like `example.com-20261222T142501.123456Z`. Only root can read them.
+`/var/lib/bindhole/backups/`. A name has the zone, or the path of a file of `named.conf` with
+`@` for `/`, and the time in UTC, like `example.com-20261222T142501.123456Z` or
+`@etc@bind@named.conf.local-20261222T142501.123456Z`. Only root can read them. Backups of
+`named.conf` from 1.4.0 and before have the name of the file alone.
 
 bindhole keeps the newest 100 of each file. [`keep_versions`](configuration.md) changes that,
 and without it, as in a `bindhole.conf` from before 1.3, bindhole keeps all of them.
@@ -404,6 +406,11 @@ half-done edits stay where they are. Locks, defaults and passwords are shared at
 other servers apply what arrives by themselves, but a zone with changes that are not applied
 there waits for them, and the web UI says so. All servers give a zone the same serial.
 
+A zone too large for one message, with tens of thousands of records, goes in pieces, and the
+other server takes it once it has all of them. A server on 1.4.0 or older cannot take such a
+zone, and says that the servers run different versions. Until it is updated, other changes may
+not reach it either.
+
 A zone is deleted on the other servers only if you delete it with bindhole. A zone file that is
 gone for another reason, such as a disk that is not mounted, deletes nothing: the others keep
 the zone, and the Servers page says so. So delete a zone with bindhole, not by hand.
@@ -412,7 +419,7 @@ the zone, and the Servers page says so. So delete a zone with bindhole, not by h
 
 Where two servers change the same records without knowing of each other, the later change
 wins. The other one is listed under Settings, Servers, with "Use this one instead" and
-"Dismiss". In the same way:
+"Dismiss". Dismissing it drops its value on all servers. In the same way:
 
 - A lock holds against changes by servers that did not know of it yet.
 - Deleting a zone holds against changes that the deleting server had not seen.

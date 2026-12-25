@@ -1,6 +1,8 @@
 package api
 
-import "testing"
+import (
+	"testing"
+)
 
 func TestKnownHost(t *testing.T) {
 	s := newGate(Options{Hosts: []string{"ns1", "NS1.Example.com.", "dns.example.net"}})

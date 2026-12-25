@@ -4,6 +4,8 @@ import (
 	"errors"
 	"slices"
 	"strings"
+
+	"bindhole/engine/internal/refusal"
 )
 
 const maxBatch = 1000 // records in one batch, as in Route 53
@@ -108,14 +110,14 @@ func (b *batch) runDraft(changes []Change) error {
 
 func checkSize(changes []Change) error {
 	if len(changes) == 0 {
-		return refuse(InvalidBatch, "The batch has no changes.")
+		return refusal.New(refusal.InvalidBatch, "The batch has no changes.")
 	}
 	n := 0
 	for _, c := range changes {
 		n += max(1, len(c.Records))
 	}
 	if n > maxBatch {
-		return refuse(InvalidBatch, "A batch can change at most %d records.", maxBatch)
+		return refusal.New(refusal.InvalidBatch, "A batch can change at most %d records.", maxBatch)
 	}
 	return nil
 }
@@ -169,10 +171,10 @@ func (b *batch) stepFor(i int, c Change) (step, error) {
 func checkFields(c Change) error {
 	a, ok := actions[c.Action]
 	if !ok {
-		return refuse(InvalidBatch, "Unknown action %q. Use create, replace, delete or upsert.", c.Action)
+		return refusal.New(refusal.InvalidBatch, "Unknown action %q. Use create, replace, delete or upsert.", c.Action)
 	}
 	if a.id != (c.ID != "") || a.record != (c.Record != nil) || a.records != (len(c.Records) > 0) {
-		return refuse(InvalidBatch, "The action %q needs %s, and no other field.", c.Action, a.needs)
+		return refusal.New(refusal.InvalidBatch, "The action %q needs %s, and no other field.", c.Action, a.needs)
 	}
 	return nil
 }
@@ -185,7 +187,7 @@ func (b *batch) take(i int, id string) (record, error) {
 	}
 	old := b.z.records[at]
 	if j, ok := b.taken[old.key]; ok {
-		return record{}, refuse(InvalidBatch, "This record is in change %d already.", j+1)
+		return record{}, refusal.New(refusal.InvalidBatch, "This record is in change %d already.", j+1)
 	}
 	b.taken[old.key] = i
 	return old, nil
@@ -214,7 +216,7 @@ func (b *batch) checkUpserts() error {
 	for i, s := range b.steps {
 		for _, rec := range s.about() {
 			if j, ok := upserts[nameTypeOf(rec)]; ok && j != i {
-				return numbered(i, refuse(InvalidBatch,
+				return numbered(i, refusal.New(refusal.InvalidBatch,
 					"Change %d states all %s records of %s, so no other change can be about them.",
 					j+1, rec.Type, relative(rec.name, b.z.name)))
 			}
@@ -227,13 +229,13 @@ func checkSet(records []record) error {
 	seen := map[string]bool{}
 	for _, rec := range records {
 		if !rec.shareTTL(records[0]) {
-			return refuse(InvalidBatch, "The records of an upsert need the same name and type.")
+			return refusal.New(refusal.InvalidBatch, "The records of an upsert need the same name and type.")
 		}
 		if rec.ttl != records[0].ttl {
-			return refuse(InvalidRecord, "The records of an upsert need the same TTL.")
+			return refusal.New(refusal.InvalidRecord, "The records of an upsert need the same TTL.")
 		}
 		if seen[rec.content()] {
-			return refuse(InvalidBatch, "The upsert has the same record twice.")
+			return refusal.New(refusal.InvalidBatch, "The upsert has the same record twice.")
 		}
 		seen[rec.content()] = true
 	}
@@ -397,9 +399,9 @@ func (b *batch) effects() []Effect {
 
 // numbered tells the user which change an error is about.
 func numbered(i int, err error) error {
-	refused, ok := errors.AsType[*Error](err)
+	refused, ok := errors.AsType[*refusal.Error](err)
 	if !ok {
 		return err
 	}
-	return refuse(refused.Key, "Change %d: %s", i+1, refused.Message)
+	return refusal.New(refused.Key, "Change %d: %s", i+1, refused.Message)
 }

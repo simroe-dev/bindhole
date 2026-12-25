@@ -5,6 +5,8 @@ import (
 	"os"
 	"strings"
 	"testing"
+
+	"bindhole/engine/internal/refusal"
 )
 
 const importFile = `; secret comment
@@ -92,7 +94,7 @@ func TestImportRefuses(t *testing.T) {
 	} {
 		s := testZones(t)
 		_, err := s.Import(t.Context(), "example.test", tc.text)
-		wantError(t, tc.what, err, InvalidZone, tc.message)
+		wantError(t, tc.what, err, refusal.InvalidZone, tc.message)
 		wantLines(t, tc.what+": files", files(t, s.Dir), nil)
 		if got, err := os.ReadFile(s.Conf.ZoneConf); err == nil && strings.Contains(string(got), "zone") {
 			t.Errorf("%s: the statements are\n%s", tc.what, got)
@@ -161,7 +163,7 @@ func TestExport(t *testing.T) {
 		t.Errorf("got the zone %q with\n%s\nwant\n%s", zone, text, want)
 	}
 	_, _, err = s.Export("other.test")
-	wantError(t, "export", err, ZoneNotFound, "There is no zone")
+	wantError(t, "export", err, refusal.ZoneNotFound, "There is no zone")
 }
 
 func FuzzRebuild(f *testing.F) {

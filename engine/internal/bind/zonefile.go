@@ -1,3 +1,4 @@
+// Package bind edits the zone files of BIND: their records, locks, history and guardrails.
 package bind
 
 import (
@@ -14,18 +15,24 @@ import (
 	"strings"
 	"time"
 
+	"bindhole/engine/internal/namedconf"
+	"bindhole/engine/internal/program"
+	"bindhole/engine/internal/querylog"
+	"bindhole/engine/internal/refusal"
 	"bindhole/engine/internal/safefile"
+	"bindhole/engine/internal/statedir"
 )
 
 // Zones manages the directory of zone files. example.com is in
 // example.com.zone; other files are left alone.
 type Zones struct {
 	Dir       string
-	StateDir  StateDir
-	Checkzone Checkzone
-	Conf      *NamedConf // gets a statement for each new zone
-	Serial    string     // SerialDate or SerialIncrement
-	Journal   *Journal   // the query log for the guardrails; without it, nothing counts as asked
+	StateDir  statedir.Dir
+	Checkzone program.Checkzone
+	Conf      *namedconf.Conf   // gets a statement for each new zone
+	Serial    string            // SerialDate or SerialIncrement
+	Journal   *querylog.Journal // the query log for guardrails; without it, nothing counts as asked
+	Cache     *Cache            // what reads keep; nil keeps nothing
 
 	confirmed bool             // changes go past the guardrails
 	now       func() time.Time // for the tests
@@ -45,10 +52,10 @@ var zoneForm = regexp.MustCompile(`^[a-z0-9_]([a-z0-9_-]{0,61}[a-z0-9_])?(\.[a-z
 func zoneName(name string) (string, error) {
 	zone := strings.ToLower(strings.TrimSuffix(name, "."))
 	if !zoneForm.MatchString(zone) {
-		return "", refuse(InvalidZone, "%q is not a valid name for a zone. Write other letters than a to z in Punycode (xn--...).", name)
+		return "", refusal.New(refusal.InvalidZone, "%q is not a valid name for a zone. Write other letters than a to z in Punycode (xn--...).", name)
 	}
 	if len(zone) > 200 { // file names have a limit, too
-		return "", refuse(InvalidZone, "The name of the zone is too long.")
+		return "", refusal.New(refusal.InvalidZone, "The name of the zone is too long.")
 	}
 	return zone, nil
 }
@@ -77,9 +84,9 @@ func (s *Zones) List() ([]string, error) {
 func (s *Zones) lock(ctx context.Context, name string) (unlock func(), err error) {
 	zone, err := zoneName(name)
 	if err != nil {
-		return nil, refuse(ZoneNotFound, "There is no zone %q.", name)
+		return nil, refusal.New(refusal.ZoneNotFound, "There is no zone %q.", name)
 	}
-	unlock, err = s.StateDir.lockZone(ctx, zone)
+	unlock, err = s.StateDir.LockZone(ctx, zone)
 	if err != nil {
 		return nil, err
 	}
@@ -91,11 +98,11 @@ func (s *Zones) lock(ctx context.Context, name string) (unlock func(), err error
 }
 
 // readZone reads the file of a zone, if only root can have put it there.
-func (s *Zones) readZone(zone string) (file, error) {
+func (s *Zones) readZone(zone string) (safefile.File, error) {
 	if err := checkLinks(s.File(zone)); err != nil {
-		return file{}, err
+		return safefile.File{}, err
 	}
-	return readFile(s.File(zone))
+	return safefile.Read(s.File(zone))
 }
 
 // maxLinks is as many links to one another as Linux follows.
@@ -146,42 +153,103 @@ func checkDir(dir string) error {
 	return nil
 }
 
-// Get reads a zone.
+// Get reads a zone. Other readers can get the same one, so nobody changes it.
 func (s *Zones) Get(name string) (*Zone, error) {
-	_, z, err := s.load(name)
-	return z, err
+	f, err := s.find(name)
+	if err != nil {
+		return nil, err
+	}
+	return s.Cache.zone(f, func() (*Zone, error) {
+		_, z, err := s.load(f.zone)
+		return z, err
+	})
+}
+
+// Summary returns what a list of zones shows of one.
+func (s *Zones) Summary(name string) (Summary, error) {
+	f, err := s.find(name)
+	if err != nil {
+		return Summary{}, err
+	}
+	return s.Cache.summary(f, func() (Summary, error) {
+		z, err := s.Get(f.zone)
+		if err != nil {
+			return Summary{}, err
+		}
+		return z.Summary(), nil
+	})
+}
+
+// find checks the file of a zone as a read of it does, without reading it.
+func (s *Zones) find(name string) (zoneFile, error) {
+	notFound := refusal.New(refusal.ZoneNotFound, "There is no zone %q.", name)
+	zone, err := zoneName(name)
+	if err != nil {
+		return zoneFile{}, notFound
+	}
+	f := zoneFile{zone: zone, path: s.File(zone)}
+	if err := checkLinks(f.path); err != nil {
+		return zoneFile{}, err
+	}
+	path, err := filepath.EvalSymlinks(f.path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return zoneFile{}, notFound
+	}
+	if err == nil {
+		err = checkJournal(f.path, path)
+	}
+	if err != nil {
+		return zoneFile{}, err
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return zoneFile{}, err
+	}
+	f.id = fileIDOf(info)
+	return f, nil
 }
 
 // Notes returns what is wrong with a zone: named-checkzone's remarks, and a
 // missing statement in named.conf.
-func (s *Zones) Notes(ctx context.Context, z *Zone) []string {
-	path := s.File(z.Name())
-	notes, err := s.Checkzone.Check(ctx, z.Name(), path)
+func (s *Zones) Notes(ctx context.Context, zone string) []string {
+	notes, err := s.checked(ctx, zone)
 	if err != nil && notes == nil {
 		notes = []string{err.Error()}
 	}
-	return append(notes, s.Conf.zoneNotes(ctx, z.Name(), path)...)
+	return append(slices.Clip(notes), s.Conf.ZoneNotes(ctx, zone, s.File(zone))...)
 }
 
-func (s *Zones) load(name string) (file, *Zone, error) {
-	notFound := refuse(ZoneNotFound, "There is no zone %q.", name)
+// checked returns what named-checkzone says of the file of a zone.
+func (s *Zones) checked(ctx context.Context, zone string) ([]string, error) {
+	f, err := s.find(zone)
+	if err != nil {
+		return nil, err
+	}
+	return s.Cache.check(f, func() ([]string, error) {
+		// Others may wait for it, so someone who hangs up does not stop it.
+		return s.Checkzone.Check(context.WithoutCancel(ctx), f.zone, f.path)
+	})
+}
+
+func (s *Zones) load(name string) (safefile.File, *Zone, error) {
+	notFound := refusal.New(refusal.ZoneNotFound, "There is no zone %q.", name)
 	zone, err := zoneName(name)
 	if err != nil {
-		return file{}, nil, notFound
+		return safefile.File{}, nil, notFound
 	}
 	f, err := s.readZone(zone)
 	if errors.Is(err, fs.ErrNotExist) {
-		return file{}, nil, notFound
+		return safefile.File{}, nil, notFound
 	}
 	if err != nil {
-		return file{}, nil, err
+		return safefile.File{}, nil, err
 	}
-	if err := checkJournal(s.File(zone), f.path); err != nil {
-		return file{}, nil, err
+	if err := checkJournal(s.File(zone), f.Path); err != nil {
+		return safefile.File{}, nil, err
 	}
-	z, err := parseZone(zone+".", f.text)
-	if refused, ok := errors.AsType[*Error](err); ok {
-		return file{}, nil, refuse(refused.Key, "bindhole cannot edit %s: %s.", s.File(zone), refused.Message)
+	z, err := parseZone(zone+".", f.Text)
+	if refused, ok := errors.AsType[*refusal.Error](err); ok {
+		return safefile.File{}, nil, refusal.New(refused.Key, "bindhole cannot edit %s: %s.", s.File(zone), refused.Message)
 	}
 	return f, z, err
 }
@@ -193,7 +261,7 @@ func checkJournal(paths ...string) error {
 	for _, path := range paths {
 		_, err := os.Lstat(path + ".jnl")
 		if err == nil {
-			return refuse(ZoneUnsupported, "bindhole cannot edit %s: named has a journal for this zone, %s.jnl, "+
+			return refusal.New(refusal.ZoneUnsupported, "bindhole cannot edit %s: named has a journal for this zone, %s.jnl, "+
 				"and might not load it any more after a change by someone else.", path, path)
 		}
 		if !errors.Is(err, fs.ErrNotExist) {
@@ -234,12 +302,12 @@ func (s *Zones) after(zone string, highest uint32) serialRule {
 
 // createZone serves Create, Import, Adopt and the revival of a deleted zone.
 func (s *Zones) createZone(ctx context.Context, zone string, z *Zone, next serialRule) error {
-	unlock, err := s.StateDir.lockZone(ctx, zone)
+	unlock, err := s.StateDir.LockZone(ctx, zone)
 	if err != nil {
 		return err
 	}
 	defer unlock()
-	exists := refuse(ZoneExists, "There is already a zone %q.", zone)
+	exists := refusal.New(refusal.ZoneExists, "There is already a zone %q.", zone)
 	if _, err := os.Lstat(s.File(zone)); err == nil {
 		return exists
 	}
@@ -260,31 +328,31 @@ func (s *Zones) createZone(ctx context.Context, zone string, z *Zone, next seria
 	if err := checkDir(s.Dir); err != nil {
 		return err
 	}
-	tmp, err := s.writeChecked(ctx, zone, s.Dir, z, forNamed(s.Conf.Account))
+	tmp, err := s.writeChecked(ctx, zone, s.Dir, z, s.Conf.Account.ForNamed())
 	if err != nil {
 		return err
 	}
 	defer os.Remove(tmp)
-	unlockConf, err := s.StateDir.lock(ctx)
+	unlockConf, err := s.StateDir.Lock(ctx)
 	if err != nil {
 		return err
 	}
 	defer unlockConf()
-	statement, err := s.Conf.addZone(ctx, zone, s.File(zone))
+	statement, err := s.Conf.AddZone(ctx, zone, s.File(zone))
 	if err != nil {
 		return err
 	}
-	defer statement.discard()
+	defer statement.Discard()
 	// Locks of a zone that someone removed by hand do not bind a new one.
-	if err := s.StateDir.saveRecordLocks(zone, nil); err != nil {
+	if err := s.saveRecordLocks(zone, nil); err != nil {
 		return err
 	}
-	if err := create(tmp, s.File(zone)); errors.Is(err, fs.ErrExist) {
+	if err := safefile.Link(tmp, s.File(zone)); errors.Is(err, fs.ErrExist) {
 		return exists
 	} else if err != nil {
 		return err
 	}
-	return commitNewZone(func() error { return statement.commit(ctx) }, s.File(zone))
+	return commitNewZone(func() error { return statement.Commit(ctx) }, s.File(zone))
 }
 
 func commitNewZone(commit func() error, file string) error {
@@ -325,7 +393,7 @@ func newZone(name string, soa SOA, defaultTTL uint32, records []Record) (*Zone, 
 		return rec.Type == "NS" && strings.EqualFold(rec.name, name)
 	})
 	if ns < 0 {
-		return nil, refuse(InvalidZone, "The zone needs an NS record for its own name, which is @.")
+		return nil, refusal.New(refusal.InvalidZone, "The zone needs an NS record for its own name, which is @.")
 	}
 	if soa.MName == "" {
 		soa.MName = list[ns].Data[0]
@@ -396,7 +464,7 @@ func (s *Zones) Update(ctx context.Context, name string, change func(*Zone) erro
 	if err != nil {
 		return nil, err
 	}
-	locks, err := s.StateDir.recordLocks(z.Name())
+	locks, err := s.recordLocks(z.Name())
 	if err != nil {
 		return nil, err
 	}
@@ -406,7 +474,8 @@ func (s *Zones) Update(ctx context.Context, name string, change func(*Zone) erro
 	if err := change(z); err != nil {
 		return nil, err
 	}
-	if join(z.entries) == old.text {
+	if join(z.entries) == old.Text {
+		z.unchanged = true
 		return z, nil
 	}
 	// Checked here, so that no kind of change can get around a lock.
@@ -416,7 +485,7 @@ func (s *Zones) Update(ctx context.Context, name string, change func(*Zone) erro
 	if err := z.setSerial(s.nextSerial(z.SOA().Serial)); err != nil {
 		return nil, err
 	}
-	tmp, err := s.writeChecked(ctx, z.Name(), filepath.Dir(old.path), z, accessOf(old))
+	tmp, err := s.writeChecked(ctx, z.Name(), filepath.Dir(old.Path), z, old.Access())
 	if err != nil {
 		return nil, err
 	}
@@ -428,15 +497,19 @@ func (s *Zones) Update(ctx context.Context, name string, change func(*Zone) erro
 	// The locked records are as before, so this holds even if the file is not replaced. It
 	// takes in what someone has changed in them by hand.
 	if len(locks) > 0 {
-		if err := s.StateDir.saveRecordLocks(z.Name(), z.noted(locks)); err != nil {
+		if err := s.saveRecordLocks(z.Name(), z.noted(locks)); err != nil {
 			return nil, err
 		}
 	}
-	if err := s.StateDir.replace(z.Name(), old, tmp); err != nil {
+	if err := s.StateDir.Replace(z.Name(), old, tmp); err != nil {
 		return nil, err
 	}
 	return z, nil
 }
+
+// Unchanged reports whether Update left the file of the zone as it was, so that named has
+// nothing new to read.
+func (z *Zone) Unchanged() bool { return z.unchanged }
 
 // Delete removes a zone from named.conf, then its file, which stays in the
 // backups. It returns the zone as it was.
@@ -465,30 +538,30 @@ func (s *Zones) remove(
 	if err := may(z); err != nil {
 		return nil, err
 	}
-	unlockConf, err := s.StateDir.lock(ctx)
+	unlockConf, err := s.StateDir.Lock(ctx)
 	if err != nil {
 		return nil, err
 	}
 	defer unlockConf()
-	statement, err := s.Conf.removeZone(ctx, z.Name())
+	statement, err := s.Conf.RemoveZone(ctx, z.Name())
 	if err != nil {
 		return nil, err
 	}
-	defer statement.discard()
-	stamp, err := s.StateDir.backup(z.Name(), old)
+	defer statement.Discard()
+	stamp, err := s.StateDir.Backup(z.Name(), old)
 	if err != nil {
 		return nil, err
 	}
-	commit := func() error { return statement.commit(ctx) }
-	revert := func() error { return statement.revert(ctx) }
+	commit := func() error { return statement.Commit(ctx) }
+	revert := func() error { return statement.Revert(ctx) }
 	if err := commitRemoval(commit, revert, s.File(z.Name())); err != nil {
 		// The history must not list a change that did not happen.
-		_ = os.Remove(s.StateDir.backupPath(z.Name(), stamp))
+		_ = os.Remove(s.StateDir.BackupPath(z.Name(), stamp))
 		return nil, err
 	}
 	// The zone is gone. Without the mark, the history only calls this a change, and the other
 	// servers of a cluster keep the zone.
-	if err := s.StateDir.markDeletion(z.Name(), stamp); err != nil {
+	if err := s.StateDir.MarkDeletion(z.Name(), stamp); err != nil {
 		slog.Warn("cannot note the deletion of a zone", "zone", z.Name(), "error", err)
 	}
 	return z, nil
@@ -524,16 +597,16 @@ func (s *Zones) CheckDelete(ctx context.Context, name string) error {
 	if err := s.refuseIfLocked(z.Name()); err != nil {
 		return err
 	}
-	unlockConf, err := s.StateDir.lock(ctx)
+	unlockConf, err := s.StateDir.Lock(ctx)
 	if err != nil {
 		return err
 	}
 	defer unlockConf()
-	statement, err := s.Conf.removeZone(ctx, z.Name())
+	statement, err := s.Conf.RemoveZone(ctx, z.Name())
 	if err != nil {
 		return err
 	}
-	statement.discard()
+	statement.Discard()
 	return nil
 }
 

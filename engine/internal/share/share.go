@@ -25,8 +25,12 @@ import (
 	"bindhole/engine/internal/bind"
 	"bindhole/engine/internal/cluster"
 	"bindhole/engine/internal/courier"
+	"bindhole/engine/internal/namedconf"
+	"bindhole/engine/internal/program"
+	"bindhole/engine/internal/refusal"
 	"bindhole/engine/internal/safefile"
 	"bindhole/engine/internal/seal"
+	"bindhole/engine/internal/statedir"
 )
 
 const stateFile = "state.json"
@@ -48,7 +52,7 @@ var sharedOptions = []string{
 type Named interface {
 	Reconfig(context.Context) error
 	ReloadZone(context.Context, string) error
-	Status(context.Context) (bind.Status, error)
+	Status(context.Context) (program.Status, error)
 }
 
 // Courier sends a request to another server, and returns what it answers.
@@ -67,10 +71,10 @@ type Logins interface {
 type Config struct {
 	Dir     string // of the state file
 	Zones   *bind.Zones
-	Conf    *bind.NamedConf
-	Pending *bind.Pending // changes of this server that named does not use yet
+	Conf    *namedconf.Conf
+	Pending *statedir.Pending // changes of this server that named does not use yet
 	Named   Named
-	Dig     bind.Dig // checks that named serves what has arrived, if it has a path
+	Dig     program.Dig // checks that named serves what has arrived, if it has a path
 	Courier Courier
 	Cert    func() ([]byte, error) // the TLS certificate, DER; nil without TLS
 	Name    string                 // of this server, for people
@@ -229,7 +233,7 @@ func (s *Share) start(ctx context.Context) error {
 		s.publishPassword(role, hash)
 	}
 	s.publishDefaults(defaults)
-	err = errors.Join(s.publishZones(bind.NeedsReload, time.Now()), s.publishOptions(ctx))
+	err = errors.Join(s.publishZones(statedir.NeedsReload, time.Now()), s.publishOptions(ctx))
 	if err != nil {
 		s.node = nil
 		return err
@@ -254,7 +258,7 @@ func (s *Share) hashes() map[auth.Role]auth.Hash {
 // Applied publishes what named uses since it did done, which began at start: after a reload,
 // all of it, and after a reconfig, the zones that came or went and the options. What other
 // servers have changed may have waited for this: publishing wakes Run, which applies it.
-func (s *Share) Applied(ctx context.Context, done bind.Need, start time.Time) error {
+func (s *Share) Applied(ctx context.Context, done statedir.Need, start time.Time) error {
 	return s.publish(func() error {
 		return errors.Join(s.publishZones(done, start), s.publishOptions(ctx))
 	})
@@ -331,7 +335,7 @@ func (s *Share) publishPassword(role auth.Role, hash auth.Hash) {
 	s.kept.Passwords[role] = hash.String()
 }
 
-func (s *Share) publishZones(done bind.Need, start time.Time) error {
+func (s *Share) publishZones(done statedir.Need, start time.Time) error {
 	names, err := s.Zones.List()
 	if err != nil {
 		return err
@@ -345,16 +349,16 @@ func (s *Share) publishZones(done bind.Need, start time.Time) error {
 }
 
 // publishZone publishes one zone, or notes why it is not shared.
-func (s *Share) publishZone(name string, done bind.Need, start time.Time) error {
+func (s *Share) publishZone(name string, done statedir.Need, start time.Time) error {
 	old, known := s.kept.Published[name]
 	// After a reconfig, named has not read the file of a zone that it had.
-	readAgain := !known || done != bind.NeedsReconfig
+	readAgain := !known || done != statedir.NeedsReconfig
 	info, err := os.Stat(s.Zones.File(name))
 	if err == nil && readAgain && info.ModTime().After(start) {
 		return nil // named may not have read this yet: the next apply takes it
 	}
 	z, err := s.Zones.Get(name)
-	if refused, ok := errors.AsType[*bind.Error](err); ok {
+	if refused, ok := errors.AsType[*refusal.Error](err); ok {
 		s.kept.Unshared[name] = refused.Message
 		return nil
 	}
@@ -546,7 +550,7 @@ func (s *Share) publishOptions(ctx context.Context) error {
 }
 
 // optionText is an option in JSON, as the cluster has it.
-func optionText(options *bind.Options, name string) (string, error) {
+func optionText(options *namedconf.Options, name string) (string, error) {
 	data, err := json.Marshal(options.Values[name])
 	if err != nil {
 		return "", fmt.Errorf("publish the option %s: %w", name, err)
@@ -556,7 +560,7 @@ func optionText(options *bind.Options, name string) (string, error) {
 
 // shareable reports whether an option can go to other servers and come from them. One that
 // bindhole cannot edit here, or could not set elsewhere, stays as each server has it.
-func shareable(options *bind.Options, name string) bool {
+func shareable(options *namedconf.Options, name string) bool {
 	_, readOnly := options.ReadOnly[name]
 	_, unaddable := options.Unaddable(name)
 	return !readOnly && !unaddable

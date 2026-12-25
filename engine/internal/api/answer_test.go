@@ -6,17 +6,17 @@ import (
 	"strings"
 	"testing"
 
-	"bindhole/engine/internal/bind"
+	"bindhole/engine/internal/program"
 )
 
 // fakeDig writes a dig that always answers with the script body.
-func fakeDig(t *testing.T, body string) bind.Dig {
+func fakeDig(t *testing.T, body string) program.Dig {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "dig")
 	if err := os.WriteFile(path, []byte("#!/bin/sh\n"+body+"\n"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	return bind.Dig{Path: path}
+	return program.Dig{Path: path}
 }
 
 func TestRecordTest(t *testing.T) {

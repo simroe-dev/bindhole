@@ -7,6 +7,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"bindhole/engine/internal/refusal"
+	"bindhole/engine/internal/statedir"
 )
 
 // oneByOne makes the changes of a batch with the check after each one.
@@ -88,7 +91,7 @@ func TestDraftIsLikeOneByOne(t *testing.T) {
 		if slowErr != nil {
 			// The draft may meet another mistake first. It may also accept what only does not
 			// work halfway, as Apply has checked the result.
-			refused, ok := errors.AsType[*Error](slowErr)
+			refused, ok := errors.AsType[*refusal.Error](slowErr)
 			if fastErr == nil && (!ok || !strings.HasSuffix(refused.Message, "Make it by hand.")) {
 				t.Fatalf("no error, want %v, for\n%s\nand %+v", slowErr, text, list)
 			}
@@ -219,7 +222,7 @@ func TestBrokenZone(t *testing.T) {
 
 	// A lock also holds against a restore.
 	lock := []storedLock{{RecordLock: RecordLock{Name: "www", Type: "A"}}}
-	if err := s.StateDir.saveRecordLocks("example.test", lock); err != nil {
+	if err := s.saveRecordLocks("example.test", lock); err != nil {
 		t.Fatal(err)
 	}
 	records, serial := restored(t, s, "example.test", h.Versions[0].ID)
@@ -229,8 +232,8 @@ func TestBrokenZone(t *testing.T) {
 	}
 	// The broken text is still in the backups.
 	found := false
-	for _, name := range files(t, s.StateDir.Dir+"/backups") {
-		found = found || strings.Contains(read(t, s.StateDir.Dir+"/backups/"+name), "$GENERATE")
+	for _, name := range files(t, s.StateDir.Path+"/backups") {
+		found = found || strings.Contains(read(t, s.StateDir.Path+"/backups/"+name), "$GENERATE")
 	}
 	if !found {
 		t.Error("the broken file is lost")
@@ -240,33 +243,33 @@ func TestBrokenZone(t *testing.T) {
 	writeFile(t, path, "nonsense")
 	writeFile(t, path+".jnl", "")
 	_, err = s.Restore(t.Context(), "example.test", h.Versions[0].ID)
-	wantError(t, "with a journal", err, ZoneUnsupported, "named has a journal")
+	wantError(t, "with a journal", err, refusal.ZoneUnsupported, "named has a journal")
 }
 
 func TestPendingSurvives(t *testing.T) {
 	path := t.TempDir() + "/state/pending.json"
-	p := NewPending(path)
-	if err := errors.Join(p.Add(NeedsReload), p.Add(NeedsReconfig)); err != nil {
+	p := statedir.NewPending(path)
+	if err := errors.Join(p.Add(statedir.NeedsReload), p.Add(statedir.NeedsReconfig)); err != nil {
 		t.Fatal(err)
 	}
-	p = NewPending(path)
-	if got := p.Get(time.Time{}); got != NeedsReload {
+	p = statedir.NewPending(path)
+	if got := p.Get(time.Time{}); got != statedir.NeedsReload {
 		t.Errorf("after a restart of bindholed: %q", got)
 	}
-	if got := p.Get(time.Now().Add(time.Minute)); got != NeedsNothing {
+	if got := p.Get(time.Now().Add(time.Minute)); got != statedir.NeedsNothing {
 		t.Errorf("after a restart of named: %q", got)
 	}
 	// A change during a reload may have come too late for it.
-	if err := p.Done(NeedsReload, time.Now().Add(-time.Minute)); err != nil {
+	if err := p.Done(statedir.NeedsReload, time.Now().Add(-time.Minute)); err != nil {
 		t.Fatal(err)
 	}
-	if got := p.Get(time.Time{}); got != NeedsReload {
+	if got := p.Get(time.Time{}); got != statedir.NeedsReload {
 		t.Errorf("after an early reload: %q", got)
 	}
-	if err := p.Done(NeedsReload, time.Now()); err != nil {
+	if err := p.Done(statedir.NeedsReload, time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	if got := NewPending(path).Get(time.Time{}); got != NeedsNothing {
+	if got := statedir.NewPending(path).Get(time.Time{}); got != statedir.NeedsNothing {
 		t.Errorf("after a reload: %q", got)
 	}
 }

@@ -9,14 +9,13 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
-	"slices"
 	"strings"
 	"sync"
 	"time"
 
-	"bindhole/engine/internal/bind"
 	"bindhole/engine/internal/cluster"
 	"bindhole/engine/internal/courier"
+	"bindhole/engine/internal/refusal"
 )
 
 const (
@@ -29,8 +28,12 @@ const (
 )
 
 // protocol is the version of the state file and of the messages between servers. A change that
-// an older bindhole could take wrong raises it.
-const protocol = 1
+// an older bindhole could take wrong raises it. piecesProtocol is that of a message with a
+// piece of a zone, which an older one would ignore.
+const (
+	protocol       = 1
+	piecesProtocol = 2
+)
 
 // The paths of the other servers' routes.
 const (
@@ -63,6 +66,9 @@ type message struct {
 	Digest  cluster.Digest `json:"digest"`          // of the sender's state
 	State   cluster.State  `json:"state"`           // that the receiver lacks
 	More    bool           `json:"more,omitempty"`  // than fits in this message
+	Piece   *piece         `json:"piece,omitempty"` // of a zone that the receiver lacks
+	// Has is how far the sender has come with zones that come to it in pieces.
+	Has map[string]progress `json:"has,omitempty"`
 }
 
 // peer is what this server knows of another one.
@@ -72,12 +78,15 @@ type peer struct {
 	problem string         // of the last exchange
 	busy    bool           // an exchange is running
 	again   bool           // and another one has to follow
+
+	has      map[string]progress  // of the zones that go to it in pieces, as it said last
+	arriving map[string]*arriving // the zones that come from it in pieces
 }
 
 func (s *Share) peer(id cluster.NodeID) *peer {
 	p, ok := s.peers[id]
 	if !ok {
-		p = &peer{}
+		p = &peer{arriving: map[string]*arriving{}}
 		s.peers[id] = p
 	}
 	return p
@@ -183,9 +192,10 @@ func (s *Share) request(
 	if s.node == nil {
 		return nil, courier.Request{}, fmt.Errorf("this server has left the cluster")
 	}
-	msg := message{Kind: syncKind, To: id, Digest: s.node.State.Digest()}
-	if known := s.peer(id).digest; known != nil {
-		msg.State, msg.More = batch(s.node.State.Lacking(known))
+	p := s.peer(id)
+	msg := message{Kind: syncKind, To: id, Digest: s.node.State.Digest(), Has: p.progress()}
+	if p.digest != nil {
+		msg.State, msg.Piece, msg.More = batch(s.node.State.Lacking(p.digest), p.has)
 	}
 	return s.post(member, msg)
 }
@@ -218,6 +228,9 @@ func (s *Share) ticket(key []byte, to cluster.NodeID) (string, error) {
 // seal fills in who sends msg and when, and seals it for the holder of key.
 func (s *Share) seal(key []byte, msg message) ([]byte, error) {
 	msg.Version, msg.From, msg.Sent = protocol, s.kept.ID, time.Now()
+	if msg.Piece != nil {
+		msg.Version = piecesProtocol
+	}
 	data, err := json.Marshal(msg)
 	if err != nil {
 		return nil, err
@@ -245,14 +258,14 @@ func (s *Share) take(
 	if !bytes.Equal(msg.Reply, box[:nonceSize]) {
 		return false, fmt.Errorf("%s answers another message", member.Name)
 	}
-	if s.merge(msg.State) {
+	p := s.peer(id)
+	if s.takeIn(p, msg) {
 		if err := s.save(); err != nil {
 			return false, err
 		}
 		s.wake()
 	}
-	p := s.peer(id)
-	p.digest, p.contact = msg.Digest, time.Now()
+	p.digest, p.has, p.contact = msg.Digest, msg.Has, time.Now()
 	lacking := s.node.State.Lacking(msg.Digest)
 	return msg.More || lacking.Global != nil || len(lacking.Zones) > 0, nil
 }
@@ -269,7 +282,7 @@ func (s *Share) open(key, box []byte, kind string, id cluster.NodeID) (message, 
 	if err := json.Unmarshal(plain, &msg); err != nil {
 		return message{}, fmt.Errorf("read a message of the cluster: %w", err)
 	}
-	if err := checkProtocol(msg.Version); err != nil {
+	if err := checkProtocol(msg.Version, piecesProtocol); err != nil {
 		return message{}, err
 	}
 	if msg.Kind != kind || msg.From != id || msg.To != s.kept.ID {
@@ -278,9 +291,10 @@ func (s *Share) open(key, box []byte, kind string, id cluster.NodeID) (message, 
 	return msg, checkClock(msg.Sent)
 }
 
-// checkProtocol refuses what a newer bindhole sends, as this one could take it wrong.
-func checkProtocol(version int) error {
-	if version > protocol {
+// checkProtocol refuses what a newer bindhole sends, as this one could take it wrong. newest
+// is the last version that it takes.
+func checkProtocol(version, newest int) error {
+	if version > newest {
 		return errors.New(
 			"the servers run different versions of bindhole: run bindhole update on all")
 	}
@@ -295,6 +309,21 @@ func checkClock(sent time.Time) error {
 	return nil
 }
 
+// takeIn merges what the message of the peer p has: whole zones, and a zone that its pieces
+// have now made whole. It reports whether there was anything.
+func (s *Share) takeIn(p *peer, msg message) bool {
+	merged := s.merge(msg.State)
+	if msg.Piece == nil {
+		return merged
+	}
+	space, whole := p.add(msg.Piece)
+	if !whole {
+		return merged
+	}
+	s.node.Merge(cluster.State{Zones: map[string]*cluster.Space{msg.Piece.Zone: space}})
+	return true
+}
+
 // merge adds what another server sent, and reports whether there was anything.
 func (s *Share) merge(remote cluster.State) bool {
 	maps.DeleteFunc(remote.Zones, func(_ string, space *cluster.Space) bool { return space == nil })
@@ -303,22 +332,6 @@ func (s *Share) merge(remote cluster.State) bool {
 	}
 	s.node.Merge(remote)
 	return true
-}
-
-// batch keeps the zones of state that fit in one message, at least one, and reports whether it
-// has left some out.
-func batch(state cluster.State) (cluster.State, bool) {
-	fitting := cluster.State{Global: state.Global, Zones: map[string]*cluster.Space{}}
-	size := 0
-	for _, zone := range slices.Sorted(maps.Keys(state.Zones)) {
-		data, err := json.Marshal(state.Zones[zone])
-		size += len(data)
-		if err != nil || size > maxBatch && len(fitting.Zones) > 0 {
-			return fitting, true
-		}
-		fitting.Zones[zone] = state.Zones[zone]
-	}
-	return fitting, false
 }
 
 // ExpectSync refuses a sync unless its ticket shows that a server of the cluster sends it. The
@@ -358,12 +371,12 @@ func (s *Share) AnswerSync(body []byte) ([]byte, error) {
 	if err != nil {
 		return nil, refuse(Refused, "%v", err)
 	}
-	merged := s.merge(msg.State)
-	answer := message{Kind: answerKind, To: env.From, Reply: env.Box[:nonceSize],
-		Digest: s.node.State.Digest()}
-	answer.State, answer.More = batch(s.node.State.Lacking(msg.Digest))
 	p := s.peer(env.From)
-	p.digest, p.contact, p.problem = msg.Digest, time.Now(), ""
+	merged := s.takeIn(p, msg)
+	p.digest, p.has, p.contact, p.problem = msg.Digest, msg.Has, time.Now(), ""
+	answer := message{Kind: answerKind, To: env.From, Reply: env.Box[:nonceSize],
+		Digest: s.node.State.Digest(), Has: p.progress()}
+	answer.State, answer.Piece, answer.More = batch(s.node.State.Lacking(msg.Digest), p.has)
 	if merged {
 		if err := s.save(); err != nil {
 			return nil, err
@@ -397,5 +410,5 @@ func (s *Share) memberCalled(id cluster.NodeID) (cluster.Member, error) {
 
 // refuse is an answer to show the user, as bind refuses a request.
 func refuse(key, format string, args ...any) error {
-	return &bind.Error{Key: key, Message: fmt.Sprintf(format, args...)}
+	return &refusal.Error{Key: key, Message: fmt.Sprintf(format, args...)}
 }

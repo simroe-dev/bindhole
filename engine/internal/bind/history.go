@@ -9,6 +9,9 @@ import (
 	"slices"
 	"strconv"
 	"time"
+
+	"bindhole/engine/internal/refusal"
+	"bindhole/engine/internal/statedir"
 )
 
 // Version is an earlier state of a zone: how it was until a change.
@@ -44,7 +47,7 @@ const historyPage = 50
 // History returns the newest versions of a zone, or those older than the version
 // before. A deleted zone has them, too.
 func (s *Zones) History(name, before string) (History, error) {
-	notFound := refuse(ZoneNotFound, "There is no zone %q.", name)
+	notFound := refusal.New(refusal.ZoneNotFound, "There is no zone %q.", name)
 	zone, err := zoneName(name)
 	if err != nil {
 		return History{}, notFound
@@ -53,7 +56,7 @@ func (s *Zones) History(name, before string) (History, error) {
 	if err != nil {
 		return History{}, err
 	}
-	all, err := s.StateDir.stamps()
+	all, err := s.StateDir.Stamps()
 	if err != nil {
 		return History{}, err
 	}
@@ -91,7 +94,7 @@ func (s *Zones) addVersions(h *History, zone string, stamps []string, next *Zone
 		}
 		v := versionOf(snapshot{stamp, z}, next)
 		switch {
-		case s.StateDir.isDeletion(zone, stamp):
+		case s.StateDir.IsDeletion(zone, stamp):
 			v = versionOf(snapshot{stamp, z}, nil) // whatever was created later
 		case next == nil && h.Broken != "":
 			v.Removed, v.Deletion, v.Unreadable = []Record{}, false, true
@@ -109,7 +112,7 @@ func (s *Zones) Deleted() ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	all, err := s.StateDir.stamps()
+	all, err := s.StateDir.Stamps()
 	if err != nil {
 		return nil, err
 	}
@@ -134,11 +137,11 @@ func (s *Zones) Deleted() ([]string, error) {
 // DeletedSince reports whether bindhole itself has deleted the zone since t. A zone file that
 // is gone for another reason, such as a disk that is not mounted, does not count.
 func (s *Zones) DeletedSince(zone string, t time.Time) (bool, error) {
-	marks, err := s.StateDir.stampsIn("deletions")
+	marks, err := s.StateDir.StampsIn("deletions")
 	if err != nil || len(marks[zone]) == 0 {
 		return false, err
 	}
-	last, _ := parseStamp(marks[zone][len(marks[zone])-1]) // stampsIn has checked it
+	last, _ := statedir.ParseStamp(marks[zone][len(marks[zone])-1]) // stampsIn has checked it
 	return last.After(t), nil
 }
 
@@ -147,20 +150,20 @@ func (s *Zones) DeletedSince(zone string, t time.Time) (bool, error) {
 func (s *Zones) Restore(ctx context.Context, name, id string) (*Zone, error) {
 	zone, err := zoneName(name)
 	if err != nil {
-		return nil, refuse(ZoneNotFound, "There is no zone %q.", name)
+		return nil, refusal.New(refusal.ZoneNotFound, "There is no zone %q.", name)
 	}
 	old, err := s.version(zone, id)
 	if err != nil {
 		return nil, err
 	}
 	z, err := s.Update(ctx, zone, putBack(old))
-	refused, _ := errors.AsType[*Error](err)
+	refused, _ := errors.AsType[*refusal.Error](err)
 	switch {
 	case refused == nil:
 		return z, err
-	case refused.Key == ZoneNotFound:
+	case refused.Key == refusal.ZoneNotFound:
 		return s.revive(ctx, zone, old)
-	case refused.Key == ZoneUnsupported:
+	case refused.Key == refusal.ZoneUnsupported:
 		return s.repair(ctx, zone, old)
 	}
 	return nil, err
@@ -178,7 +181,7 @@ func (s *Zones) repair(ctx context.Context, zone string, old *Zone) (*Zone, erro
 	if err != nil {
 		return nil, err
 	}
-	if err := checkJournal(s.File(zone), broken.path); err != nil {
+	if err := checkJournal(s.File(zone), broken.Path); err != nil {
 		return nil, err
 	}
 	if err := s.checkRepair(zone, old); err != nil {
@@ -191,18 +194,18 @@ func (s *Zones) repair(ctx context.Context, zone string, old *Zone) (*Zone, erro
 	if err := old.setSerial(serial); err != nil {
 		return nil, err
 	}
-	tmp, err := s.writeChecked(ctx, zone, filepath.Dir(broken.path), old, accessOf(broken))
+	tmp, err := s.writeChecked(ctx, zone, filepath.Dir(broken.Path), old, broken.Access())
 	if err != nil {
 		return nil, err
 	}
 	defer os.Remove(tmp) // it is gone already if all goes well
-	return old, s.StateDir.replace(zone, broken, tmp)
+	return old, s.StateDir.Replace(zone, broken, tmp)
 }
 
 // checkRepair holds the locks against the records noted with them, as bindhole cannot read the
 // file that has these now.
 func (s *Zones) checkRepair(zone string, old *Zone) error {
-	stored, err := s.StateDir.storedLocks(zone)
+	stored, err := s.storedLocks(zone)
 	if err != nil || len(stored) == 0 {
 		return err
 	}
@@ -223,7 +226,7 @@ func (s *Zones) checkRepair(zone string, old *Zone) error {
 // newestSets is what locks keep in the newest version of a zone that bindhole can read, for
 // those that have nothing noted. Without such a version, they let old pass.
 func (s *Zones) newestSets(zone string, old *Zone, locks []RecordLock) ([]lockedSet, error) {
-	all, err := s.StateDir.stamps()
+	all, err := s.StateDir.Stamps()
 	if err != nil {
 		return nil, err
 	}
@@ -267,21 +270,39 @@ func (s *Zones) serialAfterBackups(zone string, highest uint32) (uint32, error) 
 // highestSerial returns highest, or the highest serial in the backups of a zone if that is
 // more.
 func (s *Zones) highestSerial(zone string, highest uint32) (uint32, error) {
-	all, err := s.StateDir.stamps()
+	all, err := s.StateDir.Stamps()
 	if err != nil {
 		return 0, err
 	}
 	// Not only the last backup: the zone may have been created anew.
 	for _, stamp := range all[zone] {
-		z, ok, err := s.snapshot(zone, stamp)
+		serial, err := s.backupSerial(zone, stamp)
 		if err != nil {
 			return 0, err
 		}
-		if ok {
-			highest = max(highest, z.SOA().Serial)
-		}
+		highest = max(highest, serial)
 	}
 	return highest, nil
+}
+
+// backupSerial returns the serial of a backup of a zone, or 0 if it is no zone file. A
+// backup never changes, so it is read once.
+func (s *Zones) backupSerial(zone, stamp string) (uint32, error) {
+	path := s.StateDir.BackupPath(zone, stamp)
+	info, err := os.Stat(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	return s.Cache.serial(path, fileIDOf(info), func() (uint32, error) {
+		z, ok, err := s.snapshot(zone, stamp)
+		if err != nil || !ok {
+			return 0, err
+		}
+		return z.SOA().Serial, nil
+	})
 }
 
 // present is what the history compares the last backup with: a zone, a reason why bindhole
@@ -295,13 +316,13 @@ func (p present) isGone() bool { return p.zone == nil && p.broken == "" }
 
 func (s *Zones) current(zone string) (present, error) {
 	_, z, err := s.load(zone)
-	refused, _ := errors.AsType[*Error](err)
+	refused, _ := errors.AsType[*refusal.Error](err)
 	switch {
 	case refused == nil:
 		return present{zone: z}, err
-	case refused.Key == ZoneNotFound:
+	case refused.Key == refusal.ZoneNotFound:
 		return present{}, nil
-	case refused.Key == ZoneUnsupported:
+	case refused.Key == refusal.ZoneUnsupported:
 		return present{broken: refused.Message}, nil
 	}
 	return present{}, err
@@ -310,7 +331,7 @@ func (s *Zones) current(zone string) (present, error) {
 // snapshot skips backups that are no zone file: a file of named.conf can have
 // the name of a zone.
 func (s *Zones) snapshot(zone, stamp string) (*Zone, bool, error) {
-	text, err := os.ReadFile(s.StateDir.backupPath(zone, stamp))
+	text, err := os.ReadFile(s.StateDir.BackupPath(zone, stamp))
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, false, nil
 	}
@@ -322,8 +343,8 @@ func (s *Zones) snapshot(zone, stamp string) (*Zone, bool, error) {
 }
 
 func (s *Zones) version(zone, id string) (*Zone, error) {
-	missing := refuse(VersionNotFound, "There is no such version of the zone %q.", zone)
-	if _, ok := parseStamp(id); !ok { // or the ID could name another file
+	missing := refusal.New(refusal.VersionNotFound, "There is no such version of the zone %q.", zone)
+	if _, ok := statedir.ParseStamp(id); !ok { // or the ID could name another file
 		return nil, missing
 	}
 	z, ok, err := s.snapshot(zone, id)
@@ -338,7 +359,7 @@ func (s *Zones) version(zone, id string) (*Zone, error) {
 
 // versionOf compares a snapshot with the state after it, nil after a deletion.
 func versionOf(snap snapshot, next *Zone) Version {
-	replaced, _ := parseStamp(snap.stamp) // stamps has checked it
+	replaced, _ := statedir.ParseStamp(snap.stamp) // stamps has checked it
 	v := Version{ID: snap.stamp, Replaced: replaced, Serial: snap.zone.SOA().Serial}
 	if next == nil {
 		v.Added, v.Removed, v.Deletion = []Record{}, snap.zone.Records("", ""), true

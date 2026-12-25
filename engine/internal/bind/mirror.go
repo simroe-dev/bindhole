@@ -45,15 +45,15 @@ func (s *Zones) Mirror(
 	if err := z.become(want); err != nil {
 		return nil, err
 	}
-	if join(z.entries) == old.text {
+	if join(z.entries) == old.Text {
 		return z, nil
 	}
-	tmp, err := s.writeChecked(ctx, z.Name(), filepath.Dir(old.path), z, accessOf(old))
+	tmp, err := s.writeChecked(ctx, z.Name(), filepath.Dir(old.Path), z, old.Access())
 	if err != nil {
 		return nil, err
 	}
 	defer os.Remove(tmp) // it is gone already if all goes well
-	return z, s.StateDir.replace(z.Name(), old, tmp)
+	return z, s.StateDir.Replace(z.Name(), old, tmp)
 }
 
 // Adopt creates a zone that another server of a cluster has, with its serial, or a newer one
@@ -92,7 +92,7 @@ func (s *Zones) Discard(ctx context.Context, name string, expect Expect) error {
 	if err != nil {
 		return err
 	}
-	return s.StateDir.saveRecordLocks(z.Name(), nil)
+	return s.saveRecordLocks(z.Name(), nil)
 }
 
 // become changes the records, SOA values and default TTL to those of want, with its serial or

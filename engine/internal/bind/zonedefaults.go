@@ -9,6 +9,9 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"bindhole/engine/internal/refusal"
+	"bindhole/engine/internal/statedir"
 )
 
 // ZoneDefaults are what a new zone gets where the request for it says nothing.
@@ -23,8 +26,8 @@ type ZoneDefaults struct {
 }
 
 // Not defaults.json, which notes what bindhole added to named.conf.
-func (d StateDir) zoneDefaultsPath() string {
-	return filepath.Join(d.Dir, "zone-defaults.json")
+func (s *Zones) zoneDefaultsPath() string {
+	return filepath.Join(s.StateDir.Path, "zone-defaults.json")
 }
 
 // Defaults returns the defaults for new zones. Until someone sets them, the times follow the
@@ -37,7 +40,7 @@ func (s *Zones) Defaults() (ZoneDefaults, error) {
 		Expire:     1209600,
 		Minimum:    3600,
 	}
-	path := s.StateDir.zoneDefaultsPath()
+	path := s.zoneDefaultsPath()
 	data, err := os.ReadFile(path)
 	if err == nil {
 		err = json.Unmarshal(data, &d)
@@ -56,22 +59,22 @@ func (s *Zones) SetDefaults(d ZoneDefaults) error {
 	if err := d.check(); err != nil {
 		return err
 	}
-	return writeState(s.StateDir.zoneDefaultsPath(), d)
+	return statedir.WriteJSON(s.zoneDefaultsPath(), d)
 }
 
 // check builds a zone with the defaults, so that a bad value shows now.
 func (d ZoneDefaults) check() error {
 	for i, name := range d.NameServers {
 		if name == "." || !strings.HasSuffix(name, ".") {
-			return refuse(InvalidZone, "Write the full name of %s, with a dot at the end.", name)
+			return refusal.New(refusal.InvalidZone, "Write the full name of %s, with a dot at the end.", name)
 		}
 		same := func(other string) bool { return strings.EqualFold(other, name) }
 		if slices.ContainsFunc(d.NameServers[:i], same) {
-			return refuse(InvalidZone, "The name server %s is there twice.", name)
+			return refusal.New(refusal.InvalidZone, "The name server %s is there twice.", name)
 		}
 	}
 	if d.RName != "" && !strings.HasSuffix(d.RName, ".") {
-		return refuse(InvalidZone, "Write the mail address as a full name, like hostmaster.example.com.")
+		return refusal.New(refusal.InvalidZone, "Write the mail address as a full name, like hostmaster.example.com.")
 	}
 	names := d.NameServers
 	if len(names) == 0 {

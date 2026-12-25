@@ -217,6 +217,11 @@ func TestDismissedConflictIsGoneEverywhere(t *testing.T) {
 	if len(a.Conflicts()) > 0 || len(b.Conflicts()) > 0 {
 		t.Errorf("still listed: %q %q", lost(a), lost(b))
 	}
+	for _, n := range []*Node{a, b} {
+		if _, ok := n.State.Global.Registers[list[0].ID]; ok {
+			t.Error("a server keeps the value of the dismissed conflict")
+		}
+	}
 	if !maps.EqualFunc(a.State.Global.Registers, b.State.Global.Registers,
 		func(x, y Register) bool { return string(x.Value) == string(y.Value) }) {
 		t.Error("the servers share different values")
@@ -240,6 +245,44 @@ func TestUnseenByADeletionIsListed(t *testing.T) {
 	pull(t, b, a)
 	b.At(zone, seen).Delete()
 	check(t, a, b, "", `rr www A {"data":[["192.0.2.10"]],"ttl":null}`)
+}
+
+func TestForgetDeletedRecords(t *testing.T) {
+	a, b := pair(t)
+	if a.Forget(zone) {
+		t.Error("forgot records of a zone that exists")
+	}
+	a.DeleteZone(zone)
+	exchange(t, a, b)
+
+	if !a.Forget(zone) || a.Forget(zone) {
+		t.Error("want the records forgotten once")
+	}
+
+	for key := range a.State.Zones[zone].Registers {
+		if strings.HasPrefix(key, "rr ") {
+			t.Errorf("still has %q", key)
+		}
+	}
+	// A server that has not forgotten them yet does not bring them back.
+	exchange(t, a, b)
+	check(t, a, b, "")
+}
+
+// A server whose files still show a deleted zone can lock a name in it, which keeps the zone.
+// Another that has forgotten its records gets them back.
+func TestLockBringsBackForgottenRecords(t *testing.T) {
+	a, b := pair(t)
+	seen := b.State.Zones[zone].VV.Join(nil)
+	a.DeleteZone(zone)
+	pull(t, b, a)
+	a.Forget(zone)
+
+	locked := set("192.0.2.1")
+	b.At(zone, seen).Lock(www, "", &locked)
+	exchange(t, a, b)
+
+	check(t, a, b, "@ NS ns.; www A 192.0.2.1")
 }
 
 func TestRevertListsWhatItDrops(t *testing.T) {

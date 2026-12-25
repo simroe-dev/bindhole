@@ -21,6 +21,7 @@ import (
 	"bindhole/engine/internal/cluster"
 	"bindhole/engine/internal/courier"
 	"bindhole/engine/internal/seal"
+	"bindhole/engine/internal/statedir"
 )
 
 // network carries the messages of the servers of a test, as bindholed-sync and the web
@@ -91,6 +92,9 @@ func (n *node) Do(ctx context.Context, r courier.Request) ([]byte, error) {
 	if err := to.share.ExpectSync(r.Ticket); err != nil {
 		return nil, err
 	}
+	if len(r.Body) > 16<<20 { // as much as the API takes
+		return nil, errors.New("the message is too large")
+	}
 	return to.share.AnswerSync(r.Body)
 }
 
@@ -108,7 +112,7 @@ func (net *network) add(t *testing.T, name string) *node {
 			auth.Admin: auth.NewHash("password of " + name)}}}
 	n.createZone(t, name+".test")
 	share, err := New(Config{Dir: n.dir, Zones: n.zones, Conf: n.conf,
-		Pending: bind.NewPending(""), Named: n.named, Courier: n, Name: name, Port: 8443,
+		Pending: statedir.NewPending(""), Named: n.named, Courier: n, Name: name, Port: 8443,
 		Cert: func() ([]byte, error) { return []byte("certificate of " + name), nil }})
 	if err != nil {
 		t.Fatal(err)
@@ -171,7 +175,7 @@ func (n *node) change(t *testing.T, zone string, change func(*bind.Zone) error) 
 func (n *node) setA(t *testing.T, address string) {
 	t.Helper()
 	n.change(t, example, setWWW(address))
-	apply(t, n.share, bind.NeedsReload)
+	apply(t, n.share, statedir.NeedsReload)
 }
 
 func setWWW(address string) func(*bind.Zone) error {
@@ -284,7 +288,7 @@ func TestChangesReachAllServers(t *testing.T) {
 		_, err := z.Add(record("mail A 192.0.2.25"))
 		return err
 	})
-	apply(t, b.share, bind.NeedsReload)
+	apply(t, b.share, statedir.NeedsReload)
 	net.sync(t)
 	net.requireSame(t, example, "mail A 192.0.2.25; www A 192.0.2.10")
 	if !slices.Contains(c.named.calls, "reload "+example) {
@@ -331,7 +335,7 @@ func TestUnappliedChangesWaitForTheirApply(t *testing.T) {
 	if got := b.share.Status().Waiting; !slices.Equal(got, []string{example}) {
 		t.Errorf("b waits for %q", got)
 	}
-	apply(t, b.share, bind.NeedsReload)
+	apply(t, b.share, statedir.NeedsReload)
 	net.sync(t)
 	net.requireSame(t, example, "draft A 192.0.2.66; www A 192.0.2.10")
 }
@@ -339,17 +343,22 @@ func TestUnappliedChangesWaitForTheirApply(t *testing.T) {
 func TestZonesComeAndGo(t *testing.T) {
 	net, a, b, _ := three(t)
 	b.createZone(t, "new.test", "www A 192.0.2.7")
-	apply(t, b.share, bind.NeedsReconfig)
+	apply(t, b.share, statedir.NeedsReconfig)
 	net.sync(t)
 	net.requireSame(t, "new.test", "www A 192.0.2.7")
 	if _, err := a.zones.Delete(t.Context(), "new.test"); err != nil {
 		t.Fatal(err)
 	}
-	apply(t, a.share, bind.NeedsReconfig)
+	apply(t, a.share, statedir.NeedsReconfig)
 	net.sync(t)
 	for _, n := range net.nodes() {
 		if _, err := os.Stat(n.zones.File("new.test")); err == nil {
 			t.Errorf("%s still has new.test", n.name)
+		}
+		for key := range n.share.node.State.Zones["new.test"].Registers {
+			if strings.HasPrefix(key, "rr ") {
+				t.Errorf("%s keeps %q of the deleted zone", n.name, key)
+			}
 		}
 	}
 }
@@ -369,7 +378,7 @@ func TestLocksAndOptionsSpread(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	apply(t, a.share, bind.NeedsReconfig)
+	apply(t, a.share, statedir.NeedsReconfig)
 	net.sync(t)
 	for _, n := range []*node{b, c} {
 		z, err := n.zones.Get(example)
@@ -419,7 +428,7 @@ func TestZoneThatNamedRefusesIsUndoneEverywhere(t *testing.T) {
 		_, err := z.Add(bind.Record{Name: "note", Type: "TXT", Data: []string{"reject me"}})
 		return err
 	})
-	apply(t, a.share, bind.NeedsReload)
+	apply(t, a.share, statedir.NeedsReload)
 	net.sync(t)
 	net.requireSame(t, example, "www A 192.0.2.1")
 	if list := a.share.Status().Conflicts; len(list) == 0 {
@@ -513,7 +522,7 @@ func TestMissingZoneFilesDeleteNothing(t *testing.T) {
 	if err := os.Rename(c.zones.Dir, away); err != nil {
 		t.Fatal(err)
 	}
-	apply(t, c.share, bind.NeedsReload)
+	apply(t, c.share, statedir.NeedsReload)
 	net.sync(t)
 	for _, n := range []*node{a, b} {
 		if got, _ := n.zone(t, example); got != "www A 192.0.2.1" {
@@ -526,7 +535,7 @@ func TestMissingZoneFilesDeleteNothing(t *testing.T) {
 	if err := os.Rename(away, c.zones.Dir); err != nil {
 		t.Fatal(err)
 	}
-	apply(t, c.share, bind.NeedsReload)
+	apply(t, c.share, statedir.NeedsReload)
 	net.sync(t)
 	net.requireSame(t, example, "www A 192.0.2.1")
 	if got := c.share.Status().Problems; len(got) > 0 {
@@ -540,15 +549,15 @@ func TestEarlierDeletionDoesNotCount(t *testing.T) {
 	if _, err := c.zones.Delete(t.Context(), "c.test"); err != nil {
 		t.Fatal(err)
 	}
-	apply(t, c.share, bind.NeedsReconfig)
+	apply(t, c.share, statedir.NeedsReconfig)
 	net.sync(t)
 	c.createZone(t, "c.test")
-	apply(t, c.share, bind.NeedsReconfig)
+	apply(t, c.share, statedir.NeedsReconfig)
 	net.sync(t)
 	if err := os.Remove(c.zones.File("c.test")); err != nil {
 		t.Fatal(err)
 	}
-	apply(t, c.share, bind.NeedsReload)
+	apply(t, c.share, statedir.NeedsReload)
 	net.sync(t)
 	for _, n := range []*node{a, b} {
 		if _, err := n.zones.Get("c.test"); err != nil {
@@ -641,7 +650,7 @@ func TestNewerFormatsAreRefused(t *testing.T) {
 		}
 	}
 	ofA, ofB := a.share.kept.Keys, b.share.kept.Keys
-	msg := message{Version: protocol + 1, Kind: ticketKind, From: b.share.kept.ID,
+	msg := message{Version: piecesProtocol + 1, Kind: ticketKind, From: b.share.kept.ID,
 		To: a.share.kept.ID, Sent: time.Now()}
 	box := sealed(t, ofB, ofA.Public, msg)
 	refused("a ticket", a.share.ExpectSync(
@@ -726,7 +735,7 @@ func TestOptionsThatOthersCannotTake(t *testing.T) {
 		"\tallow-transfer { key xfer; };\n"+
 		"\tversion \"reject me\";\n"+
 		"};\ninclude \""+a.conf.ZoneConf+"\";\n")
-	apply(t, a.share, bind.NeedsReconfig)
+	apply(t, a.share, statedir.NeedsReconfig)
 	net.sync(t)
 
 	value := func(n *node, name string) string {
@@ -755,7 +764,7 @@ func TestOptionsThatOthersCannotTake(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	apply(t, b.share, bind.NeedsReconfig)
+	apply(t, b.share, statedir.NeedsReconfig)
 	net.sync(t)
 	if got := value(a, "allow-transfer"); got != "[key xfer]" {
 		t.Errorf("a has allow-transfer %s", got)
@@ -787,7 +796,7 @@ func TestNothingWaitsForNamed(t *testing.T) {
 		defer close(served)
 		_ = b.share.Status()
 		a.exchangeAll(t) // b answers
-		if err := b.share.Applied(t.Context(), bind.NeedsReload, time.Now()); err != nil {
+		if err := b.share.Applied(t.Context(), statedir.NeedsReload, time.Now()); err != nil {
 			t.Error(err)
 		}
 	}()

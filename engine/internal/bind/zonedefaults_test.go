@@ -3,6 +3,8 @@ package bind
 import (
 	"reflect"
 	"testing"
+
+	"bindhole/engine/internal/refusal"
 )
 
 func TestZoneDefaults(t *testing.T) {
@@ -40,7 +42,7 @@ func TestZoneDefaultsRefused(t *testing.T) {
 			t.Fatal(err)
 		}
 		change(&d)
-		wantError(t, message, s.SetDefaults(d), InvalidZone, message)
+		wantError(t, message, s.SetDefaults(d), refusal.InvalidZone, message)
 	}
 }
 

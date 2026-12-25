@@ -15,13 +15,16 @@ import (
 
 	"bindhole/engine/internal/bind"
 	"bindhole/engine/internal/cluster"
+	"bindhole/engine/internal/namedconf"
+	"bindhole/engine/internal/program"
+	"bindhole/engine/internal/statedir"
 )
 
 // server is what a share publishes from: zones in a directory, with the stand-ins for
 // named-check*.
 type server struct {
 	zones *bind.Zones
-	conf  *bind.NamedConf
+	conf  *namedconf.Conf
 	dir   string // of the cluster state
 }
 
@@ -34,23 +37,24 @@ func newServer(t *testing.T) server {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
-	state := bind.StateDir{Dir: filepath.Join(dir, "state")}
-	conf := &bind.NamedConf{
+	state := statedir.Dir{Path: filepath.Join(dir, "state")}
+	conf := &namedconf.Conf{
 		Path:      filepath.Join(dir, "named.conf"),
 		ZoneConf:  filepath.Join(dir, "named.conf.bindhole"),
 		StateDir:  state,
-		Checkconf: bind.Checkconf{Path: filepath.Join(testdata, "fake-checkconf.sh")},
+		Checkconf: program.Checkconf{Path: filepath.Join(testdata, "fake-checkconf.sh")},
 	}
 	zones := &bind.Zones{
 		Dir:       filepath.Join(dir, "zones"),
 		StateDir:  state,
-		Checkzone: bind.Checkzone{Path: filepath.Join(testdata, "fake-checkzone.sh")},
+		Checkzone: program.Checkzone{Path: filepath.Join(testdata, "fake-checkzone.sh")},
 		Conf:      conf,
 		Serial:    bind.SerialIncrement,
+		Cache:     &bind.Cache{},
 	}
 	write(t, conf.Path, "options {\n\trecursion no;\n};\ninclude \""+conf.ZoneConf+"\";\n")
 	write(t, conf.ZoneConf, "")
-	s := server{zones: zones, conf: conf, dir: filepath.Join(state.Dir, "cluster")}
+	s := server{zones: zones, conf: conf, dir: filepath.Join(state.Path, "cluster")}
 	s.createZone(t, example, "www A 192.0.2.1")
 	return s
 }
@@ -95,7 +99,7 @@ func (s server) add(t *testing.T, zone, line string) {
 func (s server) open(t *testing.T) *Share {
 	t.Helper()
 	share, err := New(Config{Dir: s.dir, Zones: s.zones, Conf: s.conf,
-		Pending: bind.NewPending(""), Named: &fakeNamed{}})
+		Pending: statedir.NewPending(""), Named: &fakeNamed{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -138,11 +142,11 @@ func (f *fakeNamed) fail(err error) {
 	f.err = err
 }
 
-func (f *fakeNamed) Status(context.Context) (bind.Status, error) {
+func (f *fakeNamed) Status(context.Context) (program.Status, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.statuses++
-	return bind.Status{}, nil
+	return program.Status{}, nil
 }
 
 func (f *fakeNamed) asked() int {
@@ -163,7 +167,7 @@ func create(t *testing.T, s server) *Share {
 
 // apply is what happens after the API has had named read everything again: it publishes, and
 // Run applies what has waited for that.
-func apply(t *testing.T, share *Share, done bind.Need) {
+func apply(t *testing.T, share *Share, done statedir.Need) {
 	t.Helper()
 	if err := share.Applied(t.Context(), done, time.Now()); err != nil {
 		t.Fatal(err)
@@ -241,7 +245,7 @@ func TestOnlyAppliedChangesArePublished(t *testing.T) {
 	share := create(t, s)
 	s.add(t, example, "mail A 192.0.2.2")
 	expect(t, share, first)
-	apply(t, share, bind.NeedsReload)
+	apply(t, share, statedir.NeedsReload)
 	expect(t, share, "@ NS ns.example.net.; mail A 192.0.2.2; www A 192.0.2.1")
 	z, err := s.zones.Get(example)
 	if err != nil {
@@ -257,7 +261,7 @@ func TestReconfigPublishesOnlyNewAndGoneZones(t *testing.T) {
 	share := create(t, s)
 	s.add(t, example, "mail A 192.0.2.2")
 	s.createZone(t, "new.test")
-	apply(t, share, bind.NeedsReconfig)
+	apply(t, share, statedir.NeedsReconfig)
 	expect(t, share, first) // named has not read the file again
 	if got := served(share, "new.test"); got != "@ NS ns.example.net." {
 		t.Errorf("new.test has %q", got)
@@ -265,7 +269,7 @@ func TestReconfigPublishesOnlyNewAndGoneZones(t *testing.T) {
 	if _, err := s.zones.Delete(t.Context(), "new.test"); err != nil {
 		t.Fatal(err)
 	}
-	apply(t, share, bind.NeedsReconfig)
+	apply(t, share, statedir.NeedsReconfig)
 	if share.node.State.Zones["new.test"].Zone().Exists {
 		t.Error("new.test is still there")
 	}
@@ -279,7 +283,7 @@ func TestHandEditsArePublished(t *testing.T) {
 		t.Fatal(err)
 	}
 	write(t, s.zones.File(example), string(file)+"hand\tIN\tA\t192.0.2.9\n")
-	apply(t, share, bind.NeedsReload)
+	apply(t, share, statedir.NeedsReload)
 	expect(t, share, "@ NS ns.example.net.; hand A 192.0.2.9; www A 192.0.2.1")
 }
 
@@ -291,13 +295,13 @@ func TestZoneThatCannotBeSharedKeepsItsLastState(t *testing.T) {
 		t.Fatal(err)
 	}
 	write(t, s.zones.File(example), string(file)+"host\tIN\tHINFO\tPC Linux\n")
-	apply(t, share, bind.NeedsReload)
+	apply(t, share, statedir.NeedsReload)
 	expect(t, share, first)
 	if got := share.kept.Unshared[example]; !strings.Contains(got, "HINFO") {
 		t.Errorf("not shared because of %q", got)
 	}
 	write(t, s.zones.File(example), string(file))
-	apply(t, share, bind.NeedsReload)
+	apply(t, share, statedir.NeedsReload)
 	if len(share.kept.Unshared) > 0 {
 		t.Errorf("still not shared: %v", share.kept.Unshared)
 	}
@@ -334,7 +338,7 @@ func TestLaterFileWaitsForTheNextApply(t *testing.T) {
 	s := newServer(t)
 	share := create(t, s)
 	s.add(t, example, "mail A 192.0.2.2")
-	if err := share.Applied(t.Context(), bind.NeedsReload, time.Now().Add(-time.Hour)); err != nil {
+	if err := share.Applied(t.Context(), statedir.NeedsReload, time.Now().Add(-time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 	expect(t, share, first)
@@ -362,7 +366,7 @@ func TestNewReadsTheState(t *testing.T) {
 		t.Errorf("read %s, wrote %s", after, before)
 	}
 	// Nothing changed, so applying writes nothing.
-	apply(t, opened, bind.NeedsReload)
+	apply(t, opened, statedir.NeedsReload)
 	was := created.node.State.Zones[example].VV.Sum()
 	if got := opened.node.State.Zones[example].VV.Sum(); got != was {
 		t.Errorf("an apply without changes wrote %d times", got-was)
@@ -372,7 +376,7 @@ func TestNewReadsTheState(t *testing.T) {
 func TestWithoutAClusterNothingIsPublished(t *testing.T) {
 	s := newServer(t)
 	share := s.open(t)
-	apply(t, share, bind.NeedsReload)
+	apply(t, share, statedir.NeedsReload)
 	if err := share.Defaults(bind.ZoneDefaults{}); err != nil {
 		t.Fatal(err)
 	}

@@ -65,7 +65,7 @@ WEB_MOUNTS := -v "$(SRC)":/src:z -v "$(NODEMOD_VOL)":/src/web/node_modules
 NPM_CI := cmp -s package-lock.json node_modules/.installed || \
 	{ npm ci && cp package-lock.json node_modules/.installed; }
 
-.PHONY: help all build dist assets test-engine test-web lint-shell test-installer \
+.PHONY: help all build dist assets test-engine web-answers test-web lint-shell test-installer \
 	test-upgrade test-vm test-race fuzz check-vulnerabilities e2e dev dev-engine dev-web clean distclean
 
 help:
@@ -75,6 +75,7 @@ help:
 	@echo "  make dist            build, then make the files of a release -> bin/release"
 	@echo "  make assets          build web/dist and stage it for go:embed"
 	@echo "  make test-engine     gofmt check + go vet + go test in $(GO_IMAGE)"
+	@echo "  make web-answers     writes the API's answers for the type check of test-web"
 	@echo "  make test-web        eslint + prettier + vue-tsc + vitest in $(NODE_IMAGE)"
 	@echo "  make lint-shell      shellcheck over the installer and its tests"
 	@echo "  make test-installer  installs, upgrades and removes bindhole in $(TEST_IMAGE)"
@@ -118,6 +119,11 @@ assets:
 	@cp -a web/dist/. engine/internal/webui/dist/
 
 # --- verification ---------------------------------------------------------------
+
+# Writes web/tests/api-answers.ts anew, which test-web checks against the types of the UI.
+web-answers:
+	$(CONTAINER) run --rm $(ENGINE_MOUNTS) $(ENGINE_ENV) -w /src/engine "$(GO_IMAGE)" \
+		go test -count=1 -run ForTheWebUI ./internal/api ./internal/bind -write-files
 
 # -count=1: the cache of test results misses changes outside engine/, like in the manpage.
 test-engine:
@@ -185,9 +191,10 @@ test-race:
 # What it finds goes to testdata/fuzz.
 fuzz:
 	$(CONTAINER) run --rm $(ENGINE_MOUNTS) $(ENGINE_ENV) -w /src/engine "$(GO_IMAGE)" sh -c '\
-		for test in FuzzParseZone FuzzEditZone FuzzParseConf; do \
+		for test in FuzzParseZone FuzzEditZone; do \
 			go test ./internal/bind -run "^$$test$$" -fuzz "^$$test$$" -fuzztime "$(FUZZ_TIME)" || exit 1; \
 		done && \
+		go test ./internal/namedconf -run "^FuzzParseConf$$" -fuzz "^FuzzParseConf$$" -fuzztime "$(FUZZ_TIME)" && \
 		go test ./internal/cluster -run "^FuzzConverge$$" -fuzz "^FuzzConverge$$" -fuzztime "$(FUZZ_TIME)"'
 
 # Known flaws in what bindholed is made of. This one asks vuln.go.dev and the npm registry.

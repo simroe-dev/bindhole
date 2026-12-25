@@ -5,7 +5,8 @@ import { defineConfig, globalIgnores } from "eslint/config";
 import ts from "typescript-eslint";
 
 export default defineConfig(
-  globalIgnores(["dist/"]),
+  // The last two are written by the engine, see make web-answers.
+  globalIgnores(["dist/", "tests/api-answers.ts", "tests/record-types.ts"]),
   js.configs.recommended,
   {
     files: ["**/*.ts", "**/*.vue"],

@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"bindhole/engine/internal/refusal"
 )
 
 const www, mail = "www 300 A 192.0.2.1", "mail A 192.0.2.5"
@@ -226,10 +228,10 @@ func TestRestoreRejects(t *testing.T) {
 
 	for _, wrong := range []string{"", "../x", "2026121500", "20200101T000000.000000Z"} {
 		_, err := s.Restore(t.Context(), "example.test", wrong)
-		wantError(t, wrong, err, VersionNotFound, "no such version")
+		wantError(t, wrong, err, refusal.VersionNotFound, "no such version")
 	}
 	_, err := s.Restore(t.Context(), "../x", id)
-	wantError(t, "a wrong zone", err, ZoneNotFound, `There is no zone "../x".`)
+	wantError(t, "a wrong zone", err, refusal.ZoneNotFound, `There is no zone "../x".`)
 }
 
 // The name of one zone and a "-" can be the start of the name of another.
@@ -254,7 +256,7 @@ func TestKeepVersions(t *testing.T) {
 	if got[0].Serial != 2026121502 || got[1].Serial != 2026121501 {
 		t.Errorf("the serials are %d and %d", got[0].Serial, got[1].Serial)
 	}
-	dir := filepath.Join(s.StateDir.Dir, "backups")
+	dir := filepath.Join(s.StateDir.Path, "backups")
 	var left []string
 	for _, name := range files(t, dir) {
 		if strings.HasPrefix(name, "example.test-") {
@@ -272,8 +274,8 @@ func TestKeepVersionsWithClockSetBack(t *testing.T) {
 	s.StateDir.Keep = 1
 	newHistory(t, s, "example.test", mail)
 	made := history(t, s, "example.test", 1)[0].ID
-	ahead := s.StateDir.backupPath("example.test", "20991231T235959.000000Z")
-	if err := os.Rename(s.StateDir.backupPath("example.test", made), ahead); err != nil {
+	ahead := s.StateDir.BackupPath("example.test", "20991231T235959.000000Z")
+	if err := os.Rename(s.StateDir.BackupPath("example.test", made), ahead); err != nil {
 		t.Fatal(err)
 	}
 	removeRecord(t, s, "example.test", "mail")
@@ -291,7 +293,7 @@ func TestHistoryOfUnknownZone(t *testing.T) {
 
 	for _, name := range []string{"", "other.test", "../x", "example.test.zone"} {
 		_, err := s.History(name, "")
-		wantError(t, name, err, ZoneNotFound, fmt.Sprintf("There is no zone %q.", name))
+		wantError(t, name, err, refusal.ZoneNotFound, fmt.Sprintf("There is no zone %q.", name))
 	}
 }
 
@@ -314,7 +316,7 @@ func TestHistoryPages(t *testing.T) {
 	wantLines(t, "added first", lines(rest.Versions[0].Added), []string{mail})
 
 	_, err = s.History("example.test", "../x")
-	wantError(t, "a wrong version", err, VersionNotFound, "no such version")
+	wantError(t, "a wrong version", err, refusal.VersionNotFound, "no such version")
 }
 
 func TestCheckDelete(t *testing.T) {
@@ -333,5 +335,5 @@ func TestCheckDelete(t *testing.T) {
 	s.put(t, "hand.test", file)
 	writeFile(t, s.Conf.Path, read(t, s.Conf.Path)+"zone \"hand.test\" { type primary; file \"x\"; };\n")
 	err := s.CheckDelete(t.Context(), "hand.test")
-	wantError(t, "by hand", err, ConfigUnsupported, `named.conf has a statement for the zone "hand.test" outside of`)
+	wantError(t, "by hand", err, refusal.ConfigUnsupported, `named.conf has a statement for the zone "hand.test" outside of`)
 }

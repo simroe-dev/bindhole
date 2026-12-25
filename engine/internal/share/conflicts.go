@@ -13,6 +13,8 @@ import (
 	"bindhole/engine/internal/auth"
 	"bindhole/engine/internal/bind"
 	"bindhole/engine/internal/cluster"
+	"bindhole/engine/internal/refusal"
+	"bindhole/engine/internal/statedir"
 )
 
 // Conflict is a write that is not served: a concurrent one has replaced it, or a rule keeps it
@@ -167,14 +169,14 @@ func (s *Share) DismissConflict(id string) error {
 // to do before it serves the change, which is shared by then, see Applied.
 func (s *Share) UseConflict(
 	ctx context.Context, id string, zones *bind.Zones,
-) (bind.Need, error) {
+) (statedir.Need, error) {
 	c, err := s.findConflict(id)
 	if err != nil {
-		return bind.NeedsNothing, err
+		return statedir.NeedsNothing, err
 	}
 	need, err := s.useLost(ctx, zones, c)
 	if err != nil {
-		return bind.NeedsNothing, err
+		return statedir.NeedsNothing, err
 	}
 	return need, s.publish(func() error {
 		s.node.Dismiss(c.ID)
@@ -184,22 +186,22 @@ func (s *Share) UseConflict(
 
 func (s *Share) useLost(
 	ctx context.Context, zones *bind.Zones, c cluster.Conflict,
-) (bind.Need, error) {
+) (statedir.Need, error) {
 	if c.Zone == "" {
 		return s.useSetting(ctx, c)
 	}
 	kind, name := cluster.Kind(c.Key)
 	switch kind {
 	case cluster.KindRecords:
-		return bind.NeedsReload, useRecords(ctx, zones, c, name)
+		return statedir.NeedsReload, useRecords(ctx, zones, c, name)
 	case cluster.KindReplaced:
-		return bind.NeedsReload, useReplaced(ctx, zones, c)
+		return statedir.NeedsReload, useReplaced(ctx, zones, c)
 	case cluster.KindSettings:
-		return bind.NeedsReload, useSOA(ctx, zones, c)
+		return statedir.NeedsReload, useSOA(ctx, zones, c)
 	case cluster.KindLock:
-		return bind.NeedsNothing, s.useLock(ctx, zones, c, name)
+		return statedir.NeedsNothing, s.useLock(ctx, zones, c, name)
 	}
-	return bind.NeedsReconfig, useDeletion(ctx, zones, c)
+	return statedir.NeedsReconfig, useDeletion(ctx, zones, c)
 }
 
 func useRecords(
@@ -277,7 +279,7 @@ func (s *Share) useLock(
 	}
 	want := bind.RecordLock{Name: name.Owner, Type: name.Type, Comment: lost.Comment}
 	err := zones.UnlockRecords(ctx, c.Zone, want) // also to change the comment
-	if refused, ok := errors.AsType[*bind.Error](err); ok && refused.Key == bind.LockNotFound {
+	if refused, ok := errors.AsType[*refusal.Error](err); ok && refused.Key == refusal.LockNotFound {
 		err = nil
 	}
 	if err == nil && lost.Locked {
@@ -290,23 +292,23 @@ func (s *Share) useLock(
 }
 
 // useSetting takes a lost value of named, the web UI or the defaults.
-func (s *Share) useSetting(ctx context.Context, c cluster.Conflict) (bind.Need, error) {
+func (s *Share) useSetting(ctx context.Context, c cluster.Conflict) (statedir.Need, error) {
 	switch {
 	case strings.HasPrefix(c.Key, optionKey):
 		values := map[string]json.RawMessage{strings.TrimPrefix(c.Key, optionKey): c.Value}
 		_, err := s.Conf.SetOptions(ctx, values)
-		return bind.NeedsReconfig, err
+		return statedir.NeedsReconfig, err
 	case strings.HasPrefix(c.Key, passwordKey):
-		return bind.NeedsNothing, s.usePassword(ctx, c)
+		return statedir.NeedsNothing, s.usePassword(ctx, c)
 	}
 	var defaults bind.ZoneDefaults
 	if err := json.Unmarshal(c.Value, &defaults); err != nil {
-		return bind.NeedsNothing, err
+		return statedir.NeedsNothing, err
 	}
 	if err := s.Zones.SetDefaults(defaults); err != nil {
-		return bind.NeedsNothing, err
+		return statedir.NeedsNothing, err
 	}
-	return bind.NeedsNothing, s.Defaults(defaults)
+	return statedir.NeedsNothing, s.Defaults(defaults)
 }
 
 func (s *Share) usePassword(ctx context.Context, c cluster.Conflict) error {
