@@ -13,6 +13,7 @@ import {
 import { useLoad, UserError } from "../lib/task";
 import AppDialog from "./AppDialog.vue";
 import FormField from "./FormField.vue";
+import NameServerFields from "./NameServerFields.vue";
 
 const props = defineProps<{
   create: (zone: NewZone, via: ZoneApi) => Promise<unknown>;
@@ -33,7 +34,7 @@ const form = reactive({
   nameServer: "",
   mail: "",
 });
-const addresses = reactive<Record<string, string>>({}); // of name servers
+const addresses = ref<Record<string, string>>({}); // of name servers
 const file = ref<File>(); // the zone file to import
 
 /** The name of the zone, or why there is none. */
@@ -105,7 +106,7 @@ function firstRecords(): RecordInput[] {
     ? [{ name: "@", type: "NS", data: [server.value], ttl: null }]
     : [];
   for (const name of needingAddress.value) {
-    const address = (addresses[name] ?? "").trim();
+    const address = (addresses.value[name] ?? "").trim();
     const type = address.includes(":") ? "AAAA" : "A";
     records.push({ name, type, data: [address], ttl: null });
   }
@@ -187,45 +188,15 @@ async function submit(via: ZoneApi): Promise<void> {
       />
     </FormField>
 
-    <FormField
+    <NameServerFields
       v-if="form.kind !== 'file'"
-      v-slot="field"
-      label="Name server"
+      v-model:server="form.nameServer"
+      v-model:addresses="addresses"
+      :reverse="form.kind === 'reverse'"
       :hint="serverHint"
-    >
-      <input
-        v-bind="field"
-        v-model="form.nameServer"
-        class="input name"
-        :placeholder="form.kind === 'forward' ? 'ns1' : 'ns1.example.com.'"
-        :required="usualServers.length === 0"
-        autocomplete="off"
-        autocapitalize="none"
-        spellcheck="false"
-      />
-    </FormField>
-    <FormField
-      v-for="name in form.kind === 'file' ? [] : needingAddress"
-      :key="name"
-      v-slot="field"
-      :label="
-        needingAddress.length > 1
-          ? `Address of ${name}`
-          : 'Address of the name server'
-      "
-      hint="IPv4 or IPv6. You can add more of them later."
-    >
-      <input
-        v-bind="field"
-        v-model="addresses[name]"
-        class="input name"
-        placeholder="192.0.2.1"
-        required
-        autocomplete="off"
-        autocapitalize="none"
-        spellcheck="false"
-      />
-    </FormField>
+      :required="usualServers.length === 0"
+      :needing-address="needingAddress"
+    />
     <FormField
       v-if="form.kind !== 'file'"
       v-slot="field"

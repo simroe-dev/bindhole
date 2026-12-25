@@ -7,11 +7,6 @@ import (
 	"testing"
 )
 
-const (
-	aclAccess  = "system.posix_acl_access"
-	aclDefault = "system.posix_acl_default" // what new files in a directory get
-)
-
 // Nothing is lost if two processes create the same file.
 func TestCreateDoesNotReplace(t *testing.T) {
 	dir := t.TempDir()

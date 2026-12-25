@@ -7,6 +7,7 @@ import { formValues, recordData, recordTypes } from "../lib/records";
 import { duration } from "../lib/time";
 import AppDialog from "./AppDialog.vue";
 import FormField from "./FormField.vue";
+import TextList from "./TextList.vue";
 
 // Leaves the checks to bindholed, which knows the rules and says what is wrong.
 const props = defineProps<{
@@ -69,9 +70,6 @@ const ttlHint = computed(() => {
   return hints.join(" ");
 });
 
-// People copy texts from zone files, where they have quotes.
-const isQuoted = (text: string) => /^\s*".*"\s*$/s.test(text);
-
 function submit(via: ZoneApi): Promise<unknown> {
   const { type } = form;
   return props.save(
@@ -124,41 +122,11 @@ function submit(via: ZoneApi): Promise<unknown> {
       </FormField>
     </div>
 
-    <template v-if="form.type === 'TXT'">
-      <FormField
-        v-for="(_, i) in form.data"
-        :key="i"
-        v-slot="field"
-        :label="form.data.length > 1 ? `Text ${i + 1}` : 'Text'"
-        :hint="
-          isQuoted(form.data[i]!)
-            ? 'The quotes will be a part of the text. Remove them if they come from a zone file.'
-            : undefined
-        "
-      >
-        <textarea
-          v-bind="field"
-          v-model="form.data[i]"
-          class="input name"
-          rows="3"
-          :placeholder="fields[0]!.example"
-          spellcheck="false"
-        ></textarea>
-      </FormField>
-      <div class="flex gap-2">
-        <button type="button" class="button" @click="form.data.push('')">
-          Add another text
-        </button>
-        <button
-          v-if="form.data.length > 1"
-          type="button"
-          class="button"
-          @click="form.data.pop()"
-        >
-          Remove the last text
-        </button>
-      </div>
-    </template>
+    <TextList
+      v-if="form.type === 'TXT'"
+      v-model="form.data"
+      :placeholder="fields[0]?.example"
+    />
     <template v-else>
       <FormField
         v-for="(fieldInfo, i) in fields"

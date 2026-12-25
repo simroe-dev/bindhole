@@ -18,13 +18,15 @@ jobs:
   build:
     needs: checks
     runs-on: ubuntu-26.04
-    timeout-minutes: 15
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       # With sudo, as podman without root needs a user who is logged in for these.
       - run: sudo make dist VERSION="${GITHUB_REF_NAME}"
+      # The files that are published are the ones that are tested.
+      - run: sudo make test-release
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release

@@ -53,8 +53,8 @@ func (alone) Locks(string) error                                      { return n
 func (alone) Defaults(bind.ZoneDefaults) error                        { return nil }
 func (alone) Password(auth.Role) error                                { return nil }
 
-// published warns if a change has not reached the cluster.
-func published(what string, err error) {
+// warnUnshared warns if a change has not reached the cluster.
+func warnUnshared(what string, err error) {
 	if err != nil {
 		slog.Warn("cannot publish to the cluster", "what", what, "error", err)
 	}

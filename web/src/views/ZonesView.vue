@@ -5,6 +5,7 @@ import { api, type ZoneApi } from "../api";
 import type { NewZone } from "../api/types";
 import LoadError from "../components/LoadError.vue";
 import NewZoneDialog from "../components/NewZoneDialog.vue";
+import ZoneRow from "../components/ZoneRow.vue";
 import { addressOf } from "../lib/names";
 import { useLoad } from "../lib/task";
 import { useAuthStore } from "../stores/auth";
@@ -99,38 +100,13 @@ async function create(input: NewZone, via: ZoneApi): Promise<void> {
           </tr>
         </thead>
         <tbody>
-          <tr v-for="{ zone, network } in found" :key="zone.name">
-            <td>
-              <div class="flex flex-wrap items-baseline gap-x-2">
-                <RouterLink
-                  v-if="zone.error === undefined"
-                  :to="{ name: 'zone', params: { zone: zone.name } }"
-                  class="name"
-                >
-                  {{ zone.name }}
-                </RouterLink>
-                <span v-else class="name">{{ zone.name }}</span>
-                <span v-if="network" class="hint">{{ network }}</span>
-              </div>
-            </td>
-            <template v-if="zone.error === undefined">
-              <td>{{ zone.records }}</td>
-              <td>{{ zone.serial }}</td>
-              <td v-if="counts">{{ counts[zone.name]?.queries ?? "–" }}</td>
-            </template>
-            <td
-              v-else
-              :colspan="counts ? 3 : 2"
-              class="wrap-anywhere text-warn"
-            >
-              {{ zone.error }}
-              <RouterLink
-                :to="{ name: 'history', params: { zone: zone.name } }"
-              >
-                Restore an earlier version
-              </RouterLink>
-            </td>
-          </tr>
+          <ZoneRow
+            v-for="{ zone, network } in found"
+            :key="zone.name"
+            :zone="zone"
+            :network="network"
+            :counts="counts"
+          />
           <tr v-if="found?.length === 0">
             <td :colspan="counts ? 4 : 3" class="text-muted">
               No zone has this in its name.

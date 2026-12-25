@@ -147,13 +147,13 @@ func (s *Share) applyZone(
 	return s.mirror(ctx, zone, old, view, todo)
 }
 
-func (s *Share) upToDate(zone string, old published, view cluster.Zone) bool {
+func (s *Share) upToDate(zone string, old baseline, view cluster.Zone) bool {
 	return old.Serial == view.Serial && s.kept.Seen[zone].Covers(s.node.State.Zones[zone].VV)
 }
 
 // discard deletes a zone that another server has deleted.
 func (s *Share) discard(
-	ctx context.Context, zone string, old published, todo *changes,
+	ctx context.Context, zone string, old baseline, todo *changes,
 ) error {
 	if err := s.Zones.Discard(ctx, zone, unedited(old)); err != nil {
 		return err
@@ -187,7 +187,7 @@ func (s *Share) adopt(
 
 // mirror writes the changes of other servers into the file of a zone.
 func (s *Share) mirror(
-	ctx context.Context, zone string, old published, view cluster.Zone, todo *changes,
+	ctx context.Context, zone string, old baseline, view cluster.Zone, todo *changes,
 ) error {
 	z, err := s.mirrorView(ctx, zone, old, view)
 	if isRejected(err) {
@@ -204,7 +204,7 @@ func (s *Share) mirror(
 }
 
 func (s *Share) mirrorView(
-	ctx context.Context, zone string, old published, view cluster.Zone,
+	ctx context.Context, zone string, old baseline, view cluster.Zone,
 ) (*bind.Zone, error) {
 	want, err := content(view)
 	if err != nil {
@@ -240,7 +240,7 @@ type difference struct {
 }
 
 // differences lists what view changes of old, the latest first.
-func (s *Share) differences(zone string, old published, view cluster.Zone) []difference {
+func (s *Share) differences(zone string, old baseline, view cluster.Zone) []difference {
 	space := s.node.State.Zones[zone]
 	var list []difference
 	for name := range differing(old.Sets, view.Sets) {
@@ -256,7 +256,7 @@ func (s *Share) differences(zone string, old published, view cluster.Zone) []dif
 // revert undoes the latest changes of other servers until named-checkzone accepts the zone,
 // as a change of its own that all servers get. If that does not help, it returns refusal.
 func (s *Share) revert(
-	ctx context.Context, zone string, old published, view cluster.Zone, refusal error,
+	ctx context.Context, zone string, old baseline, view cluster.Zone, refusal error,
 ) (*bind.Zone, error) {
 	back := view
 	back.Sets = maps.Clone(view.Sets)
@@ -337,7 +337,7 @@ func recordLocks(locks map[cluster.Name]string) []bind.RecordLock {
 }
 
 // unedited says whether a file still holds what this server published or wrote last.
-func unedited(old published) bind.Expect {
+func unedited(old baseline) bind.Expect {
 	return func(z *bind.Zone) bool {
 		now, _, ok := read(z)
 		return ok && now.Settings == old.Settings && reflect.DeepEqual(now.Sets, old.Sets)

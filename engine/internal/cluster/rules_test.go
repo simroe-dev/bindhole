@@ -307,3 +307,53 @@ func TestRemovedServerStaysOut(t *testing.T) {
 		t.Error("b is not a member")
 	}
 }
+
+// Written is what an undo goes by: the later of the records and a lock of them.
+func TestWrittenIsTheLatestWrite(t *testing.T) {
+	a, _ := pair(t)
+	space := a.State.Zones[zone]
+	created := space.Written(www)
+	a.Lock(zone, www, "")
+
+	if locked := space.Written(www); locked.Compare(created) <= 0 {
+		t.Errorf("after the lock, www was written at %+v, not after %+v", locked, created)
+	}
+	a.Unlock(zone, www)
+	a.SetSets(zone, map[Name]RRSet{www: set("192.0.2.2")})
+	if changed := space.Written(www); changed != space.Registers[rrKey(www)].Stamp {
+		t.Errorf("after the change, www was written at %+v", changed)
+	}
+}
+
+func TestKeysSayWhatTheyHold(t *testing.T) {
+	for key, want := range map[string]struct {
+		kind string
+		name Name
+	}{
+		rrKey(www):   {KindRecords, www},
+		lockKey(www): {KindLock, www},
+		settingsKey:  {KindSettings, Name{}},
+		lifeKey:      {KindZone, Name{}},
+	} {
+		if kind, name := Kind(key); kind != want.kind || name != want.name {
+			t.Errorf("%q holds %s of %v", key, kind, name)
+		}
+	}
+	var name Name
+	if err := name.UnmarshalText([]byte("www")); err == nil {
+		t.Errorf("read %v from a name without a type", name)
+	}
+}
+
+// A server that has not applied a value lists it before it writes its own over it.
+func TestOverriddenValueIsListed(t *testing.T) {
+	a, _ := pair(t)
+	a.Override("option version")
+	a.SetGlobal("option version", "none")
+	a.Override("option version")
+	a.SetGlobal("option version", "other")
+
+	if got := lost(a); len(got) != 1 || got[0] != `option version "none"` {
+		t.Errorf("lists %q", got)
+	}
+}

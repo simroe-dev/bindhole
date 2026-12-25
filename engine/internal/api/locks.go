@@ -70,7 +70,7 @@ func (s *handlers) lockRecords(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	logLock(r, "records locked", lock)
-	published("locks", s.share.Locks(r.PathValue("zone")))
+	warnUnshared("locks", s.share.Locks(r.PathValue("zone")))
 	writeJSON(w, http.StatusCreated, lock)
 }
 
@@ -84,7 +84,7 @@ func (s *handlers) unlockRecords(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	logLock(r, "records unlocked", which)
-	published("locks", s.share.Locks(r.PathValue("zone")))
+	warnUnshared("locks", s.share.Locks(r.PathValue("zone")))
 	w.WriteHeader(http.StatusNoContent)
 }
 

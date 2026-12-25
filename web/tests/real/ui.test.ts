@@ -1,6 +1,7 @@
-// The real UI against a real bindholed and BIND, which `make e2e` starts. The other tests
-// only know what tests/helpers.ts says about the API, and this one finds out if that is true.
-import { expect, test, vi } from "vitest";
+// The real UI against a real bindholed and BIND, which `make e2e` starts. The
+// other tests only know what tests/helpers.ts says about the API, and the tests
+// in this folder find out if that is true.
+import { expect, test } from "vitest";
 import {
   button,
   click,
@@ -11,19 +12,7 @@ import {
   text,
   texts,
 } from "../helpers";
-
-const password = import.meta.env.BINDHOLE_PASSWORD as string;
-
-/** BIND needs its time, and so does each check of a change. */
-const soon = (check: () => void) => vi.waitFor(check, { timeout: 15_000 });
-const shows = (part: string) => soon(() => expect(text()).toContain(part));
-
-async function apply(): Promise<void> {
-  await soon(() => button("Apply changes"));
-  await click("Apply changes");
-  await shows("BIND uses all changes now.");
-  await soon(() => expect(text()).not.toContain("does not use yet"));
-}
+import { apply, password, shows, soon } from "./server";
 
 test("from the login to a record that BIND serves, and back", async () => {
   await open("/zones");

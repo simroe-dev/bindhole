@@ -27,6 +27,7 @@ TEST_OPTIONS ?= --systemd=always --cap-add=DAC_READ_SEARCH --cap-add=SYS_ADMIN -
 UPGRADE_FROM ?= v1.4.0
 FUZZ_TIME ?= 30s
 GOVULNCHECK ?= v1.11.0
+STATICCHECK ?= v0.8.2
 
 # The version that bindholed reports. To set it: make build VERSION=v1.2.3
 VERSION ?= $(shell git describe --tags --match 'v[0-9]*' --dirty 2>/dev/null || echo dev)
@@ -65,8 +66,9 @@ WEB_MOUNTS := -v "$(SRC)":/src:z -v "$(NODEMOD_VOL)":/src/web/node_modules
 NPM_CI := cmp -s package-lock.json node_modules/.installed || \
 	{ npm ci && cp package-lock.json node_modules/.installed; }
 
-.PHONY: help all build dist assets test-engine web-answers test-web lint-shell test-installer \
-	test-upgrade test-vm test-race fuzz check-vulnerabilities e2e dev dev-engine dev-web clean distclean
+.PHONY: help all build dist assets test-engine web-answers test-web lint-engine lint-shell \
+	test-installer test-upgrade test-vm test-race test-release fuzz check-vulnerabilities e2e \
+	dev dev-engine dev-web clean distclean
 
 help:
 	@echo "bindhole — every target runs in a container via $(CONTAINER) (override: CONTAINER=docker)"
@@ -77,9 +79,11 @@ help:
 	@echo "  make test-engine     gofmt check + go vet + go test in $(GO_IMAGE)"
 	@echo "  make web-answers     writes the API's answers for the type check of test-web"
 	@echo "  make test-web        eslint + prettier + vue-tsc + vitest in $(NODE_IMAGE)"
+	@echo "  make lint-engine     staticcheck over the engine"
 	@echo "  make lint-shell      shellcheck over the installer and its tests"
 	@echo "  make test-installer  installs, upgrades and removes bindhole in $(TEST_IMAGE)"
 	@echo "  make e2e             installs it there, and uses it from another machine"
+	@echo "  make test-release    does so with the files of make dist, installed as users do"
 	@echo "  make test-upgrade    upgrades $(UPGRADE_FROM) to this source there, and goes back"
 	@echo "  make test-vm         installs it in a virtual machine with SELinux, which needs /dev/kvm"
 	@echo "  make test-race       go test with the race detector"
@@ -134,6 +138,11 @@ test-web:
 	$(CONTAINER) run --rm $(WEB_MOUNTS) -w /src/web "$(NODE_IMAGE)" \
 		sh -c '$(NPM_CI) && npm run lint && npm run lint:format && npm run typecheck && npm run test'
 
+# What go vet leaves out. It downloads staticcheck the first time.
+lint-engine:
+	$(CONTAINER) run --rm $(ENGINE_MOUNTS) $(ENGINE_ENV) -w /src/engine "$(GO_IMAGE)" \
+		go run honnef.co/go/tools/cmd/staticcheck@$(STATICCHECK) ./...
+
 lint-shell:
 	$(CONTAINER) run --rm -v "$(SRC)":/src:z -w /src "$(SHELLCHECK_IMAGE)" \
 		installer/install.sh installer/uninstall.sh installer/bindhole \
@@ -162,6 +171,12 @@ e2e: build
 		bash test/e2e/run-e2e.sh
 	CONTAINER="$(CONTAINER)" TEST_IMAGE="$(TEST_IMAGE)" TEST_OPTIONS="$(TEST_OPTIONS)" \
 		bash test/e2e/run-cluster.sh
+
+# The files of bin/release, installed as users do, before release.yml publishes them.
+test-release:
+	CONTAINER="$(CONTAINER)" TEST_IMAGE="$(TEST_IMAGE)" TEST_OPTIONS="$(TEST_OPTIONS)" \
+		NODE_IMAGE="$(NODE_IMAGE)" NODEMOD_VOL="$(NODEMOD_VOL)" NPM_CI='$(NPM_CI)' \
+		RELEASE=bin/release bash test/e2e/run-e2e.sh
 
 # From the last release to this source and back, which needs its tag: git fetch --tags
 test-upgrade:
@@ -201,7 +216,7 @@ fuzz:
 check-vulnerabilities:
 	$(CONTAINER) run --rm $(ENGINE_MOUNTS) $(ENGINE_ENV) -w /src/engine "$(GO_IMAGE)" \
 		go run golang.org/x/vuln/cmd/govulncheck@$(GOVULNCHECK) ./...
-	$(CONTAINER) run --rm $(WEB_MOUNTS) -w /src/web "$(NODE_IMAGE)" npm audit --omit=dev
+	$(CONTAINER) run --rm $(WEB_MOUNTS) -w /src/web "$(NODE_IMAGE)" npm audit
 
 # --- development ------------------------------------------------------------------
 

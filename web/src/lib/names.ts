@@ -42,7 +42,7 @@ function addressLabels(address: string): string[] | undefined {
     return undefined;
   let short: string;
   try {
-    // The browser knows all spellings of an IPv6 address, and returns the usual.
+    // The browser knows all spellings of an IPv6 address and gives the usual.
     short = new URL(`http://[${address}]/`).hostname.slice(1, -1);
   } catch {
     return undefined;

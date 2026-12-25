@@ -129,8 +129,10 @@ func TestTrustedClientsNeedNoPlace(t *testing.T) {
 	known := netip.MustParseAddr("2001:db8:1::1")
 	l.Trust(known)
 	// Also another address of the same /64, and more than once at a time.
-	if !admitted(&l, "2001:db8:1::2") || !admitted(&l, "2001:db8:1::2") {
-		t.Fatal("a trusted client got no place")
+	for range 2 {
+		if !admitted(&l, "2001:db8:1::2") {
+			t.Fatal("a trusted client got no place")
+		}
 	}
 	for i := range maxTrusted {
 		l.Trust(netip.AddrFrom4([4]byte{203, 0, 113, byte(i)}))

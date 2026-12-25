@@ -1,5 +1,5 @@
 // Locks on records, and zones from and to files.
-import { assert, expect, test } from "vitest";
+import { expect, test } from "vitest";
 import type { DnsRecord, RecordLock } from "../src/api/types";
 import {
   button,
@@ -7,6 +7,7 @@ import {
   field,
   fill,
   open,
+  pickFile,
   record,
   Refusal,
   rows,
@@ -128,17 +129,6 @@ test("export", async () => {
   const href = button("Export").getAttribute("href");
   expect(href).toBe(`/api${page}/file`);
 });
-
-/** Puts a file into the field of the dialog for a new zone. */
-async function pickFile(file: File): Promise<void> {
-  const input = field("Zone file");
-  assert(input instanceof HTMLInputElement);
-  const data = new DataTransfer();
-  data.items.add(file);
-  input.files = data.files;
-  input.dispatchEvent(new Event("change"));
-  await settle();
-}
 
 /** Opens the dialog for a new zone and chooses a file in it. */
 async function chooseFile(file: File): Promise<void> {

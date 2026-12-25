@@ -145,7 +145,7 @@ func (g *gate) setPassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Without passwordMu: the cluster may take a moment, and logins must not wait for it.
-	published("a password", g.share.Password(body.Role))
+	warnUnshared("a password", g.sharePassword(body.Role))
 	slog.Info("web password changed", "client", clientAddr(r), "role", body.Role)
 	w.WriteHeader(http.StatusNoContent)
 }

@@ -4,12 +4,12 @@ import { api } from "../api";
 import type { BindCommand } from "../api/types";
 import { useLoad } from "../lib/task";
 
-/** The state of named, and the commands for it. Has to be loaded after each change. */
+/** The state of named and its commands. To be loaded after each change. */
 export const useBindStore = defineStore("bind", () => {
   const { data: info, error, load } = useLoad(api.getInfo);
 
-  // What named must still do for changes, whoever made them. A reconfig is faster
-  // than a reload, but does not read the records of known zones again.
+  // What named must still do for changes, whoever made them. A reconfig is
+  // faster than a reload, but does not read the records of known zones again.
   const pending = computed(() => info.value?.pending || null);
   // Counts the applies that brought in changes of other servers, so that the
   // page shows them.

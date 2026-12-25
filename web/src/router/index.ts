@@ -85,8 +85,8 @@ export function loginPage(next: string) {
 }
 
 /**
- * Where to go after the login. Anyone can send a link with such a query, but the
- * router only goes to pages of this UI.
+ * Where to go after the login. Anyone can send a link with such a query, but
+ * the router only goes to pages of this UI.
  */
 export function startPage(next: unknown): string {
   return typeof next === "string" && next.startsWith("/") ? next : "/";

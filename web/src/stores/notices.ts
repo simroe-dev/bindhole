@@ -3,7 +3,7 @@ import { ref } from "vue";
 
 const displayTime = 6000; // ms
 
-/** Short messages about what has just been done. Errors go next to their button. */
+/** Short messages about what was just done. Errors go next to their button. */
 export const useNoticesStore = defineStore("notices", () => {
   const notices = ref<{ id: number; text: string }[]>([]);
   let last = 0;

@@ -32,7 +32,7 @@ const ofZone = (zone: string) =>
 function zoneChanges(query: string) {
   return {
     createZone: (zone: NewZone) =>
-      request<Zone>("POST", `/zones${query}`, zone),
+      request<Zone>("POST", `/zones${query}`, { body: zone }),
     deleteZone: (zone: string) =>
       request<void>("DELETE", `${zonePath(zone)}${query}`),
     restoreVersion: (zone: string, version: string) =>
@@ -41,9 +41,13 @@ function zoneChanges(query: string) {
         `${zonePath(zone)}/history/${encodeURIComponent(version)}/restore${query}`,
       ),
     addRecord: (zone: string, record: RecordInput) =>
-      request<DnsRecord>("POST", `${zonePath(zone)}/records${query}`, record),
+      request<DnsRecord>("POST", `${zonePath(zone)}/records${query}`, {
+        body: record,
+      }),
     replaceRecord: (zone: string, id: string, record: RecordInput) =>
-      request<DnsRecord>("PUT", `${recordPath(zone, id)}${query}`, record),
+      request<DnsRecord>("PUT", `${recordPath(zone, id)}${query}`, {
+        body: record,
+      }),
     deleteRecord: (zone: string, id: string) =>
       request<void>("DELETE", `${recordPath(zone, id)}${query}`),
     useConflict: (id: string) =>
@@ -55,7 +59,7 @@ function zoneChanges(query: string) {
       request<{ records: DnsRecord[] }>(
         "POST",
         `${zonePath(zone)}/records:batch${query}`,
-        { changes },
+        { body: { changes } },
       ),
   };
 }
@@ -69,46 +73,50 @@ export const confirmedZoneApi = zoneChanges("?ignore_guardrails=true");
 export const api = {
   getSession,
   login: async (password: string) =>
-    (await request<{ session: Session }>("POST", "/auth", { password }))
-      .session,
+    (
+      await request<{ session: Session }>("POST", "/auth", {
+        body: { password },
+      })
+    ).session,
   logout: () => request<void>("DELETE", "/auth"),
   setPassword: (current: string, password: string) =>
     request<void>("PUT", "/auth/password", {
-      current_password: current,
-      password,
+      body: { current_password: current, password },
     }),
 
-  getInfo: (cause?: Cause) => request<Info>("GET", "/info", undefined, cause),
+  getInfo: (cause?: Cause) => request<Info>("GET", "/info", { cause }),
   control: (command: BindCommand) => request<void>("POST", `/bind/${command}`),
   getConfig: () => request<NamedConfig>("GET", "/config/named"),
   setOptions: (options: Partial<NamedOptions>) =>
-    request<NamedConfig>("PUT", "/config/named", { options }),
+    request<NamedConfig>("PUT", "/config/named", { body: { options } }),
 
   getCluster: () => request<Cluster>("GET", "/cluster"),
   inviteServer: () =>
-    request<{ join: string; expires: string }>("POST", "/cluster/invite", {}),
+    request<{ join: string; expires: string }>("POST", "/cluster/invite", {
+      body: {},
+    }),
   removeServer: (id: string) =>
     request<void>("DELETE", `/cluster/members/${encodeURIComponent(id)}`),
   dismissConflict: (id: string) =>
     request<void>("DELETE", `/cluster/conflicts/${encodeURIComponent(id)}`),
 
   getStatistics: (zone = "", cause?: Cause) =>
-    request<Statistics>("GET", `/statistics${ofZone(zone)}`, undefined, cause),
+    request<Statistics>("GET", `/statistics${ofZone(zone)}`, { cause }),
   setStatistics: (enabled: boolean) =>
-    request<void>("PUT", "/statistics", { enabled }),
+    request<void>("PUT", "/statistics", { body: { enabled } }),
   getQueryLog: (zone = "") =>
     request<QueryLog>("GET", `/querylog${ofZone(zone)}`),
   setQueryLog: (enabled: boolean) =>
-    request<void>("PUT", "/querylog", { enabled }),
+    request<void>("PUT", "/querylog", { body: { enabled } }),
 
   listZones: async () =>
     (await request<{ zones: ZoneItem[] }>("GET", "/zones")).zones,
   getZoneDefaults: () => request<ZoneDefaults>("GET", "/zone-defaults"),
   setZoneDefaults: (defaults: ZoneDefaults) =>
-    request<ZoneDefaults>("PUT", "/zone-defaults", defaults),
+    request<ZoneDefaults>("PUT", "/zone-defaults", { body: defaults }),
   getZone: (zone: string) => request<Zone>("GET", zonePath(zone)),
   updateZone: (zone: string, change: ZoneInput) =>
-    request<Zone>("PUT", zonePath(zone), change),
+    request<Zone>("PUT", zonePath(zone), { body: change }),
 
   listDeletedZones: async () =>
     (await request<{ zones: string[] }>("GET", "/deleted-zones")).zones,
@@ -131,7 +139,7 @@ export const api = {
     (await request<{ locks: RecordLock[] }>("GET", `${zonePath(zone)}/locks`))
       .locks,
   lockRecords: (zone: string, lock: RecordLock) =>
-    request<RecordLock>("POST", `${zonePath(zone)}/locks`, lock),
+    request<RecordLock>("POST", `${zonePath(zone)}/locks`, { body: lock }),
   unlockRecords: (zone: string, { name, type }: RecordLock) =>
     request<void>(
       "DELETE",

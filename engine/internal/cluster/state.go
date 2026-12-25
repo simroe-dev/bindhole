@@ -79,15 +79,6 @@ func (n *Node) nextDot(s *Space) Dot {
 	return Dot{Node: n.clock.node, Seq: s.VV[n.clock.node] + 1}
 }
 
-// CreateZone writes a new zone. Its serials count from base, or from an earlier and higher
-// base of the name.
-func (n *Node) CreateZone(zone string, base uint32, settings any, sets map[Name]RRSet) {
-	n.Zone(zone).Create(base, settings, sets)
-}
-
-// DeleteZone writes that a zone is gone.
-func (n *Node) DeleteZone(zone string) { n.Zone(zone).Delete() }
-
 // SetSets writes records of a zone in one write. A set without records removes them.
 func (n *Node) SetSets(zone string, sets map[Name]RRSet) { n.Zone(zone).SetSets(sets) }
 
@@ -116,18 +107,6 @@ func (n *Node) RaiseSerial(zone string, serial uint32) {
 
 // SetSettings writes the SOA values of a zone.
 func (n *Node) SetSettings(zone string, settings any) { n.Zone(zone).SetSettings(settings) }
-
-// Lock keeps the records of name as they are served now.
-func (n *Node) Lock(zone string, name Name, comment string) {
-	var set *RRSet
-	if served, ok := n.space(zone).Zone().Sets[name]; ok {
-		set = &served
-	}
-	n.Zone(zone).Lock(name, comment, set)
-}
-
-// Unlock allows changes of the records of name again.
-func (n *Node) Unlock(zone string, name Name) { n.Zone(zone).Unlock(name) }
 
 // SetGlobal writes a value that is not of a zone, such as a password.
 func (n *Node) SetGlobal(key string, value any) {

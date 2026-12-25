@@ -154,6 +154,11 @@ export const recordTypes: Record<string, DataField[]> = {
 };
 
 /** Writes the data of a record on one line, with quotes around texts. */
+/** Whether the record can be changed: it is neither read-only nor locked. */
+export function isChangeable(record: DnsRecord): boolean {
+  return !record.read_only && !record.lock;
+}
+
 export function formatData(record: DnsRecord): string {
   const fields = recordTypes[record.type] ?? [];
   return record.data

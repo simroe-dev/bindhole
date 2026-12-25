@@ -1,6 +1,8 @@
 #!/bin/bash
 # Tests bindhole as a whole: installs the build of `make build` with a distribution's
 # BIND, and uses it from another container. Start this with: make e2e
+# With RELEASE, a folder with the files of a release, it installs those as users do:
+# make test-release
 set -euo pipefail
 
 if [[ -z "${CONTAINER:-}" ]]; then
@@ -14,6 +16,7 @@ network="bindhole-e2e"
 server="bindhole-e2e-server"
 client="bindhole-e2e-client"
 password="correct horse"
+viewer_password="only looking around"
 
 clean_up() {
     "${container[@]}" rm -f "${server}" "${client}" >/dev/null 2>&1 || true
@@ -39,7 +42,11 @@ for _ in {1..120}; do # until systemd has started everything
     sleep 0.5
 done
 # Without TLS, as the client below knows only the address, and no certificate for it.
-on_server bash /src/installer/install.sh --yes --no-tls
+if [[ -n "${RELEASE:-}" ]]; then
+    on_server bash /src/test/e2e/install-release.sh "/src/${RELEASE}"
+else
+    on_server bash /src/installer/install.sh --yes --no-tls
+fi
 "${container[@]}" exec -i "${server}" bindhole password <<<"${password}"
 
 echo "==> using it from another machine"
@@ -53,10 +60,14 @@ if ! "${container[@]}" run --rm --name "${client}" --network "${network}" -v "${
 fi
 
 echo "==> using the web UI, without a browser"
+"${container[@]}" exec -i "${server}" bindhole password viewer \
+    <<<"${viewer_password}"
 # With the packages of make test-web, and so with its volume.
 if ! "${container[@]}" run --rm --name "${client}" --network "${network}" \
     -v "${src}":/src:z -v "${NODEMOD_VOL}":/src/web/node_modules -w /src/web \
-    -e BINDHOLE_SERVER="http://${address}:8080" -e BINDHOLE_PASSWORD="${password}" \
+    -e BINDHOLE_SERVER="http://${address}:8080" \
+    -e BINDHOLE_PASSWORD="${password}" \
+    -e BINDHOLE_VIEWER_PASSWORD="${viewer_password}" \
     "${NODE_IMAGE}" sh -c "${NPM_CI} && npm run test:real"; then
     on_server journalctl --no-pager --unit bindholed --unit bindholed-worker --unit bindholed-helper
     exit 1

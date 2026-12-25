@@ -36,7 +36,7 @@ it safely edits zone files and `named.conf`, validates and applies changes via
 - `installer/` — online-install.sh (downloads a release: one-line install and `bindhole update`), install.sh (installs it)/uninstall.sh, `bindhole` CLI, `advanced/Scripts/`, `advanced/Templates/`, bash completion, manpage
 - `release/` — `package.sh`, which makes the files of a release for `make dist`
 - `test/` — `run.sh` (BATS in distro containers), `installer/` (the tests and the image that they run in), `e2e/` (a server and a client, each in a container), `upgrade/` (from the last release), `vm/` (a machine with SELinux)
-- `.github/workflows/` — `ci.yml` runs the targets of the `Makefile`; `release.yml` publishes a release of a `v*` tag, after `ci.yml`
+- `.github/workflows/` — `ci.yml` runs the targets of the `Makefile`; `release.yml` publishes a release of a `v*` tag, after `ci.yml` and `make test-release`
 - `docs/` — the REST API, features in detail, settings and development; keep it in step with the code
 - `.devcontainer/` — dev container: Go + Node 26 + shellcheck + BATS + bind9utils
 - `dev/` — config for `make dev-engine`; its password is public
@@ -44,18 +44,18 @@ it safely edits zone files and `named.conf`, validates and applies changes via
 ## Dev environment tips
 
 - **Container-first**: the host needs only podman (or docker) + git + make. Do not install Go, Node, shellcheck or BATS on the host; do not add Makefile targets that assume host toolchains.
-- `make help` lists every target. Verification: `make test-engine`, `make test-web`, `make lint-shell`, `make test-installer`, `make e2e`; full build: `make build`.
+- `make help` lists every target. Verification: `make test-engine`, `make lint-engine`, `make test-web`, `make lint-shell`, `make test-installer`, `make e2e`; full build: `make build`.
 - podman cannot run inside Claude Code's sandboxed Bash environment (`/run` is a read-only tmpfs there, and podman needs `/run/user/<uid>/libpod`); container commands run outside the sandbox via the permission prompt.
 - Cache volumes (`bindhole-gocache`, `bindhole-gomod`, `bindhole-nodemodules`) keep repeat container runs fast; `make distclean` removes them.
 - Installed scripts must remain executable; keep them bash-compatible across all supported distros (Debian 13+/Ubuntu 26.04+, openSUSE Leap 16+ and Tumbleweed, Fedora).
 
 ## Testing instructions
 
-- Engine: `make test-engine` (gofmt check + go vet + go test). Zone-editor and named.conf tests use fixture files in `engine/internal/bind/testdata/`, which the other packages share, and a **fake `named-checkzone`** and **`named-checkconf`** wired through the configurable validator paths — no BIND installation needed for unit tests.
+- Engine: `make test-engine` (gofmt check + go vet + go test) and `make lint-engine` (staticcheck). Zone-editor and named.conf tests use fixture files in `engine/internal/bind/testdata/`, which the other packages share, and a **fake `named-checkzone`** and **`named-checkconf`** wired through the configurable validator paths — no BIND installation needed for unit tests.
 - Web: `make test-web` (eslint + prettier + vue-tsc + vitest). Tests of pages find buttons and fields by the text that a user sees, and check what was sent to the API.
 - A change of what the API answers, of pending changes or of record types: `make web-answers` writes `web/tests/api-answers.ts` and `record-types.ts`, then change `web/src` and `web/tests/helpers.ts` until `make test-web` passes. A new route that the UI calls goes into `answers_test.go`.
 - Installer: `make lint-shell` (shellcheck is enforced, CI runs it) and `make test-installer` (BATS in a Debian container with systemd). These tests install, upgrade and remove BIND and bindhole for real; only what cannot be real there has stand-ins. `make test-installer TEST_IMAGE=fedora:latest` runs them on another distribution: do that for each one that a change concerns.
-- End-to-end: `make e2e` — installs the binary of `make build` like on a server, in a container with systemd, and uses it over a podman network from another container. There, `test/e2e/client.bats` changes zones and options like the web UI does, and asks the real BIND with `dig` whether it serves the result. It also takes a `TEST_IMAGE`. Then `web/tests/real/` runs the UI itself against that server: `web/tests/helpers.ts` only says what the API should answer.
+- End-to-end: `make e2e` — installs the binary of `make build` like on a server, in a container with systemd, and uses it over a podman network from another container. There, `test/e2e/client.bats` changes zones and options like the web UI does, and asks the real BIND with `dig` whether it serves the result. It also takes a `TEST_IMAGE`. Then `web/tests/real/` runs the UI itself against that server: `web/tests/helpers.ts` only says what the API should answer. `make test-release` runs all of it with the files of `make dist`, installed as users do, and `release.yml` does so before it publishes them.
 - Upgrades: `make test-upgrade` goes from the last release (`UPGRADE_FROM`) to this source, back and forward again. Run it after changes to units, users, settings or the installer.
 - Machine: `make test-vm` runs the command tests with SELinux enforcing. Containers do not apply all limits of systemd, such as `RestrictNetworkInterfaces`, so run it after changes to the units.
 - Units: some directives switch off others without a word (`ProtectProc` opens `/run` again). "The worker cannot become root of the whole system" in `command.bats` looks from inside, so add there what a change could open.

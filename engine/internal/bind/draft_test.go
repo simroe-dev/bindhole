@@ -50,10 +50,8 @@ ftp A 192.0.2.3
 func randomChange(r *rand.Rand, z *Zone, used map[string]bool) Change {
 	ttls := []*uint32{nil, new(uint32(300)), new(uint32(3600))}
 	names := []string{"@", "www", "mail", "a.sub", "x.sub", "new", "*"}
-	made := Record{
-		Name: names[r.IntN(len(names))], Type: "A", TTL: ttls[r.IntN(len(ttls))],
-		Data: []string{fmt.Sprintf("192.0.2.%d", r.IntN(12))},
-	}
+	made := randomData(r)
+	made.Name, made.TTL = names[r.IntN(len(names))], ttls[r.IntN(len(ttls))]
 	records := z.Records("", "")
 	old := records[r.IntN(len(records))]
 	kind := r.IntN(4)
@@ -71,6 +69,23 @@ func randomChange(r *rand.Rand, z *Zone, used map[string]bool) Change {
 		return Change{Action: "replace", ID: old.ID, Record: &made}
 	}
 	return Change{Action: "create", Record: &made}
+}
+
+// randomData is the type and data of a record, of one of the types that are written
+// differently. Most are addresses, which fit beside any other record.
+func randomData(r *rand.Rand) Record {
+	n := r.IntN(12)
+	switch r.IntN(8) {
+	case 0:
+		return Record{Type: "TXT", Data: []string{fmt.Sprintf(`say "%d"; twice`, n), "(more)"}}
+	case 1:
+		return Record{Type: "MX", Data: []string{fmt.Sprint(n), "mail"}}
+	case 2:
+		return Record{Type: "CNAME", Data: []string{fmt.Sprintf("host%d", n)}}
+	case 3:
+		return Record{Type: "AAAA", Data: []string{fmt.Sprintf("2001:db8::%d", n)}}
+	}
+	return Record{Type: "A", Data: []string{fmt.Sprintf("192.0.2.%d", n)}}
 }
 
 // A batch reads the text only at its end. That must give the same as reading it after each

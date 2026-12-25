@@ -23,7 +23,7 @@ interface Refusal {
 let csrfToken = "";
 let sessionLost = () => {};
 
-/** Sets the token that bindholed wants to see in every request other than GET. */
+/** Sets the token that bindholed wants in every request other than GET. */
 export function setCsrfToken(token: string): void {
   csrfToken = token;
 }
@@ -33,29 +33,46 @@ export function onSessionLost(handler: () => void): void {
   sessionLost = handler;
 }
 
-/** "background" is for what the page asks by itself: it keeps no session alive. */
+/** "background" is for what the page asks by itself: it keeps no session up. */
 export type Cause = "user" | "background";
+
+interface RequestOptions {
+  body?: unknown; // sent as JSON
+  cause?: Cause;
+}
 
 /** Sends a request to bindholed and returns the JSON that it answers. */
 export async function request<T>(
   method: Method,
   path: string,
-  body?: unknown,
-  cause: Cause = "user",
-  retry = true,
+  options: RequestOptions = {},
 ): Promise<T> {
   try {
-    return await send<T>(method, path, body, cause);
+    return await sendRefreshingToken<T>(method, path, options);
   } catch (error) {
-    const key = error instanceof ApiError && error.key;
-    if (key === "csrf" && retry) {
-      // Another tab logged in: the browser shares its cookie, not its token.
-      setCsrfToken((await getSession()).csrf ?? "");
-      return request<T>(method, path, body, cause, false);
-    }
-    if (key === "unauthorized") sessionLost();
+    if (isRefusalFor(error, "unauthorized")) sessionLost();
     throw error;
   }
+}
+
+/** Sends once more, with the new token, if bindholed refuses the old one. */
+async function sendRefreshingToken<T>(
+  method: Method,
+  path: string,
+  options: RequestOptions,
+): Promise<T> {
+  try {
+    return await send<T>(method, path, options);
+  } catch (error) {
+    if (!isRefusalFor(error, "csrf")) throw error;
+    // Another tab logged in: the browser shares its cookie, not its token.
+    setCsrfToken((await getSession()).csrf ?? "");
+    return send<T>(method, path, options);
+  }
+}
+
+function isRefusalFor(error: unknown, key: string): boolean {
+  return error instanceof ApiError && error.key === key;
 }
 
 export interface Session {
@@ -72,8 +89,7 @@ export async function getSession(): Promise<Session> {
 async function send<T>(
   method: Method,
   path: string,
-  body?: unknown,
-  cause: Cause = "user",
+  { body, cause = "user" }: RequestOptions = {},
 ): Promise<T> {
   const headers: Record<string, string> = { Accept: "application/json" };
   if (method !== "GET") headers["X-CSRF-Token"] = csrfToken;

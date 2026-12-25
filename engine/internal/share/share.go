@@ -104,7 +104,7 @@ type kept struct {
 	ID        cluster.NodeID        `json:"id"`
 	Keys      seal.Keys             `json:"keys"`
 	State     cluster.State         `json:"state"`
-	Published map[string]published  `json:"published"` // the zones with files, by name
+	Published map[string]baseline   `json:"published"` // the zones with files, by name
 	Seen      map[string]cluster.VV `json:"seen"`      // of each zone, as far as files show it
 	Options   map[string]option     `json:"options"`
 	Passwords map[auth.Role]string  `json:"passwords"` // as published or applied last
@@ -117,9 +117,9 @@ type kept struct {
 	Reload   map[string]bool `json:"reload,omitempty"` // zones
 }
 
-// published is a zone as this server published or wrote it last, which changes are compared
+// baseline is a zone as this server published or wrote it last, which changes are compared
 // with.
-type published struct {
+type baseline struct {
 	Serial   uint32                         `json:"serial"`
 	Settings settings                       `json:"settings"`
 	Sets     map[cluster.Name]cluster.RRSet `json:"sets"`
@@ -145,7 +145,7 @@ type option struct {
 
 func newKept() kept {
 	return kept{
-		Published: map[string]published{},
+		Published: map[string]baseline{},
 		Seen:      map[string]cluster.VV{},
 		Options:   map[string]option{},
 		Passwords: map[auth.Role]string{},
@@ -388,14 +388,14 @@ func (s *Share) publishZone(name string, done statedir.Need, start time.Time) er
 }
 
 // publishNew writes a zone that this server has not published before.
-func (s *Share) publishNew(name string, now published) {
+func (s *Share) publishNew(name string, now baseline) {
 	s.node.At(name, s.kept.Seen[name]).Create(0, now.Settings, now.Sets)
 	s.seeOwn(name)
 }
 
 // publishChanges writes what has changed in a zone, as someone who has seen what its file
 // showed, and returns the locked names whose records have changed.
-func (s *Share) publishChanges(name string, old, now published) []cluster.Name {
+func (s *Share) publishChanges(name string, old, now baseline) []cluster.Name {
 	writer := s.node.At(name, s.kept.Seen[name])
 	defer s.seeOwn(name)
 	changed := differing(old.Sets, now.Sets)
@@ -515,7 +515,7 @@ func (s *Share) lockAgain(zone string, names []cluster.Name) {
 
 // setOf returns the records of name as published, or nil if there are none: a lock keeps what
 // is served.
-func setOf(p published, name cluster.Name) *cluster.RRSet {
+func setOf(p baseline, name cluster.Name) *cluster.RRSet {
 	if set, ok := p.Sets[name]; ok {
 		return &set
 	}
@@ -567,9 +567,9 @@ func shareable(options *namedconf.Options, name string) bool {
 }
 
 // read returns a zone as it can be shared, or why it cannot be.
-func read(z *bind.Zone) (published, string, bool) {
+func read(z *bind.Zone) (baseline, string, bool) {
 	soa := z.SOA()
-	zone := published{
+	zone := baseline{
 		Serial: soa.Serial,
 		Settings: settings{MName: soa.MName, RName: soa.RName, Refresh: soa.Refresh,
 			Retry: soa.Retry, Expire: soa.Expire, Minimum: soa.Minimum, DefaultTTL: z.DefaultTTL()},
@@ -578,7 +578,7 @@ func read(z *bind.Zone) (published, string, bool) {
 	}
 	for _, r := range z.Records("", "") {
 		if r.ReadOnly {
-			return published{}, fmt.Sprintf("bindhole cannot write its %s record of %s.",
+			return baseline{}, fmt.Sprintf("bindhole cannot write its %s record of %s.",
 				r.Type, r.Name), false
 		}
 		name := cluster.Name{Owner: strings.ToLower(r.Name), Type: r.Type}

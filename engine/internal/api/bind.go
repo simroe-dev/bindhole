@@ -83,5 +83,5 @@ func (s *handlers) control(
 // a cluster.
 func (s *handlers) applied(ctx context.Context, done statedir.Need, start time.Time) {
 	s.did(done, start)
-	published("what named uses", s.share.Applied(ctx, done, start))
+	warnUnshared("what named uses", s.share.Applied(ctx, done, start))
 }

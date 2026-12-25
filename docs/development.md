@@ -8,11 +8,13 @@ $ make help             # list every target
 $ make build            # web/dist embedded into bin/bindholed
 $ make dist             # build, then the files of a release into bin/release
 $ make test-engine      # gofmt + go vet + go test in a golang container
+$ make lint-engine      # staticcheck over the engine, which it downloads first
 $ make test-web         # eslint + prettier + vue-tsc + vitest in a node container
 $ make web-answers      # writes the API's answers for the type check of the web UI
 $ make lint-shell       # shellcheck over the installer and its tests
 $ make test-installer   # installs, upgrades and removes bindhole in a container
 $ make e2e              # installs it in a container, and uses it from another one
+$ make test-release     # the same with the files of make dist, installed as users do
 $ make test-upgrade     # upgrades the last release there, and goes back
 $ make test-vm          # installs it in a virtual machine with SELinux enforcing
 $ make test-race        # go test with the race detector
@@ -35,7 +37,8 @@ passes.
 
 [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) is a workflow for GitHub Actions
 that runs all of these tests, on the newest release of each system that the installer
-supports. [AGENTS.md](../AGENTS.md) describes the layout of the code and the rules for changes.
+supports. Before [`release.yml`](../.github/workflows/release.yml) publishes a release, it
+installs and tests the very files that it publishes, with `make test-release`. [AGENTS.md](../AGENTS.md) describes the layout of the code and the rules for changes.
 
 With `make dev` running, open http://localhost:5173 and log in with the password
 `bindhole`. A change in `web/` is visible at once; one in `engine/` needs a

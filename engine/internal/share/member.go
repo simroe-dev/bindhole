@@ -420,24 +420,24 @@ func (s *Share) changesBy(ctx context.Context, state cluster.State) (Preview, er
 }
 
 // replaceable reads a zone that the cluster's one is to replace.
-func (s *Share) replaceable(name string) (published, error) {
+func (s *Share) replaceable(name string) (baseline, error) {
 	z, err := s.Zones.Get(name)
 	var reason string
 	if refused, ok := errors.AsType[*refusal.Error](err); ok {
 		reason = refused.Message
 	} else if err != nil {
-		return published{}, err
+		return baseline{}, err
 	} else if local, why, ok := read(z); ok {
 		return local, nil
 	} else {
 		reason = why
 	}
-	return published{}, refuse(BadJoin, "The cluster has the zone %s too, and bindhole cannot "+
+	return baseline{}, refuse(BadJoin, "The cluster has the zone %s too, and bindhole cannot "+
 		"replace the one here: %s Delete it here first.", name, reason)
 }
 
 // differs reports whether the zone of the cluster would change the one here.
-func differs(local published, view cluster.Zone) bool {
+func differs(local baseline, view cluster.Zone) bool {
 	st, err := settingsOf(view)
 	return err != nil || st != local.Settings || len(differing(local.Sets, view.Sets)) > 0
 }

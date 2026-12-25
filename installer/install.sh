@@ -1,6 +1,7 @@
 #!/bin/bash
-# Installs or upgrades bindhole, and installs BIND if it is missing. An upgrade keeps the
-# configuration, password and zones. Expects the binary of `make build` in ../bin.
+# Installs or upgrades bindhole, and installs BIND if it is missing. An upgrade
+# keeps the configuration, password and zones. Expects the binary of
+# `make build` in ../bin.
 # For a release, online-install.sh downloads it and then runs this.
 set -euo pipefail
 umask 022
@@ -31,11 +32,13 @@ Usage: bash install.sh [--yes] [--tls | --no-tls] [--system-ports]
 Installs bindhole on this server, or upgrades it. Run it as root.
 
   --yes           do not ask any questions, not even for a password
-  --tls           use TLS: the web UI is at port 8443, and port 8080 redirects there. A new
-                  installation does so anyway, an upgrade only with this option
-  --no-tls        do not use TLS for a new installation: others on the network can then
-                  read the password
-  --system-ports  use port 80 in place of 8080, and with TLS 443 in place of 8443
+  --tls           use TLS: the web UI is at port 8443, and port 8080 redirects
+                  there. A new installation does so anyway, an upgrade only with
+                  this option
+  --no-tls        do not use TLS for a new installation: others on the network
+                  can then read the password
+  --system-ports  use port 80 in place of 8080, and with TLS 443 in place of
+                  8443
 TEXT
 }
 
@@ -50,7 +53,8 @@ detect_system() {
             bind_package="bind9"
             dig_package="bind9-dnsutils"
             named_conf="/etc/bind/named.conf"
-            include_in="/etc/bind/named.conf.local" # the place for what admins add
+            # The place for what admins add.
+            include_in="/etc/bind/named.conf.local"
             zone_conf="/etc/bind/named.conf.bindhole"
             zone_dir="/etc/bind/zones"
             ;;
@@ -121,14 +125,19 @@ install_packages() {
             # One source that does not answer is no reason to stop here.
             quietly apt-get update || true
             # A new system may just be installing its updates.
-            quietly apt-get install -y --no-install-recommends -o DPkg::Lock::Timeout=300 "${missing[@]}" || true
+            quietly apt-get install -y --no-install-recommends \
+                -o DPkg::Lock::Timeout=300 "${missing[@]}" || true
             ;;
         Fedora) quietly dnf install -y "${missing[@]}" || true ;;
-        openSUSE) quietly zypper --non-interactive install --no-recommends "${missing[@]}" || true ;;
+        openSUSE)
+            quietly zypper --non-interactive install --no-recommends \
+                "${missing[@]}" || true
+            ;;
     esac
     # The exit codes say little: some of zypper's only hint at a restart.
     for command in named dig curl jq; do
-        command -v "${command}" >/dev/null || die "${command} is still missing. Install it, and then start this again."
+        command -v "${command}" >/dev/null ||
+            die "${command} is still missing. Install it, and then start this again."
     done
     ! lacks_ca_certificates ||
         die "ca-certificates is still missing. Install it, and then start this again."
@@ -151,7 +160,8 @@ create_service_user() {
 }
 
 install_files() {
-    mkdir -p /usr/local/bin /usr/local/share/man/man8 /usr/local/share/bash-completion/completions
+    local completions=/usr/local/share/bash-completion/completions
+    mkdir -p /usr/local/bin /usr/local/share/man/man8 "${completions}"
     install -m 755 "${binary}" "${BINDHOLED}"
     install -m 755 "${here}/bindhole" /usr/local/bin/bindhole
     rm -rf /usr/lib/bindhole
@@ -160,21 +170,25 @@ install_files() {
     install -m 755 "${here}/uninstall.sh" /usr/lib/bindhole/uninstall.sh
     install -m 755 "${here}/online-install.sh" \
         /usr/lib/bindhole/online-install.sh
-    install -m 644 "${here}/manpages/bindhole.8" /usr/local/share/man/man8/bindhole.8
-    install -m 644 "${here}/advanced/bash-completion/bindhole.bash" /usr/local/share/bash-completion/completions/bindhole
+    install -m 644 "${here}/manpages/bindhole.8" \
+        /usr/local/share/man/man8/bindhole.8
+    install -m 644 "${here}/advanced/bash-completion/bindhole.bash" \
+        "${completions}/bindhole"
     create_users
     ok "Installed bindhole ${version}"
 }
 
-# is_trusted_dir DIR: whether root runs or trusts what is there, so that the worker must not
-# write in it. Of /etc, only the directories of BIND are for the worker.
+# is_trusted_dir DIR: whether root runs or trusts what is there, so that the
+# worker must not write in it. Of /etc, only the directories of BIND are for the
+# worker.
 is_trusted_dir() {
     local dir
     dir="$(realpath -m -- "$1")/"
     case "${dir}" in
         /etc/bind/* | /etc/named/* | /etc/named.d/*) return 1 ;;
         // | /var/ | /var/lib/ | /var/cache/ | /var/log/ | /opt/) return 0 ;;
-        /etc/* | /boot/* | /root/* | /run/* | /usr/* | /bin/* | /sbin/*) return 0 ;;
+        /etc/* | /boot/* | /root/* | /run/*) return 0 ;;
+        /usr/* | /bin/* | /sbin/*) return 0 ;;
         /lib/* | /lib64/* | /var/spool/*) return 0 ;;
         /var/lib/dpkg/* | /var/lib/rpm/* | /var/lib/systemd/*) return 0 ;;
     esac
@@ -182,8 +196,8 @@ is_trusted_dir() {
 }
 
 # write_paths: the directories that the worker has to write in: those of the
-# config file, and where named.conf keeps parts on this distribution. Those files
-# that are right in /etc, the helper writes.
+# config file, and where named.conf keeps parts on this distribution. Those
+# files that are right in /etc, the helper writes.
 write_paths() {
     local key dir
     for key in state_dir bind.zone_dir bind.named_conf bind.zone_conf; do
@@ -216,8 +230,8 @@ token_path() {
     esac
 }
 
-# key_paths: hides the directories for the TLS keys of other services, unless the certificate
-# or key of the web UI links into one.
+# key_paths: hides the directories for the TLS keys of other services, unless
+# the certificate or key of the web UI links into one.
 key_paths() {
     local dir file
     for dir in /etc/ssl/private /etc/pki/tls/private; do
@@ -240,15 +254,18 @@ install_units() {
     local paths token view text
     # systemd leaves out what does not exist at the start.
     mkdir -p "$(setting state_dir)"
-    paths="$(write_paths)" || die "Correct ${config}, and then start this again."
+    paths="$(write_paths)" ||
+        die "Correct ${config}, and then start this again."
     view="$(worker_view)"
     token="$(token_path)" || die "Correct ${config}, and then start this again."
     text="$(<"${here}/advanced/Templates/bindholed-worker.service")"
     text="${text/@WRITE_PATHS@/"${paths}"}"
     text="${text/@VIEW@/"${view}"}"
-    printf '%s\n' "${text/@KEY_PATHS@/"$(key_paths)"}" >/etc/systemd/system/bindholed-worker.service
+    printf '%s\n' "${text/@KEY_PATHS@/"$(key_paths)"}" \
+        >/etc/systemd/system/bindholed-worker.service
     text="$(<"${here}/advanced/Templates/bindholed-helper.service")"
-    printf '%s\n' "${text/@TOKEN_PATH@/"${token}"}" >/etc/systemd/system/bindholed-helper.service
+    printf '%s\n' "${text/@TOKEN_PATH@/"${token}"}" \
+        >/etc/systemd/system/bindholed-helper.service
     install -m 644 "${here}/advanced/Templates/bindholed.service" \
         "${here}/advanced/Templates/bindholed-sync.service" /etc/systemd/system/
     chmod 644 /etc/systemd/system/bindholed-{worker,helper}.service
@@ -258,7 +275,8 @@ install_units() {
 install_config() {
     local text
     if [[ -e "${config}" ]]; then
-        setting listen >/dev/null || die "Correct ${config}, and then start this again."
+        setting listen >/dev/null ||
+            die "Correct ${config}, and then start this again."
         ok "Kept ${config}"
         return
     fi
@@ -319,7 +337,8 @@ start_services() {
     since="$(date '+%Y-%m-%d %H:%M:%S')"
     if ! quietly systemctl restart bindholed; then
         journalctl --sync || true
-        journalctl --identifier bindholed --since "${since}" --no-pager --output cat >&2 || true
+        journalctl --identifier bindholed --since "${since}" \
+            --no-pager --output cat >&2 || true
         die "bindholed does not start. Correct this, and then start this again."
     fi
     ok "Started bindholed"
@@ -393,7 +412,8 @@ describe_web_options() {
 describe() {
     local old
     echo
-    if [[ -x "${BINDHOLED}" ]] && old="$("${BINDHOLED}" --version 2>/dev/null)"; then
+    if [[ -x "${BINDHOLED}" ]] &&
+        old="$("${BINDHOLED}" --version 2>/dev/null)"; then
         echo "  This replaces bindhole ${old} with ${version}. The configuration, the password"
         echo "  and the zones stay."
         getent passwd "${WEB_USER}" >/dev/null ||
@@ -452,14 +472,18 @@ main() {
     [[ -z "${no_tls}" || " ${web_options[*]} " != *" --enable-tls "* ]] ||
         die "Use either --tls or --no-tls."
     [[ "${EUID}" -eq 0 ]] || die "Run this as root, for example with sudo."
-    [[ -d /run/systemd/system ]] || die "bindhole needs a system that runs with systemd."
-    [[ -f "${binary}" ]] || die "There is no ${binary}. Build it first, with: make build"
-    version="$("${binary}" --version)" || die "${binary} does not run on this machine."
+    [[ -d /run/systemd/system ]] ||
+        die "bindhole needs a system that runs with systemd."
+    [[ -f "${binary}" ]] ||
+        die "There is no ${binary}. Build it first, with: make build"
+    version="$("${binary}" --version)" ||
+        die "${binary} does not run on this machine."
     detect_system
     find_missing
 
     if [[ -z "${unattended}" ]]; then
-        [[ -t 0 ]] || die "There is no terminal for questions. To go without them, use --yes."
+        [[ -t 0 ]] ||
+            die "There is no terminal for questions. To go without them, use --yes."
         describe
         confirm "Go on?" || die "Nothing has changed."
     fi
@@ -468,7 +492,8 @@ main() {
     install_config
     set_web_options
     # Before anything is made in a directory that it must not be in.
-    write_paths >/dev/null || die "Correct ${config}, and then start this again."
+    write_paths >/dev/null ||
+        die "Correct ${config}, and then start this again."
     create_zone_dir
     install_units
     include_zones
@@ -480,7 +505,8 @@ main() {
 
 # check_bind lets scripts notice that there is no DNS server.
 check_bind() {
-    [[ -z "${bind_failed}" ]] || die "BIND does not start. To see why: systemctl status named"
+    [[ -z "${bind_failed}" ]] ||
+        die "BIND does not start. To see why: systemctl status named"
 }
 
 # The tests source this file to call single functions.

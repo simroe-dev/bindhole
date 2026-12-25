@@ -326,21 +326,6 @@ func TestZoneConfInIncludes(t *testing.T) {
 	wantLines(t, "state", files(t, c.StateDir.Path), []string{"backups"})
 }
 
-func configRefused(message string) func(error) bool {
-	return func(err error) bool {
-		refused, ok := errors.AsType[*refusal.Error](err)
-		// Exemption: compares message text, as it is what the web UI shows.
-		return ok && refused.Key == refusal.ConfigUnsupported && strings.Contains(refused.Message, message)
-	}
-}
-
-func noSuchFile(prefix string) func(error) bool {
-	return func(err error) bool {
-		failed, ok := errors.AsType[*fs.PathError](err)
-		return ok && errors.Is(err, fs.ErrNotExist) && strings.HasPrefix(failed.Path, prefix)
-	}
-}
-
 // The copies for the check can have keys in them. There are only as many as the
 // check needs.
 func TestCheckIsPrivate(t *testing.T) {

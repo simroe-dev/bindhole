@@ -1,5 +1,5 @@
-// What bindholed sends and accepts, see the structs in engine/internal. web/tests/api-answers.ts
-// checks them against its answers.
+// What bindholed sends and accepts, see the structs in engine/internal.
+// web/tests/api-answers.ts checks them against its answers.
 
 /** A zone in the list of all zones, or why bindhole cannot read it. */
 export type ZoneItem =
@@ -158,7 +158,7 @@ export interface RateLimit {
   log_only: boolean; // only log what it would drop
 }
 
-/** The options of named that bindhole can edit. null means that one is not set. */
+/** The options of named that bindhole can edit; null means not set. */
 export interface NamedOptions {
   "listen-on": Listen | null;
   "listen-on-v6": Listen | null;

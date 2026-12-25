@@ -99,7 +99,7 @@ func (s *Zones) Discard(ctx context.Context, name string, expect Expect) error {
 // one that secondaries take for newer than the one of z.
 func (z *Zone) become(want Content) error {
 	was, before := z.SOA().Serial, join(z.entries)
-	if err := z.setRecords(want.Records); err != nil {
+	if err := z.SetRecords(want.Records); err != nil {
 		return err
 	}
 	soa := want.SOA
@@ -119,11 +119,7 @@ func (z *Zone) become(want Content) error {
 
 // SetRecords makes the zone have exactly records, but for the SOA record. It leaves the
 // names and types that have them already, with their comments.
-func (z *Zone) SetRecords(records []Record) error { return z.setRecords(records) }
-
-// setRecords makes the zone have exactly records, and leaves the names and types that have
-// them already.
-func (z *Zone) setRecords(records []Record) error {
+func (z *Zone) SetRecords(records []Record) error {
 	have, want := groupRecords(z.Records("", "")), groupRecords(records)
 	var changes []Change
 	for _, key := range sortedKeys(have) {

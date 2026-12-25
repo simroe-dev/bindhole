@@ -31,7 +31,8 @@ type gate struct {
 	passwordMu   sync.RWMutex
 	passwords    map[auth.Role]auth.Hash
 	savePassword func(context.Context, auth.Role, auth.Hash) error
-	share        Sharer
+	// sharePassword tells the cluster the password that the server has now.
+	sharePassword func(auth.Role) error
 }
 
 func newGate(o Options) *gate {
@@ -45,8 +46,8 @@ func newGate(o Options) *gate {
 			auth.Admin:  o.Password,
 			auth.Viewer: o.ViewerPassword,
 		},
-		savePassword: o.SavePassword,
-		share:        cmp.Or[Sharer](o.Share, alone{}),
+		savePassword:  o.SavePassword,
+		sharePassword: cmp.Or[Sharer](o.Share, alone{}).Password,
 	}
 }
 

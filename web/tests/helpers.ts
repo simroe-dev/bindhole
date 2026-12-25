@@ -1,6 +1,6 @@
 // Runs the whole UI against a fake bindholed; finds things by what users see.
 import { createPinia } from "pinia";
-import { afterEach, expect, vi } from "vitest";
+import { afterEach, assert, expect, vi } from "vitest";
 import { createApp, type App } from "vue";
 import { createMemoryHistory } from "vue-router";
 import AppRoot from "../src/App.vue";
@@ -205,6 +205,17 @@ export async function fill(values: Record<string, string>): Promise<void> {
 }
 
 // --- things that several tests need ---
+
+/** Puts a file into the field of the dialog for a new zone. */
+export async function pickFile(file: File): Promise<void> {
+  const input = field("Zone file");
+  assert(input instanceof HTMLInputElement);
+  const data = new DataTransfer();
+  data.items.add(file);
+  input.files = data.files;
+  input.dispatchEvent(new Event("change"));
+  await settle();
+}
 
 export function record(
   id: string,

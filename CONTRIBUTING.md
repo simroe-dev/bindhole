@@ -39,9 +39,11 @@ so please do not add Makefile targets that need toolchains on the host.
 | `make test-engine`    | the engine in `engine/`                 |
 | `make test-web`       | the web UI in `web/`                    |
 | `make web-answers`    | writes the API's answers for the UI     |
+| `make lint-engine`    | the engine, with staticcheck            |
 | `make lint-shell`     | the shell scripts, with shellcheck      |
 | `make test-installer` | the installer in `installer/`           |
 | `make e2e`            | the built program, against a real BIND  |
+| `make test-release`   | the files of `make dist`, as installed  |
 | `make test-upgrade`   | an upgrade from the last release        |
 | `make test-vm`        | the services with SELinux, in a machine |
 | `make test-race`      | the engine, for data races              |

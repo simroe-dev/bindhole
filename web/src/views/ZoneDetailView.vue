@@ -17,9 +17,9 @@ import LockDialog from "../components/LockDialog.vue";
 import RecordDialog from "../components/RecordDialog.vue";
 import RecordTable, { type LockTarget } from "../components/RecordTable.vue";
 import TestRecordDialog from "../components/TestRecordDialog.vue";
+import ZoneHeader from "../components/ZoneHeader.vue";
 import ZoneSettings from "../components/ZoneSettings.vue";
 import ZoneSettingsDialog from "../components/ZoneSettingsDialog.vue";
-import { addressOf } from "../lib/names";
 import { formatData } from "../lib/records";
 import { useLoad } from "../lib/task";
 import { useAuthStore } from "../stores/auth";
@@ -146,55 +146,14 @@ async function removeZone(via: ZoneApi): Promise<void> {
 </script>
 
 <template>
-  <div class="mb-6 flex flex-wrap items-start justify-between gap-2">
-    <div>
-      <p class="text-sm"><RouterLink to="/zones">Zones</RouterLink></p>
-      <h1>{{ zone }}</h1>
-      <p v-if="addressOf(zone)" class="hint">{{ addressOf(zone) }}</p>
-      <p v-if="queries" class="hint">
-        {{ queries.queries }} queries since BIND started,
-        {{ queries.nxdomain }} of them for names that do not exist
-      </p>
-    </div>
-    <div class="flex flex-wrap gap-2">
-      <RouterLink
-        :to="{ name: 'history', params: { zone } }"
-        class="button text-ink hover:no-underline"
-      >
-        History
-      </RouterLink>
-      <RouterLink
-        :to="{ name: 'queries', query: { zone } }"
-        class="button text-ink hover:no-underline"
-      >
-        Queries
-      </RouterLink>
-      <a
-        v-if="settings"
-        :href="api.zoneFileUrl(zone)"
-        class="button text-ink hover:no-underline"
-        download
-      >
-        Export
-      </a>
-      <button
-        v-if="settings"
-        type="button"
-        class="button"
-        @click="dialog = 'test'"
-      >
-        Test a record
-      </button>
-      <button
-        v-if="settings && !auth.isViewer"
-        type="button"
-        class="button button-danger"
-        @click="dialog = 'delete'"
-      >
-        Delete zone
-      </button>
-    </div>
-  </div>
+  <ZoneHeader
+    :zone="zone"
+    :queries="queries"
+    :loaded="settings !== undefined"
+    :can-delete="!auth.isViewer"
+    @test="dialog = 'test'"
+    @remove="dialog = 'delete'"
+  />
 
   <div class="space-y-6">
     <LoadError

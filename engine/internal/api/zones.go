@@ -108,7 +108,7 @@ func (s *handlers) setZoneDefaults(w http.ResponseWriter, r *http.Request) {
 		bindError(w, r, err)
 		return
 	}
-	published("the defaults for new zones", s.share.Defaults(defaults))
+	warnUnshared("the defaults for new zones", s.share.Defaults(defaults))
 	slog.Info("defaults for new zones changed", "client", clientAddr(r))
 	writeJSON(w, http.StatusOK, defaults)
 }

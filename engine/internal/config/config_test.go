@@ -246,7 +246,17 @@ func TestLoadMissingFile(t *testing.T) {
 // `make dev-engine` uses these files, and nothing else would notice if a change
 // of the config keys broke them.
 func TestDevConfig(t *testing.T) {
-	cfg, err := Load("../../../dev/bindhole.dev.toml")
+	// A copy, as `make dev-engine` makes one too: Load refuses a file that others can change,
+	// such as one in a checkout of another user.
+	data, err := os.ReadFile("../../../dev/bindhole.dev.toml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "bindhole.conf")
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(path)
 	if err != nil {
 		t.Fatal(err)
 	}
